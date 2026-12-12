@@ -199,13 +199,16 @@ final class AppModel: ObservableObject {
         }
     }
 
-    /// The badge counts every Bot's conversations that need the user, so it
-    /// follows them whether or not Conversations is loaded.
+    /// The badge counts unique threads needing user input or unread across all
+    /// Bots and standalone Threads, so it follows them whether or not Conversations is loaded.
     private func countBadgeOnConversationsChange() {
         let client = client
         _ = realtime.listen { event in
             switch event {
-            case .connected, .pluginSignal("studio", Studio.Channel.bot_threads_changed, _): AppBadge.refresh(client)
+            case .connected,
+                 .pluginSignal("studio", Studio.Channel.bot_threads_changed, _),
+                 .changed(entity: "thread", _, _):
+                AppBadge.refresh(client)
             default: break
             }
         }

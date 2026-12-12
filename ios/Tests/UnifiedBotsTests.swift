@@ -773,6 +773,110 @@ final class UnifiedBotsTests: XCTestCase {
         XCTAssertTrue(store.archivedBots.isEmpty)
         XCTAssertEqual(store.spaces?.bots.map(\.id), ["bot_a", "bot_c"])
     }
+
+    // MARK: App badge, runner summary, and live indicators
+
+    func testAppBadgeCountsUniqueNeedsInputAndUnreadThreads() throws {
+        let unreadMain = ThreadEntry(
+            id: "thr_main", projectId: "p1", status: "idle",
+            lastReadAt: 100, latestAttentionAt: 200, createdAt: 1, updatedAt: 200
+        )
+        let pendingChild = ThreadEntry(
+            id: "thr_worker", projectId: "p1", status: "idle", parentThreadId: "thr_main",
+            createdAt: 1, updatedAt: 210, hasPendingInteraction: true
+        )
+        let unreadChild = ThreadEntry(
+            id: "thr_worker_unread", projectId: "p1", status: "idle", parentThreadId: "thr_main",
+            lastReadAt: 100, latestAttentionAt: 220, createdAt: 1, updatedAt: 220
+        )
+        let archivedUnread = ThreadEntry(
+            id: "thr_old", projectId: "p1", status: "idle", archivedAt: 150,
+            lastReadAt: 100, latestAttentionAt: 200, createdAt: 1, updatedAt: 200
+        )
+        let unreadStandalone = ThreadEntry(
+            id: "thr_plain", projectId: "p1", status: "active",
+            lastReadAt: nil, latestAttentionAt: 300, createdAt: 1, updatedAt: 300
+        )
+
+        // thr_main is BOTH unread and needsYou in views -> deduplicated to 1.
+        // thr_worker has pending interaction -> +1 (even as child).
+        // thr_worker_unread is an unread child without pending interaction -> not counted.
+        // thr_old is archived -> not counted.
+        // thr_plain is top-level unread -> +1.
+        // Total unique = 3.
+        let view = try JSONDecoder().decode(BotThreadsView.self, from: Data(#"""
+        {
+          "botId": "bot_a",
+          "conversations": [
+            {"threadId":"thr_main","title":"Main","updatedAt":200,"running":false,"isMain":true,"needsYou":{"reason":"Approve"}},
+            {"threadId":"thr_other","title":"Other","updatedAt":100,"running":false,"isMain":false}
+          ],
+          "workers": []
+        }
+        """#.utf8))
+
+        let threads = [unreadMain, pendingChild, unreadChild, archivedUnread, unreadStandalone]
+        let count = AppBadge.computeBadgeCount(threads: threads, views: ["bot_a": view], serverNeedsYou: 1)
+        XCTAssertEqual(count, 3)
+
+        // When server reports more needs-you than local loaded views/threads, server count wins.
+        let serverHigher = AppBadge.computeBadgeCount(threads: threads, views: ["bot_a": view], serverNeedsYou: 5)
+        XCTAssertEqual(serverHigher, 5)
+
+        // Live states map skips archived threads and captures unread/running/needsInput/failed.
+        let states = AppBadge.liveStates(from: threads)
+        XCTAssertNil(states["thr_old"])
+        XCTAssertEqual(states["thr_main"]?.unread, true)
+        XCTAssertEqual(states["thr_worker"]?.needsInput, true)
+        XCTAssertEqual(states["thr_plain"]?.running, true)
+    }
+
+    func testWorkerNestSummaryCountsRunnersAndLiveStatuses() throws {
+        let workers = try JSONDecoder().decode([BotWorker].self, from: Data(#"""
+        [
+          {"threadId":"w1","title":"Comms · Runner","status":"done","updatedAt":100,"ownerThreadId":"thr_main","schedule":{"label":"daily 7 AM","nextRunAt":200}},
+          {"threadId":"w2","title":"Home · Runner","status":"running","updatedAt":120,"ownerThreadId":"thr_main","schedule":{"label":"2x daily","nextRunAt":250}},
+          {"threadId":"w3","title":"Needs input","status":"needsYou","updatedAt":130,"ownerThreadId":"thr_main"},
+          {"threadId":"w4","title":"Broken","status":"failed","updatedAt":140,"ownerThreadId":"thr_main"}
+        ]
+        """#.utf8))
+        let nests = BotWorkerNests.make(conversations: ["thr_main"], workers: workers)
+        let nest = try XCTUnwrap(nests.nests["thr_main"])
+        let summary = WorkerNestSummary.from(nest.nodes)
+
+        XCTAssertEqual(summary.total, 4)
+        XCTAssertEqual(summary.scheduled, 2)
+        XCTAssertEqual(summary.running, 1)
+        XCTAssertEqual(summary.needsYou, 1)
+        XCTAssertEqual(summary.failed, 1)
+        XCTAssertEqual(summary.label, "4 runners")
+
+        // Unscheduled workers use "workers" noun.
+        let adHoc = workers.filter { $0.schedule == nil }
+        let adHocNest = try XCTUnwrap(BotWorkerNests.make(conversations: ["thr_main"], workers: adHoc).nests["thr_main"])
+        XCTAssertEqual(WorkerNestSummary.from(adHocNest.nodes).label, "2 workers")
+    }
+
+    func testHomeBotHeaderIndicatorsReflectsRunningNeedsYouAndUnread() throws {
+        let view = try JSONDecoder().decode(BotThreadsView.self, from: Data(#"""
+        {
+          "botId": "bot_a",
+          "conversations": [
+            {"threadId":"thr_1","title":"Main","updatedAt":200,"running":true,"isMain":true},
+            {"threadId":"thr_2","title":"Review","updatedAt":190,"running":false,"isMain":false,"needsYou":{"reason":"Check"}},
+            {"threadId":"thr_3","title":"Updates","updatedAt":180,"running":false,"isMain":false}
+          ],
+          "workers": [
+            {"threadId":"w_1","title":"Runner","status":"running","updatedAt":200,"ownerThreadId":"thr_1"}
+          ]
+        }
+        """#.utf8))
+        let states: [String: ThreadLiveState] = [
+            "thr_3": ThreadLiveState(unread: true, running: false, needsInput: false, failed: false),
+        ]
+        let indicators = HomeBotHeader.indicators(view, bot: nil, threadStates: states)
+        XCTAssertEqual(indicators, BotHeaderIndicators(running: 2, needsYou: 1, unread: 1))
+    }
 }
 
 private final class LockBox<T>: @unchecked Sendable {

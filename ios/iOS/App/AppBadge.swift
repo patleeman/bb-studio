@@ -1,10 +1,36 @@
 import Foundation
 import UserNotifications
 
-/// The app icon's badge: how many conversations need the user across all
-/// their Bots (`needsYou.count`). A needs-you push sets it too; the app
-/// counts again when the conversations change, on reconnect and after a
-/// lock-screen Handled or Snooze.
+/// Live status snapshot for a single BB thread, used by the Conversations list
+/// for running / needs-input / unread / failed indicators.
+struct ThreadLiveState: Equatable {
+    var unread: Bool
+    var running: Bool
+    var needsInput: Bool
+    var failed: Bool
+}
+
+/// Shared observable state for the app badge count and live per-thread indicators.
+@MainActor
+final class AppBadgeStore: ObservableObject {
+    static let shared = AppBadgeStore()
+
+    @Published private(set) var badgeCount: Int = 0
+    @Published private(set) var threadStates: [String: ThreadLiveState] = [:]
+
+    func apply(badgeCount: Int, threadStates: [String: ThreadLiveState]?) {
+        let clamped = max(0, badgeCount)
+        if self.badgeCount != clamped { self.badgeCount = clamped }
+        if let threadStates, self.threadStates != threadStates {
+            self.threadStates = threadStates
+        }
+    }
+}
+
+/// The app icon's badge: unique threads that need the user's input or have
+/// unread activity across all Bots and standalone Threads. A push sets it too;
+/// the app recounts when threads or conversations change, on reconnect, and
+/// after opening a conversation or handling a notification.
 @MainActor
 enum AppBadge {
     private static var pending: Task<Void, Never>?
@@ -19,9 +45,63 @@ enum AppBadge {
         }
     }
 
-    /// Counts again now. A server that can't count, or can't be reached, leaves the badge as it is.
+    /// Counts again now. Leaves the badge untouched if the server can't be reached.
     static func update(_ client: BBClient) async {
-        guard let count = try? await client.needsYouCount() else { return }
-        try? await UNUserNotificationCenter.current().setBadgeCount(max(0, count))
+        async let serverNeedsYou = try? await client.needsYouCount()
+        async let fetchedThreads = try? await client.threads(limit: 200)
+        let (needsYouCount, threads) = await (serverNeedsYou, fetchedThreads)
+        guard needsYouCount != nil || threads != nil else { return }
+
+        let views = BotSpacesStore.shared.views
+        let states = threads.map(Self.liveStates(from:))
+        let total = Self.computeBadgeCount(
+            threads: threads ?? [],
+            views: views,
+            serverNeedsYou: needsYouCount ?? 0
+        )
+        AppBadgeStore.shared.apply(badgeCount: total, threadStates: states)
+        try? await UNUserNotificationCenter.current().setBadgeCount(max(0, total))
+    }
+
+    /// Extracts live per-thread states for non-archived threads.
+    nonisolated static func liveStates(from threads: [ThreadEntry]) -> [String: ThreadLiveState] {
+        var states: [String: ThreadLiveState] = [:]
+        states.reserveCapacity(threads.count)
+        for thread in threads where thread.archivedAt == nil {
+            states[thread.id] = ThreadLiveState(
+                unread: thread.isUnread,
+                running: thread.isRunning,
+                needsInput: thread.hasPendingInteraction == true,
+                failed: thread.status == "error"
+            )
+        }
+        return states
+    }
+
+    /// Deduplicates threads needing user input or unread across BB threads and
+    /// loaded Bot views, taking the max against the server's `needsYou.count`
+    /// so Bots whose views aren't loaded yet are still counted.
+    nonisolated static func computeBadgeCount(
+        threads: [ThreadEntry],
+        views: [String: BotThreadsView],
+        serverNeedsYou: Int
+    ) -> Int {
+        var attentionIds: Set<String> = []
+        for thread in threads where thread.archivedAt == nil {
+            if thread.hasPendingInteraction == true {
+                attentionIds.insert(thread.id)
+            } else if thread.isUnread && thread.parentThreadId == nil {
+                attentionIds.insert(thread.id)
+            }
+        }
+        for view in views.values {
+            for conversation in view.conversations where conversation.needsYou != nil {
+                attentionIds.insert(conversation.threadId)
+            }
+            for worker in view.workers where worker.status == .needsYou {
+                attentionIds.insert(worker.threadId)
+            }
+        }
+        return max(attentionIds.count, max(0, serverNeedsYou))
     }
 }

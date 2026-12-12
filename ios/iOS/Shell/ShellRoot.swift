@@ -147,6 +147,12 @@ private struct ShellTabs: View {
     @ObservedObject var store: BotSpacesStore
     let width: CGFloat
     @ObservedObject private var router = Router.shared
+    @ObservedObject private var badge = AppBadgeStore.shared
+    @EnvironmentObject private var app: AppModel
+
+    private var conversationsBadge: Int {
+        max(badge.badgeCount, BotShell.needingYou(bots: store.spaces?.bots ?? [bot], views: store.views))
+    }
 
     var body: some View {
         TabView(selection: $router.tab) {
@@ -177,7 +183,7 @@ private struct ShellTabs: View {
             Tab("Conversations", systemImage: "bubble.left.and.bubble.right", value: ShellTab.conversations) {
                 ConversationsTab(bot: bot, store: store, width: width)
             }
-            .badge(BotShell.needingYou(bots: store.spaces?.bots ?? [bot], views: store.views))
+            .badge(conversationsBadge)
             Tab("Library", systemImage: BotPage.library.symbol, value: ShellTab.library) {
                 ShellListDetail(path: $router.libraryPath, bot: bot, store: store, width: width, title: "Library", empty: "No item open") {
                     LibraryPageView(botId: bot.id)
@@ -191,6 +197,8 @@ private struct ShellTabs: View {
         }
         .tabViewStyle(.tabBarOnly)
         .sensoryFeedback(.selection, trigger: router.tab)
+        .task { await AppBadge.update(app.client) }
+        .onChange(of: router.conversation) { _, _ in AppBadge.refresh(app.client) }
     }
 }
 

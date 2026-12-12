@@ -13,6 +13,7 @@ struct ConversationsView: View {
     var column = false
     @ObservedObject private var router = Router.shared
     @ObservedObject private var collapse = BotCollapseStore.shared
+    @ObservedObject private var badge = AppBadgeStore.shared
     @EnvironmentObject private var app: AppModel
     @State private var removed: Set<String> = []
     @StateObject private var unassigned = UnassignedThreadsStore()
@@ -31,7 +32,7 @@ struct ConversationsView: View {
                     botSection(for: sectionBot)
                 }
             } else {
-                Section { HomeBotHeader(bot: bot, view: view, store: store, role: store.role(for: bot.id), compact: column, refresh: { await store.refresh() }) }
+                Section { HomeBotHeader(bot: bot, view: view, store: store, role: store.role(for: bot.id), threadStates: badge.threadStates, compact: column, refresh: { await store.refresh() }) }
                     .listRowBackground(Color.clear)
                 conversations(for: bot)
             }
@@ -39,6 +40,7 @@ struct ConversationsView: View {
                 store: unassigned,
                 bots: assignableBots,
                 currentThreadId: router.conversation,
+                threadStates: badge.threadStates,
                 onNew: { router.newConversation(botId: nil) },
                 onOpen: { router.path = [.thread(id: $0)] },
                 onAssignBot: { threadId, targetBotId in assignBot(threadId, to: targetBotId) },
@@ -60,11 +62,13 @@ struct ConversationsView: View {
             await store.refresh()
             await store.loadArchivedBots()
             await unassigned.load(client: app.client)
+            await AppBadge.update(app.client)
         }
         .onAppear { syncWatched() }
         .task {
             await store.loadArchivedBots()
             await unassigned.load(client: app.client)
+            await AppBadge.update(app.client)
         }
         .onChange(of: bots.map(\.id)) { _, _ in syncWatched() }
         .onChange(of: collapse.collapsed) { _, _ in syncWatched() }
@@ -102,6 +106,7 @@ struct ConversationsView: View {
                 view: sectionView,
                 store: store,
                 role: store.role(for: sectionBot.id),
+                threadStates: badge.threadStates,
                 compact: column,
                 collapsed: isCollapsed,
                 onToggle: { withAnimation(.snappy) { collapse.toggle(sectionBot.id) } },
@@ -116,7 +121,11 @@ struct ConversationsView: View {
             }
             if !isCollapsed {
                 ForEach(lines) { line in
-                    HomeConversationRow(line: line, current: line.threadId == router.conversation) { open($0, botId: sectionBot.id) }
+                    HomeConversationRow(
+                        line: line,
+                        liveState: badge.threadStates[line.threadId],
+                        current: line.threadId == router.conversation
+                    ) { open($0, botId: sectionBot.id) }
                         .draggable(line.threadId)
                         .dropDestination(for: String.self) { items, _ in
                             guard let draggedId = items.first, draggedId != line.threadId else { return false }
@@ -147,7 +156,11 @@ struct ConversationsView: View {
         let nests = BotWorkerNests.make(conversations: lines.map(\.threadId), workers: sectionView?.workers ?? [])
         Section {
             ForEach(lines) { line in
-                HomeConversationRow(line: line, current: line.threadId == router.conversation) { open($0, botId: sectionBot.id) }
+                HomeConversationRow(
+                    line: line,
+                    liveState: badge.threadStates[line.threadId],
+                    current: line.threadId == router.conversation
+                ) { open($0, botId: sectionBot.id) }
                     .draggable(line.threadId)
                     .dropDestination(for: String.self) { items, _ in
                         guard let draggedId = items.first, draggedId != line.threadId else { return false }
@@ -366,6 +379,7 @@ struct BotGroupHeaderRow: View {
     let view: BotThreadsView?
     var store: BotSpacesStore = .shared
     var role: String? = nil
+    var threadStates: [String: ThreadLiveState] = [:]
     var compact = false
     let collapsed: Bool
     let onToggle: () -> Void
@@ -376,6 +390,9 @@ struct BotGroupHeaderRow: View {
     @EnvironmentObject private var app: AppModel
 
     private var displayRole: String? { BotInfo.trimmedRole(role ?? store.role(for: bot.id)) }
+    private var indicators: BotHeaderIndicators {
+        HomeBotHeader.indicators(view, bot: bot, threadStates: threadStates)
+    }
 
     var body: some View {
         HStack(spacing: compact ? 8 : 10) {
@@ -389,9 +406,12 @@ struct BotGroupHeaderRow: View {
                         Image(systemName: "chevron.down").font(.caption2.weight(.semibold)).foregroundStyle(.secondary)
                     }
                     .foregroundStyle(.primary)
-                    Text(HomeBotHeader.status(view, bot: bot, paused: bot.paused ? bot.state : nil))
-                        .font(.caption).foregroundStyle(.secondary).lineLimit(1)
-                        .accessibilityIdentifier(isPrimaryShown ? "homeBotStatus" : "botGroupStatus-\(bot.id)")
+                    BotHeaderStatusLine(
+                        text: HomeBotHeader.status(view, bot: bot, paused: bot.paused ? bot.state : nil),
+                        indicators: indicators,
+                        font: .caption,
+                        accessibilityId: isPrimaryShown ? "homeBotStatus" : "botGroupStatus-\(bot.id)"
+                    )
                     if let displayRole {
                         Text(displayRole)
                             .font(.caption)
@@ -497,6 +517,7 @@ struct HomeBotHeader: View {
     let view: BotThreadsView?
     var store: BotSpacesStore = .shared
     var role: String? = nil
+    var threadStates: [String: ThreadLiveState] = [:]
     /// The flat Duo's narrow column: a small still, and the controls only in the name's menu.
     var compact = false
     var refresh: () async -> Void
@@ -504,6 +525,9 @@ struct HomeBotHeader: View {
     @EnvironmentObject private var app: AppModel
 
     private var displayRole: String? { BotInfo.trimmedRole(role ?? store.role(for: bot.id)) }
+    private var indicators: BotHeaderIndicators {
+        Self.indicators(view, bot: bot, threadStates: threadStates)
+    }
 
     var body: some View {
         HStack(spacing: 12) {
@@ -524,9 +548,12 @@ struct HomeBotHeader: View {
                 .tint(.primary)
                 .accessibilityLabel("\(bot.name), Bot menu")
                 .accessibilityIdentifier("botSwitcher")
-                Text(Self.status(view, bot: bot, paused: bot.paused ? bot.state : nil))
-                    .font(compact ? .footnote : .subheadline).foregroundStyle(.secondary).lineLimit(1)
-                    .accessibilityIdentifier("homeBotStatus")
+                BotHeaderStatusLine(
+                    text: Self.status(view, bot: bot, paused: bot.paused ? bot.state : nil),
+                    indicators: indicators,
+                    font: compact ? .footnote : .subheadline,
+                    accessibilityId: "homeBotStatus"
+                )
                 if let displayRole {
                     Text(displayRole)
                         .font(compact ? .caption : .footnote)
@@ -568,27 +595,104 @@ struct HomeBotHeader: View {
         }
         return running > 0 ? "\(running) running" : "Idle"
     }
+
+    static func indicators(_ view: BotThreadsView?, bot: BotSpace? = nil, threadStates: [String: ThreadLiveState] = [:]) -> BotHeaderIndicators {
+        var running = 0
+        var needsYou = 0
+        var unread = 0
+        if let view {
+            running = view.workers.filter { $0.status == .running }.count
+                + view.conversations.filter { $0.running || threadStates[$0.threadId]?.running == true }.count
+            needsYou = view.conversations.filter { $0.needsYou != nil || threadStates[$0.threadId]?.needsInput == true }.count
+                + view.workers.filter { $0.status == .needsYou }.count
+            unread = view.conversations.filter {
+                $0.needsYou == nil && threadStates[$0.threadId]?.unread == true
+            }.count
+        } else if let bot {
+            running = (bot.activity.turn ? 1 : 0) + bot.activity.workers
+            needsYou = bot.needsYou ? 1 : 0
+        }
+        return BotHeaderIndicators(running: running, needsYou: needsYou, unread: unread)
+    }
+}
+
+struct BotHeaderIndicators: Equatable {
+    var running: Int
+    var needsYou: Int
+    var unread: Int
+}
+
+private struct BotHeaderStatusLine: View {
+    let text: String
+    let indicators: BotHeaderIndicators
+    let font: Font
+    let accessibilityId: String
+    @Environment(\.look) private var look
+
+    var body: some View {
+        HStack(spacing: 6) {
+            if indicators.running > 0 {
+                RunningGlyph()
+            }
+            Text(text)
+                .font(font)
+                .foregroundStyle(indicators.running > 0 ? look.accent : .secondary)
+                .lineLimit(1)
+                .accessibilityIdentifier(accessibilityId)
+            if indicators.needsYou > 0 {
+                HStack(spacing: 3) {
+                    NeedsYouDot()
+                    Text("\(indicators.needsYou) needs you")
+                        .font(font)
+                        .foregroundStyle(look.warningText)
+                        .lineLimit(1)
+                }
+            } else if indicators.unread > 0 {
+                HStack(spacing: 3) {
+                    StatusDot(color: look.accent)
+                    Text("\(indicators.unread) unread")
+                        .font(font)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+            }
+        }
+    }
 }
 
 /// A conversation (8a): its title and time, one line of preview. Running
 /// adds a glyph before the time. One that needs the user is marked: an amber
 /// dot before its title and its reason in place of the preview, the
-/// desktop sidebar's marker. Its workers follow as HomeWorkerLines.
+/// desktop sidebar's marker. Failed or unread conversations get a leading
+/// status dot. Its workers follow as HomeWorkerLines.
 struct HomeConversationRow: View {
     let line: BotConversationLine
+    var liveState: ThreadLiveState? = nil
     let current: Bool
     let open: (BotShellItem) -> Void
+    @Environment(\.look) private var look
+
+    private var isNeedsYou: Bool { line.needsYou != nil || liveState?.needsInput == true }
+    private var isRunning: Bool { line.running || liveState?.running == true }
+    private var isFailed: Bool { liveState?.failed == true }
+    private var isUnread: Bool { liveState?.unread == true && !current }
 
     var body: some View {
         Button { open(.conversation(line.threadId)) } label: {
             VStack(alignment: .leading, spacing: 2) {
-                HStack(alignment: .firstTextBaseline, spacing: 8) {
-                    if line.needsYou != nil { NeedsYouDot() }
+                HStack(alignment: .center, spacing: 8) {
+                    if isNeedsYou {
+                        NeedsYouDot()
+                    } else if isFailed {
+                        StatusDot(color: look.error)
+                    } else if isUnread {
+                        StatusDot(color: look.accent)
+                    }
                     Text(line.title).font(.body.weight(.semibold)).lineLimit(1).layoutPriority(1)
                     Spacer(minLength: 4)
-                    HomeRowStatus(running: line.running, age: BotShell.shortAge(line.updatedAt))
+                    HomeRowStatus(running: isRunning, age: BotShell.shortAge(line.updatedAt))
                 }
-                ConversationRowPreview(line: line)
+                ConversationRowPreview(line: line, needsInput: liveState?.needsInput == true)
             }
             .padding(.vertical, 2)
             .contentShape(.rect)
@@ -596,19 +700,32 @@ struct HomeConversationRow: View {
         .tint(.primary)
         .listRowBackground(current ? Rectangle().fill(.fill.secondary) : nil)
         .accessibilityAddTraits(current ? .isSelected : [])
-        .accessibilityValue(line.needsYou.map { "Needs you: \($0)" } ?? "")
+        .accessibilityValue(accessibilityStatus)
         .accessibilityIdentifier("homeConversation-\(line.threadId)")
+    }
+
+    private var accessibilityStatus: String {
+        if let reason = line.needsYou { return "Needs you: \(reason)" }
+        if liveState?.needsInput == true { return "Needs input" }
+        if isRunning { return "Running" }
+        if isFailed { return "Failed" }
+        if isUnread { return "Unread" }
+        return ""
     }
 }
 
 /// A conversation row's second line: why it needs the user, in amber, else its latest reply.
 private struct ConversationRowPreview: View {
     let line: BotConversationLine
+    var needsInput: Bool = false
     @Environment(\.look) private var look
 
     var body: some View {
         if let reason = line.needsYou {
             Text("Needs you: \(reason)").font(.subheadline).foregroundStyle(look.warningText).lineLimit(1)
+                .accessibilityIdentifier("conversationNeedsYou-\(line.threadId)")
+        } else if needsInput {
+            Text("Waiting for your input").font(.subheadline).foregroundStyle(look.warningText).lineLimit(1)
                 .accessibilityIdentifier("conversationNeedsYou-\(line.threadId)")
         } else if !line.text.isEmpty {
             Text(line.text).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
@@ -621,38 +738,143 @@ struct NeedsYouDot: View {
     @Environment(\.look) private var look
 
     var body: some View {
-        Circle().fill(look.needsYou).frame(width: 7, height: 7).accessibilityHidden(true)
+        StatusDot(color: look.needsYou)
     }
 }
 
-/// A conversation's workers under it, on a guide line: running and new ones,
-/// then "N done" folded.
+/// A small status indicator dot (needs you, unread, failed).
+struct StatusDot: View {
+    let color: Color
+
+    var body: some View {
+        Circle().fill(color).frame(width: 7, height: 7).accessibilityHidden(true)
+    }
+}
+
+/// Summary of a worker/runner nest for its collapsed disclosure row.
+struct WorkerNestSummary: Equatable {
+    var total: Int
+    var scheduled: Int
+    var running: Int
+    var needsYou: Int
+    var failed: Int
+
+    var label: String {
+        let noun = scheduled > 0
+            ? (total == 1 ? "runner" : "runners")
+            : (total == 1 ? "worker" : "workers")
+        return "\(total) \(noun)"
+    }
+
+    static func from(_ nodes: [BotWorkerNode]) -> WorkerNestSummary {
+        let all = nodes.flatMap(\.subtree)
+        var scheduled = 0
+        var running = 0
+        var needsYou = 0
+        var failed = 0
+        for worker in all {
+            if worker.schedule != nil { scheduled += 1 }
+            switch worker.status {
+            case .running: running += 1
+            case .needsYou: needsYou += 1
+            case .failed: failed += 1
+            case .done, .other: break
+            }
+        }
+        return WorkerNestSummary(
+            total: all.count,
+            scheduled: scheduled,
+            running: running,
+            needsYou: needsYou,
+            failed: failed
+        )
+    }
+}
+
+/// A conversation's runners and workers under it: collapsed by default into a
+/// compact disclosure row showing count + live status indicators, expanding
+/// into the nested worker rows on tap.
 struct HomeWorkerLines: View {
     let nest: BotWorkerNest
     let parent: String
     let open: (BotShellItem) -> Void
+    @State private var expanded = false
     @State private var openFolds: Set<String> = []
+    @Environment(\.look) private var look
+
+    private var summary: WorkerNestSummary { WorkerNestSummary.from(nest.nodes) }
 
     var body: some View {
-        ForEach(BotWorkerNests.lines(nest.nodes, parent: parent, openFolds: openFolds)) { line in
-            switch line {
-            case .worker(let worker, let depth):
-                HomeWorkerRow(worker: worker, depth: depth, open: open)
-            case .fold(let key, let count, let depth):
-                Button {
-                    withAnimation(.snappy) { if openFolds.contains(key) { openFolds.remove(key) } else { openFolds.insert(key) } }
-                } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: openFolds.contains(key) ? "chevron.down" : "chevron.right").font(.caption2.weight(.semibold))
-                        Text("\(count) done")
-                        Spacer()
+        if summary.total > 0 {
+            Button {
+                withAnimation(.snappy) { expanded.toggle() }
+            } label: {
+                HStack(spacing: 8) {
+                    Image(systemName: expanded ? "chevron.down" : "chevron.right")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 12)
+                    Text(summary.label)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 6)
+                    if summary.running > 0 {
+                        HStack(spacing: 3) {
+                            RunningGlyph()
+                            Text("\(summary.running)")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(look.accent)
+                        }
                     }
-                    .font(.subheadline).foregroundStyle(.secondary)
-                    .padding(.leading, HomeWorkerRow.indent(depth))
-                    .contentShape(.rect)
+                    if summary.needsYou > 0 {
+                        HStack(spacing: 3) {
+                            NeedsYouDot()
+                            Text("\(summary.needsYou)")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(look.warningText)
+                        }
+                    }
+                    if summary.failed > 0 {
+                        HStack(spacing: 3) {
+                            StatusDot(color: look.error)
+                            Text("\(summary.failed)")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(look.error)
+                        }
+                    }
                 }
-                .tint(.primary)
-                .accessibilityIdentifier("homeFold-\(key)")
+                .padding(.leading, HomeWorkerRow.indent(0))
+                .overlay(alignment: .leading) {
+                    Rectangle().fill(.separator).frame(width: 1).padding(.leading, HomeWorkerRow.indent(0) - 12).padding(.vertical, -6)
+                }
+                .contentShape(.rect)
+            }
+            .tint(.primary)
+            .accessibilityLabel("\(summary.label), \(expanded ? "expanded" : "collapsed")")
+            .accessibilityIdentifier("homeWorkersToggle-\(parent)")
+
+            if expanded {
+                ForEach(BotWorkerNests.lines(nest.nodes, parent: parent, openFolds: openFolds)) { line in
+                    switch line {
+                    case .worker(let worker, let depth):
+                        HomeWorkerRow(worker: worker, depth: depth, open: open)
+                    case .fold(let key, let count, let depth):
+                        Button {
+                            withAnimation(.snappy) { if openFolds.contains(key) { openFolds.remove(key) } else { openFolds.insert(key) } }
+                        } label: {
+                            HStack(spacing: 6) {
+                                Image(systemName: openFolds.contains(key) ? "chevron.down" : "chevron.right").font(.caption2.weight(.semibold))
+                                Text("\(count) done")
+                                Spacer()
+                            }
+                            .font(.subheadline).foregroundStyle(.secondary)
+                            .padding(.leading, HomeWorkerRow.indent(depth))
+                            .contentShape(.rect)
+                        }
+                        .tint(.primary)
+                        .accessibilityIdentifier("homeFold-\(key)")
+                    }
+                }
             }
         }
     }
@@ -727,7 +949,7 @@ struct BotWorkerGlyph: View {
         case .running:
             RunningGlyph().accessibilityLabel("Running")
         case .needsYou:
-            Image(systemName: "pause.circle").font(.footnote).foregroundStyle(.secondary).accessibilityLabel("Waiting")
+            Image(systemName: "exclamationmark.circle.fill").font(.footnote).foregroundStyle(look.needsYou).accessibilityLabel("Needs you")
         case .failed:
             Image(systemName: "xmark.circle.fill").foregroundStyle(look.error).accessibilityLabel("Failed")
         case .done, .other:
@@ -1018,10 +1240,12 @@ struct HomeRowStatus: View {
 }
 
 struct RunningGlyph: View {
+    @Environment(\.look) private var look
+
     var body: some View {
         Image(systemName: "circle.dotted")
             .font(.footnote.weight(.semibold))
-            .foregroundStyle(.secondary)
+            .foregroundStyle(look.accent)
     }
 }
 
@@ -1118,11 +1342,13 @@ private struct HomeThreadsSection: View {
     @ObservedObject var store: UnassignedThreadsStore
     let bots: [BotSpace]
     let currentThreadId: String?
+    var threadStates: [String: ThreadLiveState] = [:]
     let onNew: () -> Void
     let onOpen: (String) -> Void
     let onAssignBot: (String, String?) -> Void
     let onReparent: (String, String?) -> Void
     let onArchive: (String) -> Void
+    @Environment(\.look) private var look
 
     private var orderedRows: [(thread: UnassignedThread, depth: Int)] {
         let byId = Dictionary(uniqueKeysWithValues: store.threads.map { ($0.threadId, $0) })
@@ -1152,6 +1378,12 @@ private struct HomeThreadsSection: View {
         Section {
             ForEach(orderedRows, id: \.thread.threadId) { item in
                 let thread = item.thread
+                let state = threadStates[thread.threadId]
+                let isCurrent = thread.threadId == currentThreadId
+                let isRunning = thread.running || state?.running == true
+                let isNeedsInput = state?.needsInput == true
+                let isFailed = state?.failed == true
+                let isUnread = state?.unread == true && !isCurrent
                 Button {
                     onOpen(thread.threadId)
                 } label: {
@@ -1159,15 +1391,21 @@ private struct HomeThreadsSection: View {
                         if item.depth > 0 {
                             Color.clear.frame(width: CGFloat(item.depth) * 14, height: 1)
                         }
-                        if thread.running {
-                            ProgressView()
-                                .controlSize(.mini)
+                        if isNeedsInput {
+                            NeedsYouDot()
+                        } else if isFailed {
+                            StatusDot(color: look.error)
+                        } else if isUnread {
+                            StatusDot(color: look.accent)
                         }
                         Text(thread.title)
                             .font(.subheadline)
                             .foregroundStyle(.primary)
                             .lineLimit(1)
                         Spacer(minLength: 4)
+                        if isRunning {
+                            RunningGlyph()
+                        }
                         if let repo = thread.repoName, !repo.isEmpty {
                             Text(repo)
                                 .font(.caption2)
