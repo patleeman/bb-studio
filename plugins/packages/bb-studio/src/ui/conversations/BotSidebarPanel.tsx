@@ -1109,6 +1109,51 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
     return () => setSidebarShortcutActions(null);
   }, [focusSidebar, stepThread, openPage, activeThreadId, handleArchiveThread]);
 
+  // ⌘1–⌘9 and ⌘0 (Ctrl+1–0 on non-Mac) jump directly to the 1st–10th visible thread in Studio's sidebar.
+  useEffect(() => {
+    const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent || "");
+    const onKeyDown = (event: KeyboardEvent) => {
+      const mod = isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+      if (!mod || event.altKey || event.shiftKey) return;
+      if (!/^[0-9]$/.test(event.key)) return;
+      if (document.querySelector('[aria-modal="true"]')) return;
+      const root = navRef.current;
+      if (!root) return;
+      const rows = Array.from(root.querySelectorAll<HTMLButtonElement>("[data-sidebar-nav-item][data-thread-id]"));
+      const index = event.key === "0" ? 9 : Number(event.key) - 1;
+      const target = rows[index];
+      if (!target) return;
+      event.preventDefault();
+      event.stopPropagation();
+      target.click();
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, []);
+
+  // While holding ⌘ or ⌃, stamp ⌘1..⌘9, ⌘0 onto the first 10 visible sidebar threads in visual order.
+  useLayoutEffect(() => {
+    const root = navRef.current;
+    if (!root) return;
+    const rows = Array.from(root.querySelectorAll<HTMLElement>("[data-sidebar-nav-item][data-thread-id]"));
+    if (!modifierHeld) {
+      for (const el of rows) el.removeAttribute("data-shortcut-hint");
+      return;
+    }
+    const prefix = formatShortcutHint("⌘", "Ctrl+");
+    rows.forEach((el, index) => {
+      if (index < 10) {
+        const digit = index === 9 ? "0" : String(index + 1);
+        el.setAttribute("data-shortcut-hint", `${prefix}${digit}`);
+      } else {
+        el.removeAttribute("data-shortcut-hint");
+      }
+    });
+    return () => {
+      for (const el of rows) el.removeAttribute("data-shortcut-hint");
+    };
+  }, [modifierHeld, bots, collapsed, openNests]);
+
   const handleSidebarKeyDown = useCallback((event: ReactKeyboardEvent<HTMLElement>) => {
     const root = navRef.current;
     if (!root) return;

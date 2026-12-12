@@ -160,10 +160,11 @@ it("switches Bots with Studio: Show Bot <n>, landing on that Bot's last conversa
   await act(async () => { expect(showBotNumber(1)).toBe(true); });
   expect(state.navigate.toThread).toHaveBeenLastCalledWith("fork");
   expect($('[data-testid="bot-sidebar-name"]')?.textContent).toBe("Chief of Staff");
-  // Ctrl+2 is BB's own "Open thread 2", not a switch.
+  // Ctrl+2 (⌘2 on Mac) opens thread #2 in the sidebar, not a Bot switch.
   state.navigate.toThread.mockClear();
   await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "2", ctrlKey: true, bubbles: true })); });
-  expect(state.navigate.toThread).not.toHaveBeenCalled();
+  expect(state.navigate.toThread).toHaveBeenCalledWith("fork");
+  expect($('[data-testid="bot-sidebar-name"]')?.textContent).toBe("Chief of Staff");
   act(() => root.unmount());
   expect(canShowBot(1)).toBe(false);
   root = createRoot(host);

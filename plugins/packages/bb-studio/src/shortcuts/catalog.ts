@@ -55,7 +55,8 @@ export const SHORTCUT_CATALOG: readonly ShortcutEntry[] = [
   { id: "core:settings", title: "Open Settings (customize shortcuts)", category: "Navigation", macKeys: ["⌘", ","], otherKeys: ["Ctrl", ","], source: "core" },
 
   // Sidebar & Focus
-  { id: "studio:focus-sidebar", title: "Focus Bots & Threads sidebar", category: "Sidebar & Focus", macKeys: ["⌘", "0"], otherKeys: ["Ctrl", "0"], source: "studio" },
+  { id: "studio:jump-thread", title: "Jump to thread 1–10 in sidebar", category: "Sidebar & Focus", macKeys: ["⌘", "1–9 / 0"], otherKeys: ["Ctrl", "1–9 / 0"], source: "studio" },
+  { id: "studio:focus-sidebar", title: "Focus Bots & Threads sidebar", category: "Sidebar & Focus", macKeys: ["⌘", "⌥", "0"], otherKeys: ["Ctrl", "Alt", "0"], source: "studio" },
   { id: "core:sidebar-toggle", title: "Toggle sidebar", category: "Sidebar & Focus", macKeys: ["⌘", "\\"], otherKeys: ["Ctrl", "\\"], source: "core" },
   { id: "studio:prev-thread", title: "Previous thread in sidebar", category: "Sidebar & Focus", macKeys: ["⌘", "⌥", "↑"], otherKeys: ["Ctrl", "Alt", "↑"], source: "studio" },
   { id: "studio:next-thread", title: "Next thread in sidebar", category: "Sidebar & Focus", macKeys: ["⌘", "⌥", "↓"], otherKeys: ["Ctrl", "Alt", "↓"], source: "studio" },
@@ -124,7 +125,7 @@ export function studioShortcutCommands(): PluginCommandRegistration[] {
     {
       id: "focus-sidebar",
       title: "Studio: Focus sidebar",
-      defaultShortcut: { key: "0", mod: true },
+      defaultShortcut: { key: "0", mod: true, alt: true },
       isAvailable: () => !!getSidebarShortcutActions(),
       run: () => { getSidebarShortcutActions()?.focusSidebar(); },
     },
