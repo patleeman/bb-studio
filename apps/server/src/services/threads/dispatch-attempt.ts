@@ -1,7 +1,6 @@
 import { spawnFirstTurnEscalation } from "./agent-sender.fork.js";
 import { systemAuthored } from "./automation-notice.fork.js";
 import { systemCompactionNotice } from "./system-compaction.fork.js";
-import { startsNoTurn } from "./turnless-dispatch.fork.js";
 import {
   requestQueuedMachineReadiness,
   requestQueuedMessageDispatch,
@@ -514,7 +513,6 @@ async function runDispatchAttempt(
     waitingOn: QueuedMessageWaitingOn,
     recheckAt: number | null = null,
   ): DispatchAttemptOutcome => {
-    if (startsNoTurn(thread, queuedMessage.input)) return { kind: "dispatched", messageSequence: null };
     const entry = recordQueuedMessageWait(deps, {
       thread,
       message: {
@@ -729,7 +727,7 @@ async function runDispatchAttempt(
     }
   };
 
-  if (!sendNow && !startsNoTurn(thread, payload.input) && hasMessageDispatchHooks()) {
+  if (!sendNow && hasMessageDispatchHooks()) {
     const outcome = await runMessageDispatchHookPass(deps, {
       thread,
       threadResponse: toThreadResponseFromThread(deps, { thread }),

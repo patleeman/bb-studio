@@ -8,7 +8,7 @@ import { z } from "zod";
 import {
   adoptUiTokenHash,
   resetUiTokenForTests,
-} from "../../../src/services/fork-import/bring-over/ui-token.js";
+} from "../../../src/services/plugins/ui-token.fork.js";
 import { forkAppWindowCaller } from "../../../src/services/plugins/fork-app-window-caller.js";
 import { startTestServer } from "../../helpers/test-app.js";
 

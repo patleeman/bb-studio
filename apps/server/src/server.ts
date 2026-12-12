@@ -1,4 +1,3 @@
-import { setAutoRouterPluginRpc } from "./services/threads/router-auto.fork.js";
 import { registerForkHeadless } from "./services/fork-headless/index.js";
 import {
   getOrCreateServerId,
@@ -11,9 +10,7 @@ import {
 } from "./services/machines/server-access.js";
 import { createPluginUpdateJobs } from "./services/plugins/plugin-update-jobs.js";
 import { registerForkProviderMoveRoutes } from "./services/threads/thread-provider-move-routes.fork.js";
-import { registerForkRecentlyDeletedRoutes } from "./services/threads/thread-recently-deleted.fork.js";
 import { registerForkApprovalRoutes } from "./services/fork-approvals/index.js";
-import { registerForkImportRoutes } from "./services/fork-import/index.js";
 import { registerSkillsRegistryGate } from "./services/skills/registry-policy.fork.js";
 import { registerForkThreadSuccessors } from "./services/threads/thread-successor.fork.js";
 import { markListQuiet } from "./ws/list-quiet.fork.js";
@@ -1054,11 +1051,8 @@ export function createApp(
   registerServerMoveRoutes(publicApi, deps, serverMove);
   registerServerSweepRoutes(publicApi, deps);
   registerAccessRoutes(publicApi, deps);
-  registerForkImportRoutes(publicApi, deps, pluginService);
   registerForkApprovalRoutes(publicApi);
   registerForkProviderMoveRoutes(publicApi, deps, pluginService);
-  registerForkRecentlyDeletedRoutes(publicApi, deps, pluginService);
-  setAutoRouterPluginRpc(deps.db, pluginService);
   app.route("/api/v1", publicApi);
   app.use("/api/v1/*", () => {
     throw new ApiError(404, "not_found", "Not found");

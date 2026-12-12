@@ -1,8 +1,6 @@
-import { assertRunLockAllowsCreate, assertRunLockAllowsUpdate, corruptMetadataIds } from "../../services/threads/thread-run-lock.fork.js";
 import { operationComplete } from "../../services/lib/operation-response.js";
 import { countUnarchivedThreadDescendants } from "../../services/threads/thread-archive.js";
 import { askBeforeThreadDelete } from "../../services/threads/thread-delete-hooks.fork.js";
-import { keepDeletedThread } from "../../services/threads/thread-recently-deleted.fork.js";
 import { listThreadCascades } from "../../services/threads/thread-cascade.js";
 import { readSidebarThreadPage } from "../../services/threads/sidebar-thread-page.js";
 import { cancelAbandonedProviderCreations } from "../../services/threads/thread-environment-providers.js";
@@ -306,7 +304,7 @@ export function registerThreadBaseRoutes(app: Hono, deps: AppDeps): void {
         `Ignoring corrupt plugin metadata for thread ${threadId}, plugin ${payload.pluginId}`,
       );
     }
-    return context.json({ threads, ...corruptMetadataIds(corruptThreadIds) } satisfies PluginThreadMetadataListResponse);
+    return context.json({ threads } satisfies PluginThreadMetadataListResponse);
   });
 
   get(routes.running, (context) => {
@@ -413,7 +411,6 @@ export function registerThreadBaseRoutes(app: Hono, deps: AppDeps): void {
   });
 
   post(routes.create, async (context, payload) => {
-    assertRunLockAllowsCreate(deps, context, payload);
     if (payload.sectionId) {
       requireThreadSection(deps, payload.sectionId);
     }
@@ -430,7 +427,6 @@ export function registerThreadBaseRoutes(app: Hono, deps: AppDeps): void {
   });
 
   post(routes.fork, async (context, payload) => {
-    assertRunLockAllowsCreate(deps, context, payload);
     const thread = await createThreadForkFromRequest(deps, payload, {
       createdByUserId: getRequestUser(context),
     });
@@ -467,7 +463,6 @@ export function registerThreadBaseRoutes(app: Hono, deps: AppDeps): void {
 
   patch(routes.update, async (context, payload) => {
     const thread = requirePublicThread(deps.db, context.req.param("id"));
-    assertRunLockAllowsUpdate(deps, thread, payload);
     if (payload.parentThreadId) {
       assertValidParentThread(deps, {
         childThreadId: thread.id,
@@ -553,8 +548,6 @@ export function registerThreadBaseRoutes(app: Hono, deps: AppDeps): void {
       deps,
       thread,
     });
-    const kept = await keepDeletedThread(thread.id, { permanent: payload.permanent, context });
-    if (kept) return context.json({ ...operationComplete(), recentlyDeleted: kept });
     const dependents = listThreadDeletionTree(deps.db, thread.id);
     await askBeforeThreadDelete(dependents.map((dependent) => dependent.id));
     markThreadDeleted(deps.db, deps.hub, { threadId: thread.id });
