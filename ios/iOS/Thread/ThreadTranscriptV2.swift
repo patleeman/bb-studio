@@ -59,6 +59,9 @@ enum ThreadTranscriptRow: Identifiable, Equatable {
         var sameTurn = false
         var relayed: RelayedMessage?
         var quiet = false
+        /// Folded activity blocks (thinking, tool calls) and silent reply from a quiet turn.
+        var foldedActivity: [[TimelineRow]] = []
+        var foldedReply: String?
         /// Persistent emoji reaction badges attached to this message.
         var reactions: [MessageReactionBadge] = []
     }
@@ -116,6 +119,15 @@ enum ThreadTranscriptRow: Identifiable, Equatable {
                     speaker = nil
                     if !relayed.urgent, let pass = Self.passReply(after: index, in: items) {
                         state.quiet = true
+                        for folded in items[index..<pass] {
+                            if case .activity(let rows) = folded {
+                                state.foldedActivity.append(rows)
+                            }
+                        }
+                        if case .message(let reply) = items[pass] {
+                            let trimmed = reply.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                            if !trimmed.isEmpty { state.foldedReply = trimmed }
+                        }
                         index = pass + 1
                     }
                 }
@@ -161,7 +173,12 @@ struct ThreadTranscriptRowView: View {
                 Group {
                     switch item {
                     case .message where state.relayed != nil:
-                        RelayedRow(relayed: state.relayed!, quiet: state.quiet, title: state.relayed!.senderThreadId.flatMap(actions.threadTitle))
+                        RelayedRow(
+                            relayed: state.relayed!,
+                            quiet: state.quiet,
+                            title: state.relayed!.senderThreadId.flatMap(actions.threadTitle),
+                            foldedActivity: state.foldedActivity,
+                            foldedReply: state.foldedReply)
                     case .message(let row):
                         MessageBubble(
                             row: row, projectId: actions.projectId, react: actions.draftReply,

@@ -211,6 +211,8 @@ struct RelayedRow: View {
     let relayed: RelayedMessage
     var quiet = false
     var title: String?
+    var foldedActivity: [[TimelineRow]] = []
+    var foldedReply: String?
     @State private var expanded = false
 
     private var symbol: String {
@@ -247,13 +249,26 @@ struct RelayedRow: View {
             .accessibilityHint(expanded ? "Hides the message" : "Shows the whole message")
             .accessibilityIdentifier("relayedRow")
             if expanded {
-                MarkdownText(relayed.body)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 10)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .transition(.opacity)
+                VStack(alignment: .leading, spacing: 10) {
+                    MarkdownText(relayed.body)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    if !foldedActivity.isEmpty {
+                        Divider().opacity(0.4)
+                        ForEach(Array(foldedActivity.enumerated()), id: \.offset) { _, rows in
+                            ActivityGroup(rows: rows)
+                        }
+                    }
+                    if let foldedReply {
+                        Text(foldedReply)
+                            .font(.caption.monospaced())
+                            .foregroundStyle(.tertiary)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.bottom, 10)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .transition(.opacity)
             }
         }
         .background(.fill.quaternary, in: .rect(cornerRadius: 12, style: .continuous))
