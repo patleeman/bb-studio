@@ -124,8 +124,8 @@ enum ThreadTranscriptRow: Identifiable, Equatable {
                                 state.foldedActivity.append(rows)
                             }
                         }
-                        if case .message(let reply) = items[pass] {
-                            let trimmed = reply.text.trimmingCharacters(in: .whitespacesAndNewlines)
+                        if case .message(let reply) = items[pass], let replyText = reply.text {
+                            let trimmed = replyText.trimmingCharacters(in: .whitespacesAndNewlines)
                             if !trimmed.isEmpty { state.foldedReply = trimmed }
                         }
                         index = pass + 1
