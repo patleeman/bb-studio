@@ -92,19 +92,21 @@ final class BotShellTests: XCTestCase {
     }
 
     @MainActor
-    func testLaunchLandsOnHomeWithMainAsTheConversationOnce() throws {
+    func testLaunchLandsOnNewConversationWithMainAsTheConversationOnce() throws {
         let store = BotSpacesStore(serverURL: server)
         let shell = Router()
         shell.land(store) { _, main in main }
         XCTAssertFalse(shell.landed, "nothing to land on before spaces load")
         store.seedForDemo(try Self.spaces(), views: [:])
         shell.land(store) { _, main in main }
-        XCTAssertEqual(shell.path, [], "the app opens on Home")
+        XCTAssertEqual(shell.tab, .conversations, "the app opens on Conversations tab")
+        XCTAssertEqual(shell.path, [.newConversation(text: "", botId: nil)], "the app opens straight into New Conversation")
         XCTAssertEqual(shell.conversation, "thr_a_main", "Main is the open Duo's conversation")
         shell.openConversation("thr_other")
         shell.path = []
         shell.land(store) { _, main in main }
         XCTAssertEqual(shell.conversation, "thr_other", "landing happens once")
+        XCTAssertEqual(shell.path, [], "landing does not re-push New Conversation")
     }
 
     // MARK: Rows

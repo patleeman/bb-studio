@@ -242,8 +242,9 @@ final class Router: ObservableObject {
         if conversation != threadId { conversation = threadId }
     }
 
-    /// Once the Bots load: Home, with the conversation the app was last on
-    /// (or the Bot's Main) as the open Duo's conversation column.
+    /// Once the Bots load: open straight into New Conversation (unless a deep
+    /// link is pending), with the last conversation (or Main) as the open Duo's
+    /// conversation column.
     func land(_ store: BotSpacesStore, opening: (BotSpace, String) -> String) {
         guard !landed, let bot = BotShell.shownBot(store.spaces, chosen: shownBotId),
               let main = BotShell.mainThreadId(bot, view: store.view(for: bot.id))
@@ -251,6 +252,10 @@ final class Router: ObservableObject {
         landed = true
         shownBotId = bot.id
         conversation = opening(bot, main)
+        if pending == nil, path.isEmpty, feedPath.isEmpty, libraryPath.isEmpty, searchPath.isEmpty {
+            tab = .conversations
+            path = [.newConversation(text: "", botId: nil)]
+        }
     }
 
     /// Another Bot: its feed and its conversations, nothing pushed.
