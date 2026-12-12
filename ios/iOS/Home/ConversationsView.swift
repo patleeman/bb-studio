@@ -649,7 +649,7 @@ private struct BotHeaderStatusLine: View {
                 }
             } else if indicators.unread > 0 {
                 HStack(spacing: 3) {
-                    StatusDot(color: look.accent)
+                    ThreadStatusDot(color: look.accent)
                     Text("\(indicators.unread) unread")
                         .font(font)
                         .foregroundStyle(.secondary)
@@ -684,9 +684,9 @@ struct HomeConversationRow: View {
                     if isNeedsYou {
                         NeedsYouDot()
                     } else if isFailed {
-                        StatusDot(color: look.error)
+                        ThreadStatusDot(color: look.error)
                     } else if isUnread {
-                        StatusDot(color: look.accent)
+                        ThreadStatusDot(color: look.accent)
                     }
                     Text(line.title).font(.body.weight(.semibold)).lineLimit(1).layoutPriority(1)
                     Spacer(minLength: 4)
@@ -738,12 +738,12 @@ struct NeedsYouDot: View {
     @Environment(\.look) private var look
 
     var body: some View {
-        StatusDot(color: look.needsYou)
+        ThreadStatusDot(color: look.needsYou)
     }
 }
 
 /// A small status indicator dot (needs you, unread, failed).
-struct StatusDot: View {
+struct ThreadStatusDot: View {
     let color: Color
 
     var body: some View {
@@ -836,7 +836,7 @@ struct HomeWorkerLines: View {
                     }
                     if summary.failed > 0 {
                         HStack(spacing: 3) {
-                            StatusDot(color: look.error)
+                            ThreadStatusDot(color: look.error)
                             Text("\(summary.failed)")
                                 .font(.caption.monospacedDigit())
                                 .foregroundStyle(look.error)
@@ -1394,9 +1394,9 @@ private struct HomeThreadsSection: View {
                         if isNeedsInput {
                             NeedsYouDot()
                         } else if isFailed {
-                            StatusDot(color: look.error)
+                            ThreadStatusDot(color: look.error)
                         } else if isUnread {
-                            StatusDot(color: look.accent)
+                            ThreadStatusDot(color: look.accent)
                         }
                         Text(thread.title)
                             .font(.subheadline)
