@@ -349,7 +349,7 @@ private struct ShellNoBotDestination: View {
     }
 }
 
-/// Conversations at the root of its tab: a large title, and New conversation in the bar.
+/// Conversations at the root of its tab: a large title.
 private struct ConversationsScreen: View {
     let bot: BotSpace
     @ObservedObject var store: BotSpacesStore
@@ -358,15 +358,6 @@ private struct ConversationsScreen: View {
         ConversationsView(bot: bot, store: store)
             .navigationTitle("Conversations")
             .navigationBarTitleDisplayMode(.large)
-            .toolbar { ToolbarItem(placement: .primaryAction) { NewConversationButton() } }
-    }
-}
-
-/// New conversation, in Conversations' bar and the open Duo's conversation column.
-private struct NewConversationButton: View {
-    var body: some View {
-        Button { Router.shared.newConversation() } label: { Label("New conversation", systemImage: "square.and.pencil") }
-            .accessibilityIdentifier("conversationsNew")
     }
 }
 
@@ -593,7 +584,6 @@ private struct ShellPages: View {
                 ToolbarItem(placement: .topBarTrailing) {
                     ListPaneButton(fits: panes.listFits, shown: panes.list > 0 || router.listPane.overlaid)
                 }
-                ToolbarItem(placement: .topBarTrailing) { NewConversationButton() }
             }
             .shellSurface()
     }
