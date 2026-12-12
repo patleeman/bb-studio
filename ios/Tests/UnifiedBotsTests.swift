@@ -555,7 +555,7 @@ final class UnifiedBotsTests: XCTestCase {
         XCTAssertEqual(listed.first { $0.id == "bot_b" }?.archivedAt, 1_700_000_000_000)
         let listCall = try XCTUnwrap(recorded.get())
         XCTAssertTrue(listCall.path.hasSuffix("/rpc/bot_list"), "path: \(listCall.path)")
-        XCTAssertEqual(listCall.body?["includeArchived"]?.boolValue, true)
+        XCTAssertEqual(listCall.body?["includeArchived"], .bool(true))
 
         // HTTP 400 error on bot_archive throws
         client.transport = { _, _, _ in
@@ -605,7 +605,7 @@ final class UnifiedBotsTests: XCTestCase {
                 let json = #"{"bot":{"id":"\#(botId)","name":"Bea","avatar":"B","primary":false,"state":"stopped","threadId":"thr_b_main","archivedAt":null},"run":null}"#
                 return (200, Data(#"{"ok":true,"result":\#(json)}"#.utf8))
             case "bot_list":
-                let includeArchived = input["includeArchived"]?.boolValue ?? false
+                let includeArchived = (input["includeArchived"] == .bool(true))
                 let archived = archivedIds.get()
                 let items: [(String, String, String, Bool)] = [
                     ("bot_a", "Ada", "A", true),
