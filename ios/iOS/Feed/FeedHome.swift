@@ -25,6 +25,12 @@ struct FeedHomeView: View {
 
     var body: some View {
         List {
+            Section {
+                HomeNewConversationBar()
+            }
+            .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
+            .listRowBackground(Color.clear)
+            .listRowSeparator(.hidden)
             HomeFeedSection(store: feed, bots: bots, scope: scopeBinding)
         }
         .modifier(ShellListStyle())
@@ -35,6 +41,169 @@ struct FeedHomeView: View {
         .overlay(alignment: .bottom) { FeedToastView(store: feed) }
         .shellTitle("Home")
         .accessibilityIdentifier("feedHome")
+    }
+}
+
+/// Inline new-conversation composer bar at the top of Home: type or dictate
+/// right from launch to start a Fluid Thread, or tap `+` to open the full
+/// New Thread screen with attachments, Bot, and model pickers.
+struct HomeNewConversationBar: View {
+    @EnvironmentObject private var app: AppModel
+    @Environment(\.look) private var look
+    @ObservedObject private var router = Router.shared
+    @AppStorage(ServerScope.key("newThreadProjectId"), store: AppGroup.defaults) private var savedProjectId = ""
+    @State private var text = ""
+    @State private var sending = false
+    @State private var error: String?
+    @StateObject private var talk = HoldToTalk(threadId: nil)
+    @State private var talkTyped: String?
+    @FocusState private var focused: Bool
+
+    private var trimmed: String { text.trimmingCharacters(in: .whitespacesAndNewlines) }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(alignment: .bottom, spacing: 6) {
+                Button {
+                    let draft = trimmed
+                    focused = false
+                    text = ""
+                    router.newConversation(botId: nil, text: draft)
+                } label: {
+                    Image(systemName: "plus")
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 30, height: 30)
+                        .background(.fill.tertiary, in: .circle)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("New conversation options")
+                .accessibilityIdentifier("homeComposerExpand")
+
+                TextField(TalkIndicator.placeholder(talk) ?? "Ask anything…", text: $text, axis: .vertical)
+                    .font(.body)
+                    .lineLimit(1...4)
+                    .focused($focused)
+                    .padding(.vertical, 5)
+                    .accessibilityIdentifier("homeComposerInput")
+
+                Button {
+                    if talk.isActive {
+                        talk.end()
+                    } else {
+                        talk.startDictation()
+                    }
+                } label: {
+                    Image(systemName: talk.isActive ? "stop.circle.fill" : "mic.fill")
+                        .font(.system(size: 18, weight: .medium))
+                        .foregroundStyle(talk.isActive ? Color.red : look.micTint)
+                        .frame(width: 30, height: 30)
+                        .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(talk.isActive ? "Stop dictation" : "Dictate")
+                .accessibilityIdentifier("homeComposerMic")
+
+                if !trimmed.isEmpty || sending {
+                    Button(action: start) {
+                        Group {
+                            if sending {
+                                ProgressView().controlSize(.small)
+                            } else {
+                                Image(systemName: "arrow.up.circle.fill")
+                                    .font(.system(size: 26))
+                            }
+                        }
+                        .frame(width: 30, height: 30)
+                        .contentShape(.rect)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(sending || trimmed.isEmpty)
+                    .accessibilityLabel("Send")
+                    .accessibilityIdentifier("homeComposerSend")
+                }
+            }
+            .padding(.horizontal, 10)
+            .padding(.vertical, 7)
+            .modifier(BotComposerGlass(active: true))
+
+            if let error {
+                HStack(spacing: 8) {
+                    Text(error)
+                        .font(.caption)
+                        .foregroundStyle(.red)
+                        .lineLimit(2)
+                    Spacer(minLength: 4)
+                    Button("Open composer") {
+                        let draft = trimmed
+                        self.error = nil
+                        router.newConversation(botId: nil, text: draft)
+                    }
+                    .font(.caption.weight(.semibold))
+                }
+                .padding(.horizontal, 6)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("homeNewConversationBar")
+        .onAppear {
+            let insert: (String) -> Void = { spoken in
+                text = TalkDraft.finished(spoken, typed: &talkTyped, draft: text)
+            }
+            talk.insert = insert
+            talk.send = insert
+        }
+        .modifier(TalkDraft(talk: talk, draft: $text, typed: $talkTyped))
+        .modifier(TalkLifecycle(talk: talk))
+        .onChange(of: talk.error) { _, next in if let next { error = next } }
+    }
+
+    private func start() {
+        let prompt = trimmed
+        guard !prompt.isEmpty, !sending else { return }
+        sending = true
+        error = nil
+        focused = false
+        Task {
+            do {
+                let client = app.client
+                let projects = (try? await client.projects()) ?? []
+                let projectId = NewThreadProject.resolve(saved: savedProjectId, projects: projects)
+                var choice = (try? await client.projectDefaults(projectId)) ?? ExecutionChoice()
+                if choice.model == nil || choice.model?.isEmpty == true {
+                    if let opts = try? await client.executionOptions(providerId: choice.providerId),
+                       let firstModel = opts.models.first {
+                        choice = ExecutionChoice(
+                            providerId: choice.providerId ?? opts.providers.first { $0.available != false }?.id,
+                            model: firstModel.id,
+                            reasoningLevel: choice.reasoningLevel,
+                            permissionMode: choice.permissionMode)
+                    }
+                }
+                let threadId: String
+                if let model = choice.model, !model.isEmpty {
+                    threadId = try await client.startConversation(
+                        botId: nil,
+                        projectId: projectId,
+                        text: prompt,
+                        choice: choice,
+                        explicit: [])
+                } else {
+                    threadId = try await client.createThread(
+                        projectId: projectId,
+                        text: prompt,
+                        attachments: [],
+                        options: ExecutionChoice(),
+                        workspace: .projectDefault).id
+                }
+                text = ""
+                sending = false
+                app.open(.conversation(threadId))
+            } catch {
+                sending = false
+                self.error = BBClient.describe(error, server: app.client.baseURL)
+            }
+        }
     }
 }
 

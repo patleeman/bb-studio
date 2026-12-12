@@ -269,11 +269,11 @@ final class Router: ObservableObject {
     }
 
     /// New conversation, pushed over what Conversations' stack shows: Back returns there, and its draft waits.
-    func newConversation(botId: String? = nil) {
+    func newConversation(botId: String? = nil, text: String = "") {
         if let botId { shownBotId = botId }
         newRequests += 1
         tab = .conversations
-        push(.newConversation(text: "", botId: botId))
+        push(.newConversation(text: text, botId: botId))
     }
 
     func focusInput() {
