@@ -123,13 +123,18 @@ extension ThreadView {
     func finish() {
         session.finishing = true
         let threadId = model.threadId
+        let isBotConversation = conversation != nil
         Task {
             do {
-                try await client.finishConversation(threadId: threadId)
+                if isBotConversation {
+                    try await client.finishConversation(threadId: threadId)
+                } else {
+                    try await client.archive(threadId)
+                }
                 shell?.refresh()
                 shell?.showList()
             } catch {
-                model.error = BBClient.describe(error, plugin: "Studio", server: client.baseURL)
+                model.error = BBClient.describe(error, plugin: isBotConversation ? "Studio" : nil, server: client.baseURL)
             }
             session.finishing = false
         }

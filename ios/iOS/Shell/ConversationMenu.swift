@@ -69,11 +69,11 @@ struct ConversationMenuItems: View {
             }
             item("Copy Thread ID", "number", .copyId, id: "menuCopyId")
         } label: { Label("Share & notifications", systemImage: "square.and.arrow.up") }
-        if isConversation, ConversationFinish.canRemove(conversation?.conversation, running: model.thread?.isRunning == true) {
+        if canArchive {
             Section {
                 Button { session.run(.archive) } label: {
                     Label(session.finishing ? "Archiving…" : "Archive", systemImage: "archivebox")
-                    Text(ConversationFinish.archiveHint)
+                    if isConversation { Text(ConversationFinish.archiveHint) }
                 }
                 .disabled(session.finishing)
                 .accessibilityIdentifier("menuArchive")
@@ -87,6 +87,21 @@ struct ConversationMenuItems: View {
                     .accessibilityIdentifier("menuDelete")
             }
         }
+    }
+
+    /// Any non-Main conversation (even before the sidebar list has refreshed it)
+    /// or standalone thread that isn't already archived or running.
+    private var canArchive: Bool {
+        if isConversation {
+            guard let conversation, let main = conversation.mainThreadId, main != session.threadId else { return false }
+            if let listed = conversation.conversation {
+                return ConversationFinish.canRemove(listed, running: model.thread?.isRunning == true)
+            }
+            guard let thread = model.thread else { return false }
+            return thread.parentThreadId == nil && thread.archivedAt == nil && !thread.isRunning
+        }
+        guard let thread = model.thread else { return false }
+        return thread.archivedAt == nil && !thread.isRunning
     }
 
     /// Any of the Bot's conversations but Main, listed or not (an archived or
