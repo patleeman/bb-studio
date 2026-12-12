@@ -1,4 +1,3 @@
-import { forkToolCallOutOfScope } from "../threads/foreign-tool-allowlist.fork.js";
 import type { Thread, ToolCallResponse } from "@bb/domain";
 import type { LoggedPendingInteractionWorkSessionDeps } from "../../types.js";
 import {
@@ -21,7 +20,7 @@ export function runThreadPluginToolCall(
   args: RunThreadPluginToolCallArgs,
 ): Promise<ToolCallResponse> | null {
   const pluginTool = findPluginAgentTool(args.tool);
-  if (!pluginTool || forkToolCallOutOfScope(deps.db, args.thread.id, { name: args.tool, pluginId: pluginTool.pluginId })) {
+  if (!pluginTool) {
     return null;
   }
   const { thread } = args;

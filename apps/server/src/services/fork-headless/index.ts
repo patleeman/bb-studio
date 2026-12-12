@@ -22,7 +22,7 @@ import {
   enableHeadlessAppWindow,
   runAsHeadlessAppWindow,
   UI_TOKEN_HEADER,
-} from "../fork-import/bring-over/ui-token.js";
+} from "../plugins/ui-token.fork.js";
 import {
   HEADLESS_PAGE_CSP,
   HEADLESS_PAGE_HTML,

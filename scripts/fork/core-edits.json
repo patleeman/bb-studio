@@ -37,9 +37,9 @@
       "budget": 7
     },
     "apps/app/src/components/pickers/ModelReasoningPicker.tsx": {
-      "seam": "composer-labels, model-picker-gate, picker-browse, sign-in-errors, router-auto",
-      "intent": "An unknown model id shows a readable label (formatUnknownModelLabel, unknownModelLabel.fork.ts, imported at the top of the file) instead of the raw id, and the trigger's reasoning half comes from triggerReasoningLabel (same file): a model the catalog lacks still shows its stored level, so a thread reads \"Opus 5.5 Medium\" like the new-thread page. ModelReasoningPicker returns forkModelPickerGate(<Popover…>, { hasSelectedModel }) (components/fork/ForkModelPickerGate.tsx, imported at the top of the file), so a plugin's slots.experimental_modelPickerGate can stand in for the picker (Studio's \"Sign in\" while no provider is ready). A provider tab click only browses: handleProviderSelect takes commit (default true) and the tab's onClick passes false, so onSelectedProviderChange is not called and the tab shows that provider's models as a preview; picking a model or a reasoning level while previewing sends one onProviderModelChange(previewPick(...)) (previewPick.fork.ts, imported at the top of the file) with the provider, model and level together, so the composer never stores a model under the old provider; without that prop it falls back to onSelectedProviderChange then onModelChange. The provider cycle chord still commits. A provider tab whose provider isn't signed in draws SignedOutTabMark (signedOutProviders.fork.tsx, imported at the top of the file, its states from useSignedOutProviderIds). The browse preview starts from the model last used with that provider (useRememberedProviderModel, rememberedProviderModel.fork.ts, imported at the top of the file: the model any composer last showed for it this session, else the stored one) when its catalog is verified, so picking only a level on another provider's tab keeps that model, or the default when it's gone. The tabs are drawn in signedInFirst order, and useBrowseSignedInOnOpen (both signedOutProviders.fork.tsx) browses the first signed-in provider's tab when the picker opens while the selected provider is signed out and the user isn't browsing yet. A clicked model, or a clicked level outside handoff mode, closes the picker; arrow keys change the level with it open. Optional autoModel (autoModelOption.fork.tsx, imported at the top of the file) renders an Auto option row at the top of the popover, displays \"Auto\" in the trigger when selected on a new thread or \"Auto · <Model>\" via AutoRunningPrefix when showModel is set on an Auto-managed running thread, and clears Auto when a concrete model, committed provider, reasoning level, or model/reasoning cycle shortcut is chosen.",
-      "budget": 90
+      "seam": "composer-labels, model-picker-gate, picker-browse, sign-in-errors",
+      "intent": "An unknown model id shows a readable label (formatUnknownModelLabel, unknownModelLabel.fork.ts, imported at the top of the file) instead of the raw id, and the trigger's reasoning half comes from triggerReasoningLabel (same file): a model the catalog lacks still shows its stored level, so a thread reads \"Opus 5.5 Medium\" like the new-thread page. ModelReasoningPicker returns forkModelPickerGate(<Popover…>, { hasSelectedModel }) (components/fork/ForkModelPickerGate.tsx, imported at the top of the file), so a plugin's slots.experimental_modelPickerGate can stand in for the picker (Studio's \"Sign in\" while no provider is ready). A provider tab click only browses: handleProviderSelect takes commit (default true) and the tab's onClick passes false, so onSelectedProviderChange is not called and the tab shows that provider's models as a preview; picking a model or a reasoning level while previewing sends one onProviderModelChange(previewPick(...)) (previewPick.fork.ts, imported at the top of the file) with the provider, model and level together, so the composer never stores a model under the old provider; without that prop it falls back to onSelectedProviderChange then onModelChange. The provider cycle chord still commits. A provider tab whose provider isn't signed in draws SignedOutTabMark (signedOutProviders.fork.tsx, imported at the top of the file, its states from useSignedOutProviderIds). The browse preview starts from the model last used with that provider (useRememberedProviderModel, rememberedProviderModel.fork.ts, imported at the top of the file: the model any composer last showed for it this session, else the stored one) when its catalog is verified, so picking only a level on another provider's tab keeps that model, or the default when it's gone. The tabs are drawn in signedInFirst order, and useBrowseSignedInOnOpen (both signedOutProviders.fork.tsx) browses the first signed-in provider's tab when the picker opens while the selected provider is signed out and the user isn't browsing yet. A clicked model, or a clicked level outside handoff mode, closes the picker; arrow keys change the level with it open.",
+      "budget": 60
     },
     "apps/app/src/components/secondary-panel/NewTabFileSearch.tsx": {
       "seam": "new-tab-items",
@@ -157,14 +157,14 @@
       "budget": 6
     },
     "apps/cli/src/commands/server.ts": {
-      "seam": "import-sync, export-timeout",
-      "intent": "Registers the `bb server mirror` commands (commands/fork-import.ts). One fork import (server-export-timeout.fork.ts): `bb server export` takes --timeout <seconds> (default 1800) and two commander hooks (preAction beginServerExportTimeout, postAction endServerExportTimeout) raise undici's headers timeout around the export action only (a process-wide dispatcher swap, fine for this one-shot command); the action body stays upstream's, so a server that needs more than 300 s to build its archive does not fail the export.",
-      "budget": 16
+      "seam": "export-timeout",
+      "intent": "One fork import (server-export-timeout.fork.ts): `bb server export` takes --timeout <seconds> (default 1800) and two commander hooks (preAction beginServerExportTimeout, postAction endServerExportTimeout) raise undici's headers timeout around the export action only (a process-wide dispatcher swap, fine for this one-shot command); the action body stays upstream's, so a server that needs more than 300 s to build its archive does not fail the export.",
+      "budget": 12
     },
     "apps/server/src/server.ts": {
-      "seam": "import-sync, approvals, skills-registry-policy, thread-successor, list-quiet, provider-move, recently-deleted, headless-approver, router-auto",
-      "intent": "Registers the fork's import routes (/api/v1/fork/import/* and /api/v1/fork/bring-over/*, given the plugin service so a plugin from bb can be added) and approval routes (/api/v1/fork/approvals/*) beside the server-move routes. registerForkImportRoutes also starts the import jobs on their own timer (fork-import/sweeps.ts) when forkBeforeDatabase named a data dir, so it must stay called from createApp. One fork import and registerSkillsRegistryGate(publicApi, deps.db) right before registerSkillsRegistryRoutes, so every /skills-registry request is first put to the plugins' registry policies (services/skills/registry-policy.fork.ts). One fork import and registerForkThreadSuccessors(deps.db) after the registry gate, so archived-thread errors can look up the handoff chain. One fork import and the /ws route's onOpen calls markListQuiet(socket, context.req.url) before onClientSocketOpen, so a client that opened /ws?listEvents=status is quiet (ws/list-quiet.fork.ts). One fork import and registerForkProviderMoveRoutes(publicApi, deps, pluginService) right after registerForkApprovalRoutes (the plugin service resolves plugin RPC callers for the move's \"by\"): POST/GET /api/v1/threads/:id/move-provider and /api/v1/fork/provider-move/* (services/threads/thread-provider-move-routes.fork.ts), which also hands deps.db to the turn-context seam. registerForkRecentlyDeletedRoutes (services/threads/thread-recently-deleted.fork.ts, given the plugin service to name the caller) adds /api/v1/fork/threads/delete-plan and /api/v1/fork/threads/:id/restore-deleted. One fork import and registerForkHeadless(publicApi, deps) right after publicApi's browser-request guard and before every route (services/fork-headless/index.ts): with BB_STUDIO_HEADLESS_APPROVER=1 on a server no desktop app started, its middleware must run before the plugin and bring-over routes (it marks a signed-in browser's plugin RPC and bring-over requests as the app window and strips the headless session cookies and any UI token header before plugin HTTP/WebSocket routes), and it adds /api/v1/fork/headless/* (passkey sign-in). One fork import and setAutoRouterPluginRpc(deps.db, pluginService) (services/threads/router-auto.fork.ts) registers this server instance's plugin RPC for the Auto thread-spawn hook.",
-      "budget": 20
+      "seam": "approvals, skills-registry-policy, thread-successor, list-quiet, provider-move, headless-approver",
+      "intent": "Registers the fork's approval routes (/api/v1/fork/approvals/*) beside the server-move routes. One fork import and registerSkillsRegistryGate(publicApi, deps.db) right before registerSkillsRegistryRoutes, so every /skills-registry request is first put to the plugins' registry policies (services/skills/registry-policy.fork.ts). One fork import and registerForkThreadSuccessors(deps.db) after the registry gate, so archived-thread errors can look up the handoff chain. One fork import and the /ws route's onOpen calls markListQuiet(socket, context.req.url) before onClientSocketOpen, so a client that opened /ws?listEvents=status is quiet (ws/list-quiet.fork.ts). One fork import and registerForkProviderMoveRoutes(publicApi, deps, pluginService) right after registerForkApprovalRoutes (the plugin service resolves plugin RPC callers for the move's \"by\"): POST/GET /api/v1/threads/:id/move-provider and /api/v1/fork/provider-move/* (services/threads/thread-provider-move-routes.fork.ts), which also hands deps.db to the turn-context seam. One fork import and registerForkHeadless(publicApi, deps) right after publicApi's browser-request guard and before every route (services/fork-headless/index.ts): with BB_STUDIO_HEADLESS_APPROVER=1 on a server no desktop app started, its middleware must run before the plugin routes (it marks a signed-in browser's plugin RPC requests as the app window and strips the headless session cookies and any UI token header before plugin HTTP/WebSocket routes), and it adds /api/v1/fork/headless/* (passkey sign-in).",
+      "budget": 12
     },
     "apps/server/src/services/plugins/plugin-service.ts": {
       "seam": "quiet-turns, plugin-events, bundled-studio, secret-redaction",
@@ -172,9 +172,9 @@
       "budget": 25
     },
     "apps/server/src/services/threads/dispatch-attempt.ts": {
-      "seam": "import-sync, system-compaction, thread-notices, agent-sender",
-      "intent": "When startsNoTurn(thread, input) (services/threads/turnless-dispatch.fork.ts) says the attempt is the first dispatch of a pending fork with an empty input, runDispatchAttempt skips the message.dispatch hook pass and waitOn returns dispatched without writing a queued row. An empty-input fork (Reply in thread) then starts as an idle fork even when the concurrency limit is full, and never stores an empty queued message. compactThreadContext takes an optional reason; with one it dispatches with systemCompactionNotice(reason) (system-compaction.fork.ts, imported at the top of the file), so the compaction turn is the system's and its request carries { kind: \"compaction\", reason }, and runOperationDispatch passes the attempt's systemNotice on to sendThreadMessage. Without a reason the compaction is the user's, as upstream. resolveDispatchAuthor is told systemAuthored(systemNotice, senderThreadId) (automation-notice.fork.ts, imported at the top of the file): an automated input another thread sent stays that thread's turn; every other notice is the system's, as upstream. admitPendingThread passes requestThreadProvision ...spawnFirstTurnEscalation(args.author, args.payload, startContext) (agent-sender.fork.ts, imported at the top of the file): a pending thread's first turn that is the agent's only through the dispatch's startedOnBehalfOf (no sender in the message, none in the start context: a spawn from an agent) starts with the user's escalation (ask); another thread's message and a fork's seed keep upstream's.",
-      "budget": 14
+      "seam": "system-compaction, thread-notices, agent-sender",
+      "intent": "compactThreadContext takes an optional reason; with one it dispatches with systemCompactionNotice(reason) (system-compaction.fork.ts, imported at the top of the file), so the compaction turn is the system's and its request carries { kind: \"compaction\", reason }, and runOperationDispatch passes the attempt's systemNotice on to sendThreadMessage. Without a reason the compaction is the user's, as upstream. resolveDispatchAuthor is told systemAuthored(systemNotice, senderThreadId) (automation-notice.fork.ts, imported at the top of the file): an automated input another thread sent stays that thread's turn; every other notice is the system's, as upstream. admitPendingThread passes requestThreadProvision ...spawnFirstTurnEscalation(args.author, args.payload, startContext) (agent-sender.fork.ts, imported at the top of the file): a pending thread's first turn that is the agent's only through the dispatch's startedOnBehalfOf (no sender in the message, none in the start context: a spawn from an agent) starts with the user's escalation (ask); another thread's message and a fork's seed keep upstream's.",
+      "budget": 10
     },
     "apps/server/src/services/threads/thread-lifecycle.ts": {
       "seam": "fork-transcript",
@@ -182,14 +182,14 @@
       "budget": 4
     },
     "apps/server/src/services/threads/thread-send.ts": {
-      "seam": "import-sync, thread-successor, thread-notices, agent-sender",
-      "intent": "ensureThreadIsWritable ends with ensureForkThreadWritable(thread) (services/threads/thread-write-guards.fork.ts), which throws a 409 thread_read_only for the first registered fork guard that refuses; fork-import registers the mirrored-thread guard. This one call also covers the queue path. The archived check calls throwArchivedThread(thread) (services/threads/thread-successor.fork.ts), the same 409 thread_not_writable that also names the live thread a handoff left (details.successorThreadId). Permission escalation is resolved for escalationInitiator(initiator, systemNotice) (automation-notice.fork.ts, imported at the top of the file): an automated input keeps the user's escalation (ask), every other system turn keeps upstream's. The author is resolved with systemAuthored(systemNotice, senderThreadId), the same rule as at dispatch. resolveMessageSenderThreadId accepts the target thread itself as sender (an agent's message to its own thread is its turn, recorded with that sender); both agentThreadMessage wrappings skip a sender that is the target thread, so the agent never reads its own message as another agent's to answer; escalationInitiator gets senderThreadId === thread.id, which keeps such a turn's escalation ask.",
-      "budget": 16
+      "seam": "thread-successor, thread-notices, agent-sender",
+      "intent": "The archived check calls throwArchivedThread(thread) (services/threads/thread-successor.fork.ts), the same 409 thread_not_writable that also names the live thread a handoff left (details.successorThreadId). Permission escalation is resolved for escalationInitiator(initiator, systemNotice) (automation-notice.fork.ts, imported at the top of the file): an automated input keeps the user's escalation (ask), every other system turn keeps upstream's. The author is resolved with systemAuthored(systemNotice, senderThreadId), the same rule as at dispatch. resolveMessageSenderThreadId accepts the target thread itself as sender (an agent's message to its own thread is its turn, recorded with that sender); both agentThreadMessage wrappings skip a sender that is the target thread, so the agent never reads its own message as another agent's to answer; escalationInitiator gets senderThreadId === thread.id, which keeps such a turn's escalation ask.",
+      "budget": 14
     },
     "apps/server/src/services/threads/thread-create.ts": {
-      "seam": "import-sync, idle-thread, agent-sender, router-auto",
-      "intent": "assertForkSourceHost returns early when forkHostStandsIn(sourceThread, sourceHostId, childHostId) (services/threads/thread-fork-hosts.fork.ts) says yes; fork-import registers one that lets a mirrored thread, whose environment is on the bb machine it was imported from, be forked onto this machine. A plugin's root thread with empty input (createsIdleThread and startsIdleThread, idle-thread.fork.ts, imported at the top of the file) is created pending with nothing queued and keeps its sessionOptions: no catalog default model is resolved and no first dispatch is attempted, so it stays idle until its first message. createPendingThreadAndAttemptFirstDispatch passes attemptDispatch startedOnBehalfOf: spawnedOnBehalfOf(deps.db, args.request) (agent-sender.fork.ts, imported at the top of the file): a create with a live senderThreadId (bb thread spawn from an agent) dispatches its first turn as that thread's agent turn; the start context keeps the request's own startedOnBehalfOf, so the thread still runs (only a fork seeds without running). Before resolveProjectExecutionDefaultsForCreate, resolveAutoRouterForCreate(deps, requestInput) (router-auto.fork.ts, imported at the top of the file) resolves providerId: \"auto\" through Studio's router.resolve RPC or clears it to fall back cleanly, and recordAutoRouterThread(deps, thread.id, autoRoute) marks the created thread pinned: false with its resolved role.",
-      "budget": 16
+      "seam": "idle-thread, agent-sender",
+      "intent": "A plugin's root thread with empty input (createsIdleThread and startsIdleThread, idle-thread.fork.ts, imported at the top of the file) is created pending with nothing queued and keeps its sessionOptions: no catalog default model is resolved and no first dispatch is attempted, so it stays idle until its first message. createPendingThreadAndAttemptFirstDispatch passes attemptDispatch startedOnBehalfOf: spawnedOnBehalfOf(deps.db, args.request) (agent-sender.fork.ts, imported at the top of the file): a create with a live senderThreadId (bb thread spawn from an agent) dispatches its first turn as that thread's agent turn; the start context keeps the request's own startedOnBehalfOf, so the thread still runs (only a fork seeds without running).",
+      "budget": 7
     },
     "apps/server/src/services/threads/thread-provisioning.ts": {
       "seam": "agent-sender",
@@ -197,8 +197,8 @@
       "budget": 3
     },
     "apps/server/src/start-server.ts": {
-      "seam": "import-sync, cli-name",
-      "intent": "Calls forkBeforeDatabase right after refuseInterruptedServerImport and before initDb. It runs the first-run import (services/fork-import/first-run.ts) when the data dir has no database yet, and tells the fork module which data dir is active. A fork import at the top and one line after createCliCommandService: migrateLegacyStudioBbLink (cli-command.fork.ts) gives an old Studio `bb` link (before bbs) a `bbs` and `bb-studio` beside it, removes the old link only when another `bb` is on PATH, and logs what it did.",
+      "seam": "bring-over-token, cli-name",
+      "intent": "Calls adoptUiTokenHash(process.env) (services/plugins/ui-token.fork.ts) right after refuseInterruptedServerImport and before initDb, so the desktop app's per-launch UI token hash is read and removed from the environment before plugins or daemons run. A fork import at the top and one line after createCliCommandService: migrateLegacyStudioBbLink (cli-command.fork.ts) gives an old Studio `bb` link (before bbs) a `bbs` and `bb-studio` beside it, removes the old link only when another `bb` is on PATH, and logs what it did.",
       "budget": 4
     },
     "plugins/bb-guide/plugin-authoring-docs.test.ts": {
@@ -237,9 +237,9 @@
       "budget": 1
     },
     "packages/plugin-sdk/src/backend-contract.ts": {
-      "seam": "quiet-turns, plugin-events, codex-computer-use",
-      "intent": "Imports and re-exports backend-contract.fork.ts. PluginHooks extends ForkPluginHooks, PluginThreadEventPayloads extends ForkPluginEventPayloads (three events), and the thread.idle payload is intersected with ForkThreadIdlePayload on upstream's one line. PluginProviderOptionsContext extends ForkProviderOptionsContext (experimental_pluginMetadata: the thread's metadata under the provider plugin's id), imported with the other fork types.",
-      "budget": 16
+      "seam": "quiet-turns, plugin-events",
+      "intent": "Imports and re-exports backend-contract.fork.ts. PluginHooks extends ForkPluginHooks, PluginThreadEventPayloads extends ForkPluginEventPayloads (four events), and the thread.idle payload is intersected with ForkThreadIdlePayload on upstream's one line.",
+      "budget": 13
     },
     "packages/plugin-sdk/src/internal/composer-customization-validation.ts": {
       "seam": "composer-footer, composer-replace",
@@ -257,9 +257,9 @@
       "budget": 19
     },
     "plugins/bb-guide/skills/bb-cli/references/command-index.md": {
-      "seam": "import-sync, provider-move",
-      "intent": "Lists the `bb server mirror` and `bb thread move-provider` (and its status) commands; a test requires every core command path here.",
-      "budget": 9
+      "seam": "provider-move",
+      "intent": "Lists the `bb thread move-provider` (and its status) commands; a test requires every core command path here.",
+      "budget": 2
     },
     "plugins/bb-guide/skills/bb-plugin-authoring/SKILL.md": {
       "seam": "sdk-tables",
@@ -287,9 +287,9 @@
       "budget": 4
     },
     "apps/server/src/services/threads/thread-commands.ts": {
-      "seam": "turn-context, codex-computer-use, provider-move",
-      "intent": "buildThreadStartCommand and prepareTurnSubmitCommandPayload (as startsTurnForTurnContext says: target.mode start gets every plugin; auto gets only provider-move handlers, and only while a move is pending on a thread that is not active with no running turn; a steer gets none) pass their input through withTurnContext (turn-context.fork.ts), which appends each plugin's experimental_turnContext text as agent-only items to input and the last input group. Nothing is stored; no wire field changes. toRuntimeExecutionOptions spreads forkProviderOptionsContext(deps, providerId, threadId) (services/providers/provider-options-context.fork.ts, imported at the top) into the deriveProviderOptions context, so a provider sees the thread's metadata under its own plugin id.",
-      "budget": 5
+      "seam": "turn-context, provider-move",
+      "intent": "buildThreadStartCommand and prepareTurnSubmitCommandPayload (as startsTurnForTurnContext says: target.mode start gets every plugin; auto gets only provider-move handlers, and only while a move is pending on a thread that is not active with no running turn; a steer gets none) pass their input through withTurnContext (turn-context.fork.ts), which appends each plugin's experimental_turnContext text as agent-only items to input and the last input group. Nothing is stored; no wire field changes.",
+      "budget": 3
     },
     "apps/server/src/services/plugins/plugin-api.ts": {
       "seam": "quiet-turns, thread-delete-hook, plugin-events, turn-context, fork-point",
@@ -302,13 +302,8 @@
       "budget": 8
     },
     "apps/server/src/routes/threads/base.ts": {
-      "seam": "thread-delete-hook, recently-deleted, thread-run-lock",
-      "intent": "The thread delete route awaits askBeforeThreadDelete (services/threads/thread-delete-hooks.fork.ts) for the thread and every thread deleted with it, before anything is marked deleted. A plugin that throws stops the deletion with a 409. Before that, unless the request says permanent, it awaits keepDeletedThread (services/threads/thread-recently-deleted.fork.ts); a provider that kept the thread answers operationComplete plus recentlyDeleted and nothing is deleted or exported. POST /threads, POST /threads/fork and PATCH /threads/:id call assertRunLockAllowsCreate / assertRunLockAllowsUpdate (services/threads/thread-run-lock.fork.ts, imported at the top of the file) first: a thread its origin plugin locked can't be forked, or get another model, reasoning level, visibility, parent, parent notifications or any session option, from anyone, and only the starting plugin seeds the lock key. POST /threads/plugin-metadata adds corruptMetadataIds(corruptThreadIds) (same file) to its answer: experimental_corruptThreadIds, the requested threads whose metadata can't be read, when there are any.",
-      "budget": 11
-    },
-    "apps/server/src/routes/threads/data.ts": {
-      "seam": "thread-run-lock",
-      "intent": "PATCH /threads/:id/plugin-metadata calls assertRunLockAllowsMetadataPatch (services/threads/thread-run-lock.fork.ts, imported at the top of the file) after reading the thread: only the thread's origin plugin sets or removes experimental_lockedRunSettings, in its own metadata, and while it holds the lock only it changes its metadata on that thread.",
+      "seam": "thread-delete-hook",
+      "intent": "The thread delete route awaits askBeforeThreadDelete (services/threads/thread-delete-hooks.fork.ts) for the thread and every thread deleted with it, before anything is marked deleted. A plugin that throws stops the deletion with a 409.",
       "budget": 2
     },
     "apps/demo-server/src/demo-world.ts": {
@@ -472,9 +467,9 @@
       "budget": 3
     },
     "packages/server-contract/src/api/threads.ts": {
-      "seam": "idle-thread, thread-notices, recently-deleted, thread-run-lock",
-      "intent": "createThreadRequestSchema accepts empty input for origin \"plugin\" (an idle thread a plugin makes, started by its first message); every other origin still needs input for a root thread. sendMessageRequestSchema extends the send fields with forkSendMessageFields (api/thread-notice.fork.ts, imported at the top of the file): experimental_notice { source, label }; the edit-message schema does not take it. deleteThreadRequestSchema takes an optional permanent flag (Recently deleted is skipped). pluginThreadMetadataListResponseSchema takes an optional experimental_corruptThreadIds (thread-run-lock).",
-      "budget": 7
+      "seam": "idle-thread, thread-notices",
+      "intent": "createThreadRequestSchema accepts empty input for origin \"plugin\" (an idle thread a plugin makes, started by its first message); every other origin still needs input for a root thread. sendMessageRequestSchema extends the send fields with forkSendMessageFields (api/thread-notice.fork.ts, imported at the top of the file): experimental_notice { source, label }; the edit-message schema does not take it.",
+      "budget": 5
     },
     "apps/app/src/components/sidebar/SidebarNavigationModel.tsx": {
       "seam": "host-entries",
@@ -552,9 +547,9 @@
       "budget": 6
     },
     "apps/app/src/components/promptbox/NewThreadComposer.tsx": {
-      "seam": "picker-browse, router-auto",
-      "intent": "One call of useSignedInProviderDefault (hooks/useSignedInProviderDefault.fork.ts, imported at the top of the file) after pickerLocksRef: when the composer opens with a remembered provider that is signed out or not installed and another provider is ready, it switches to the ready one once; a provider a plugin locked is left alone. handleProviderModelPick = useProviderModelPick(setProviderModelReasoning, snapshotDraftBeforeOptionChange) (same file) is the provider config's onProviderModelChange (undefined while the provider is locked) and is in renderPromptBox's dependencies. useNewThreadAutoRouter (autoRouter.fork.ts, imported at the top of the file) enables Auto only on the app's new-thread scope (never plugin-hosted composers), respects provider locks, passes autoModel to execution controls, lets Auto submit without blocking on a specific provider catalog (autoRouterReadyCheck), and shapes the submitted request with applyAutoRouterToRequest.",
-      "budget": 32
+      "seam": "picker-browse",
+      "intent": "One call of useSignedInProviderDefault (hooks/useSignedInProviderDefault.fork.ts, imported at the top of the file) after pickerLocksRef: when the composer opens with a remembered provider that is signed out or not installed and another provider is ready, it switches to the ready one once; a provider a plugin locked is left alone. handleProviderModelPick = useProviderModelPick(setProviderModelReasoning, snapshotDraftBeforeOptionChange) (same file) is the provider config's onProviderModelChange (undefined while the provider is locked) and is in renderPromptBox's dependencies.",
+      "budget": 5
     },
     "apps/app/src/components/thread/timeline/GeneratedConversationMessage.tsx": {
       "seam": "host-copy, quiet-turns",
@@ -582,19 +577,19 @@
       "budget": 4
     },
     "apps/app/src/components/promptbox/ExecutionControls.tsx": {
-      "seam": "picker-browse, router-auto",
-      "intent": "ExecutionProviderConfig carries onProviderModelChange (ProviderModelPickHandler, previewPick.fork.ts, imported at the top of the file) and passes it to ModelReasoningPicker, so a pick from another provider's tab reaches the composer as one change. ExecutionControlsProps also accepts optional autoModel (AutoModelPickerConfig, autoModelOption.fork.tsx) and forwards it to ModelReasoningPicker.",
-      "budget": 8
+      "seam": "picker-browse",
+      "intent": "ExecutionProviderConfig carries onProviderModelChange (ProviderModelPickHandler, previewPick.fork.ts, imported at the top of the file) and passes it to ModelReasoningPicker, so a pick from another provider's tab reaches the composer as one change.",
+      "budget": 3
     },
     "plugins/provider-codex/src/bridge/bridge.ts": {
-      "seam": "sign-in-errors, codex-computer-use, codex-defer-loading, codex-ask-sandbox, codex-ask-tools",
-      "intent": "handleChildNotification passes the translator's deltas through failFastOnAuthError (auth-fail-fast.fork.ts, imported right under the shebang): a reconnect whose error shows missing credentials, or the second 401 reconnect in a row, becomes the turn's final unauthorized error and the bridge interrupts that Codex turn (requestCodexTurnInterrupt), so a signed-out Codex fails at once instead of after its own reconnects, while a single 401 can still recover after a token refresh. decodeCodexOptions spreads forkCodexSessionOptions(options.providerOptions) (src/computer-use.fork.ts, imported under the shebang), which carries computerUseEnabled: false and readOnlySandbox: true into the session options, and constructionSignature includes computerUseEnabled and readOnlySandbox, so a change rebuilds the session on the next turn. initializeChild passes the app-server's version to forkNoteCodexVersion (src/defer-loading.fork.ts, imported at the top, below the shebang), so deferred tools are grouped only on a Codex they were checked on. The construction params' config goes through forkReadOnlyCodexConfig (src/ask-tools.fork.ts, imported under the shebang): for a readOnlySandbox session it reads Codex's effective config for the thread's folder (config/read) and turns each configured MCP server off by name, and the thread fails to start if that read fails or a name can't be addressed; any other session's config is passed through unchanged.",
-      "budget": 17
+      "seam": "sign-in-errors, codex-defer-loading",
+      "intent": "handleChildNotification passes the translator's deltas through failFastOnAuthError (auth-fail-fast.fork.ts, imported right under the shebang): a reconnect whose error shows missing credentials, or the second 401 reconnect in a row, becomes the turn's final unauthorized error and the bridge interrupts that Codex turn (requestCodexTurnInterrupt), so a signed-out Codex fails at once instead of after its own reconnects, while a single 401 can still recover after a token refresh. initializeChild passes the app-server's version to forkNoteCodexVersion (src/defer-loading.fork.ts, imported at the top, below the shebang), so deferred tools are grouped only on a Codex they were checked on.",
+      "budget": 8
     },
     "apps/app/src/views/thread-detail/ThreadDetailPromptArea.tsx": {
-      "seam": "host-copy, sign-in-errors, router-auto",
-      "intent": "Takes an optional forkPlaceholderState prop; forkPlaceholder (follow-up-placeholder.fork.ts, imported at the top of the file) supplies the placeholder for a conversation with no user message yet (\"Ask anything\") or whose last turn failed because the provider isn't signed in, and bb's own placeholder is used otherwise. It also takes forkSignInRecovery (signInRecovery.fork.ts, imported at the top of the file): when set, beginHandoff seeds the draft with signInRecoveryHandoffDraft (the failed message, after bb's Continue from line only when the thread had replies) instead of buildThreadHandoffFollowUpDraft, the submit button stays bb's normal send instead of New thread, the create request carries signInRecoveryTitle. It never archives or deletes the failed conversation: the host can't tell a Bot's Main from other threads, so the failed one stays in place, marked failed. exitHandoff restores the draft through signInRecoveryExitDraft (bb's prefix strip, and an empty draft when what is left is the recovered message), so backing out never leaves the failed message to be sent twice. Calls useThreadAutoRouter (components/promptbox/autoRouter.fork.ts, imported at the top of the file) to pass autoModel into bottomExecutionConfig (omitted during handoff and stripped in compactExecutionConfig where the provider is locked) so Auto-managed running threads show \"Auto · <Model>\" and let the user toggle Auto or pin from the model picker.",
-      "budget": 32
+      "seam": "host-copy, sign-in-errors",
+      "intent": "Takes an optional forkPlaceholderState prop; forkPlaceholder (follow-up-placeholder.fork.ts, imported at the top of the file) supplies the placeholder for a conversation with no user message yet (\"Ask anything\") or whose last turn failed because the provider isn't signed in, and bb's own placeholder is used otherwise. It also takes forkSignInRecovery (signInRecovery.fork.ts, imported at the top of the file): when set, beginHandoff seeds the draft with signInRecoveryHandoffDraft (the failed message, after bb's Continue from line only when the thread had replies) instead of buildThreadHandoffFollowUpDraft, the submit button stays bb's normal send instead of New thread, the create request carries signInRecoveryTitle. It never archives or deletes the failed conversation: the host can't tell a Bot's Main from other threads, so the failed one stays in place, marked failed. exitHandoff restores the draft through signInRecoveryExitDraft (bb's prefix strip, and an empty draft when what is left is the recovered message), so backing out never leaves the failed message to be sent twice.",
+      "budget": 25
     },
     "apps/app/src/components/sidebar/SidebarUpdatesBadge.tsx": {
       "seam": "update-label",
@@ -662,9 +657,9 @@
       "budget": 1
     },
     "apps/server/src/routes/threads/actions.ts": {
-      "seam": "system-compaction, agent-sender, thread-run-lock",
-      "intent": "POST /threads/:id/compact passes the optional reason query (threadCompactQuerySchema) to compactThreadContext. POST /threads/:id/send passes acceptThreadSendRequest withCallerSender(payload, thread, getRequestSource(...)) (agent-sender.fork.ts, imported at the top of the file): a CLI send with no senderThreadId whose caller header names the target thread records that thread as sender. POST /threads/:id/send, /edit-message, /queued-messages and PATCH /queued-messages/:id call assertRunLockAllowsTurn (thread-run-lock.fork.ts, imported at the top) after reading the thread: on a locked thread, from anyone, no other model, reasoning level or service tier and no permission above the current one.",
-      "budget": 14
+      "seam": "system-compaction, agent-sender",
+      "intent": "POST /threads/:id/compact passes the optional reason query (threadCompactQuerySchema) to compactThreadContext. POST /threads/:id/send passes acceptThreadSendRequest withCallerSender(payload, thread, getRequestSource(...)) (agent-sender.fork.ts, imported at the top of the file): a CLI send with no senderThreadId whose caller header names the target thread records that thread as sender.",
+      "budget": 9
     },
     "packages/domain/src/system-message.ts": {
       "seam": "system-compaction, thread-notices",
@@ -672,34 +667,29 @@
       "budget": 2
     },
     "packages/server-contract/src/public-api.ts": {
-      "seam": "system-compaction, recently-deleted",
-      "intent": "The compact route takes an optional query, threadCompactQuerySchema (api/thread-compact.fork.ts, imported at the top of the file): { reason? }. The thread delete route answers DeleteThreadResponse (api/thread-delete.fork.ts, imported at the top): OperationResponse plus an optional recentlyDeleted { keepDays, purgeAt }.",
-      "budget": 6
+      "seam": "system-compaction",
+      "intent": "The compact route takes an optional query, threadCompactQuerySchema (api/thread-compact.fork.ts, imported at the top of the file): { reason? }.",
+      "budget": 3
     },
     "packages/sdk/src/areas/threads.ts": {
-      "seam": "system-compaction, thread-notices, recently-deleted",
-      "intent": "threads.compact takes an optional reason and sends it as the compact route's reason query. sendJson forwards experimental_notice. threads.delete sends permanent whenever it is given (true or false), and ThreadDeleteResult carries the optional recentlyDeleted.",
-      "budget": 7
+      "seam": "system-compaction, thread-notices",
+      "intent": "threads.compact takes an optional reason and sends it as the compact route's reason query. sendJson forwards experimental_notice.",
+      "budget": 4
     },
     "apps/server/src/services/threads/turn-retry.ts": {
       "seam": "system-compaction, provider-move",
       "intent": "dispatchRetry passes retrySystemCompactionNotice(db, { threadId, failed }) (system-compaction.fork.ts, imported at the top of the file) as the retry's systemNotice: a retried compaction bb ran on its own keeps its reason when it re-sends the same /compact; every other retry still has none. retryTurnAfterRestart, for an idle thread, calls assertRequestAfterProviderMove (provider-move-state.fork.ts, imported at the top) before dispatching the resume, so a request made before the thread's newest provider move is never replayed with its old execution on the new provider.",
       "budget": 5
     },
-    "plugins/provider-codex/server.ts": {
-      "seam": "codex-computer-use",
-      "intent": "deriveProviderOptions spreads forkCodexProviderOptions(context) (src/computer-use.fork.ts, imported at the top): computerUseEnabled: false when the thread's provider-codex metadata has experimental_computerUse === false.",
-      "budget": 2
-    },
     "plugins/provider-codex/src/session-params.ts": {
-      "seam": "codex-computer-use, codex-defer-loading, codex-ask-sandbox",
-      "intent": "CodexSessionOptions has computerUseEnabled and readOnlySandbox. With readOnlySandbox true, toCodexThreadPermissionSettings and toCodexPermissionSettings return forkReadOnlyThreadPermissionSettings / forkReadOnlyPermissionSettings (src/ask-sandbox.fork.ts, imported at the top) first: Codex's read-only sandbox, a readOnly turn policy with networkAccess false and approval policy never, in any permission mode; without it both are unchanged. buildCodexConfig calls applyForkCodexConfig(config, args.options) (src/computer-use.fork.ts, imported at the top) last: with computerUseEnabled false it turns off the unified-computer-use plugin and adds a disabled cua_repl entry, so Codex's Computer Use server does not start in that thread. Without it the config is unchanged. toCodexDynamicTools passes its list through forkGroupDeferredCodexTools (src/defer-loading.fork.ts, imported at the top): a tool whose inputSchema carries the vendor key x-bb-defer-loading (true or a namespace name) goes to Codex without the key, with deferLoading: true, inside a namespace of that name. On a Codex older than DEFER_LOADING_MIN_CODEX, or of unknown version, the key is removed and every tool goes eagerly.",
-      "budget": 12
+      "seam": "codex-defer-loading",
+      "intent": "toCodexDynamicTools passes its list through forkGroupDeferredCodexTools (src/defer-loading.fork.ts, imported at the top): a tool whose inputSchema carries the vendor key x-bb-defer-loading (true or a namespace name) goes to Codex without the key, with deferLoading: true, inside a namespace of that name. On a Codex older than DEFER_LOADING_MIN_CODEX, or of unknown version, the key is removed and every tool goes eagerly.",
+      "budget": 5
     },
     "apps/cli/src/commands/thread/actions.ts": {
-      "seam": "thread-successor, recently-deleted",
-      "intent": "`bb thread tell` sends through sendToLiveThread (commands/thread/tell-successor.fork.ts) and prints the thread it reached: an archived-thread 409 becomes an error that names the live successor or how to find one, and --follow-successor sends to the successor instead (JSON adds redirectedFrom). `bb thread delete` takes --permanent; its prompt and output say whether the thread goes to Recently deleted (commands/thread/delete.fork.ts reads the delete plan), and a recoverable_delete_failed error names --permanent. It sends permanent: false when its prompt promised Recently deleted (deletePermanentFlag).",
-      "budget": 39
+      "seam": "thread-successor",
+      "intent": "`bb thread tell` sends through sendToLiveThread (commands/thread/tell-successor.fork.ts) and prints the thread it reached: an archived-thread 409 becomes an error that names the live successor or how to find one, and --follow-successor sends to the successor instead (JSON adds redirectedFrom).",
+      "budget": 18
     },
     "apps/server/src/services/threads/thread-send-request.ts": {
       "seam": "thread-notices",
@@ -731,20 +721,15 @@
       "intent": "tools/list sends each tool's inputSchema through compactAcpToolSchema (acp-tools.fork.ts, imported at the top of the file), which drops only $comment, examples and a draft 2020-12 $schema, at schema positions; parameter names, constraints and nulls are kept.",
       "budget": 3
     },
-    "plugins/environment-personal-workspace/server.ts": {
-      "seam": "import-sync",
-      "intent": "The personal workspace provider can restore: a destroyed personal workspace is rebuilt as a new, empty one (restore calls create). Brought-over threads whose bb workspace was a personal workspace inside bb's data come in with a destroyed, restorable environment, and a BB Studio data bring-over restores the Bots' Main threads (fork-import/bring-over/workspace-restore.ts).",
-      "budget": 10
-    },
     "packages/provider-bridge-acp/src/session-params.ts": {
       "seam": "acp-skills-listing",
       "intent": "buildAcpSkillsInstructions first calls buildForkAcpSkillsInstructions(skillRoots, sanitizeAcpSkillDescription) (skills-listing.fork.ts, imported at the top) and returns its listing when it has one: each skill root's folder is named once (<root>/<name>/SKILL.md), then one name: description line per skill. Upstream's per-skill path lines below it are reached only when there is nothing to list.",
       "budget": 3
     },
     "apps/server/src/services/threads/thread-runtime-config.ts": {
-      "seam": "agents-md-once, foreign-tool-allowlist",
-      "intent": "The <dataDir>/AGENTS.md section is added unless forkProviderReadsDataDirAgentsMd({ providerId, workspacePath, dataDir }) (agents-md-dedupe.fork.ts, imported at the top) says the provider reads that same file itself: Pi walks every parent folder for AGENTS.md, and the personal workspace sits inside the data dir. resolveServerPlacedRuntimeConfig wraps resolvePluginAgentConfiguration in forkScopeAgentConfiguration, and resolveThreadRuntimeCommandConfig wraps resolveDynamicTools in forkScopeThreadTools (foreign-tool-allowlist.fork.ts, imported at the top): when the metadata of the plugin that started the thread has experimental_foreignToolAllowlist, the thread gets that plugin's own tools plus only the listed tools of other plugins and of BB itself (update_environment_directory), with only their instructions. Without the key the list is unchanged; the filter never adds a tool.",
-      "budget": 12
+      "seam": "agents-md-once",
+      "intent": "The <dataDir>/AGENTS.md section is added unless forkProviderReadsDataDirAgentsMd({ providerId, workspacePath, dataDir }) (agents-md-dedupe.fork.ts, imported at the top) says the provider reads that same file itself: Pi walks every parent folder for AGENTS.md, and the personal workspace sits inside the data dir.",
+      "budget": 3
     },
     "apps/server/src/services/plugins/plugin-settings.ts": {
       "seam": "secret-redaction",
@@ -836,24 +821,9 @@
       "intent": "PLUGIN_APP_CHUNK_FILE_PATTERN accepts dots after the first character of a chunk name (chunks/subset-shared.chunk-<hash>.js, as esbuild names a chunk after a dependency's dotted file name), still one path segment under chunks/. Without it a Studio bundle built with the 0.6.204 CLI is refused at load and reload.",
       "budget": 2
     },
-    "apps/app/src/components/dialogs/ThreadDeleteDialog.tsx": {
-      "seam": "recently-deleted",
-      "intent": "The delete target extends ForkDeleteTarget (components/thread/thread-recently-deleted.fork.ts, imported at the top); when forkDeleteCopy answers, the confirm uses its title, description and label: moves to Recently deleted for N days, or Delete permanently with the reason keeping failed. Otherwise core copy.",
-      "budget": 13
-    },
-    "apps/app/src/components/thread/ThreadActionsProvider.tsx": {
-      "seam": "recently-deleted",
-      "intent": "The delete flow reads readForkDeleteKeep for the roots before opening the confirm, sends permanent only for a fallen-back confirm, and passes the results to settleForkDeletes (thread-recently-deleted.fork.ts): the Moved to Recently deleted toast with Undo, and roots whose keeping failed reopen the confirm as a permanent delete. The request's permanent comes from forkDeleteFlag: false when the confirm promised Recently deleted, true after a failed keep; settleForkDeletes gets the query client so Undo refreshes the lists.",
-      "budget": 13
-    },
-    "apps/app/src/hooks/mutations/thread-state-mutations.ts": {
-      "seam": "recently-deleted",
-      "intent": "useDeleteThread takes an optional permanent and returns the delete response (recentlyDeleted). Its meta (forkDeleteMutationMeta) shows the error toast through showForkDeleteError, which skips recoverable_delete_failed (the confirm opens again), and onSuccess calls the transaction's prediction.succeed() so a kept (archived) thread shows again when it is restored.",
-      "budget": 18
-    },
     "apps/server/src/services/plugins/plugin-registration.ts": {
-      "seam": "recently-deleted",
-      "intent": "refuseBuiltinShadow also calls refuseForkBundledShadow (services/plugins/builtin-registry.fork.ts, imported at the top), so a git, npm or catalog install can't claim a fork-bundled id such as studio (only Studio may keep deleted threads, by id); the registration call passes its source kind so a path install of Studio still replaces the bundled copy.",
+      "seam": "bundled-studio",
+      "intent": "refuseBuiltinShadow also calls refuseForkBundledShadow (services/plugins/builtin-registry.fork.ts, imported at the top), so a git, npm or catalog install can't claim a fork-bundled id such as studio; the registration call passes its source kind so a path install of Studio still replaces the bundled copy.",
       "budget": 6
     },
     "apps/server/src/services/server-move/export.ts": {
@@ -876,20 +846,10 @@
       "intent": "CORE_THREAD_CONTEXT_ITEMS goes through studioCoreCardEntries (views/thread-detail/threadContextCardCore.fork.ts, imported at the top of the file), which drops core's \"childThreads\" item: the thread context card shows no Child threads list; the parent item and plugin items are untouched.",
       "budget": 5
     },
-    "apps/server/src/services/plugins/thread-tool-call.ts": {
-      "seam": "foreign-tool-allowlist",
-      "intent": "runThreadPluginToolCall returns null (Unsupported tool) when forkToolCallOutOfScope (../threads/foreign-tool-allowlist.fork.ts, imported at the top) says the thread's foreign tool allowlist leaves the tool out, so a tool the thread was not offered can't be called by name. Without an allowlist every call runs as upstream.",
-      "budget": 3
-    },
     "plugins/provider-pi/src/bridge/bb-pi-extension.ts": {
       "seam": "pi-open-map-schemas",
       "intent": "toObjectSchema in the bridge extension source carries additionalProperties into the TypeBox object: true and false as they are, a schema object through toTypeBoxSchema, so an open map (z.record, Studio's studio_tool_call args) reaches the Pi model as an open object instead of an empty closed-looking one.",
       "budget": 4
-    },
-    "apps/server/src/internal/tool-calls.ts": {
-      "seam": "foreign-tool-allowlist",
-      "intent": "The session tool-call route runs update_environment_directory only when forkToolCallOutOfScope (services/threads/foreign-tool-allowlist.fork.ts, imported at the top) allows it; a thread whose allowlist leaves it out gets Unsupported tool, as for any unknown tool. Without an allowlist the route is unchanged.",
-      "budget": 3
     },
     "apps/app/src/lib/timeline-viewport.tsx": {
       "seam": "thread-switch-perf",
