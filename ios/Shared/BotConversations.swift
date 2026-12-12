@@ -198,6 +198,32 @@ extension BBClient {
         return output.bot?.defaultModel.map { ExecutionChoice(providerId: $0.providerId, model: $0.model, reasoningLevel: $0.reasoningLevel) }
     }
 
+    /// The execution options shared by page work and a Bot's conversations.
+    /// Studio's request names every field, but BB takes only those in `explicit`
+    /// and resolves the rest itself.
+    static func studioExecutionRequest(projectId: String, text: String, mentions: [Mention], choice: ExecutionChoice,
+                                       explicit: Set<ExecutionField>) throws -> JSONValue {
+        guard let model = choice.model, !model.isEmpty else {
+            throw BBError(status: 0, message: "There's no model to start on. Set the project's default model on your Mac.")
+        }
+        let provider = choice.providerId.flatMap { $0.isEmpty ? nil : $0 }
+        let reasoning = choice.reasoningLevel.flatMap(ReasoningLevel.onLadder)
+        let permission = choice.permissionMode.flatMap { PermissionMode.all.contains($0) ? $0 : nil }
+        let named: [ExecutionField: Bool] = [.providerId: provider != nil, .model: true, .reasoningLevel: reasoning != nil,
+                                             .permissionMode: permission != nil]
+        let sources = explicit.filter { named[$0] == true }.map { ($0.rawValue, JSONValue.string("explicit")) }
+        return [
+            "projectId": .string(projectId),
+            "providerId": .string(provider ?? "claude-code"),
+            "model": .string(model),
+            "reasoningLevel": .string(reasoning ?? "medium"),
+            "permissionMode": .string(permission ?? "auto"),
+            "executionInputSources": .object(Dictionary(uniqueKeysWithValues: sources)),
+            "environment": ["type": "project-default"],
+            "input": [["type": "text", "text": .string(text), "mentions": .array(Mention.ranges(in: text, mentions))]],
+        ]
+    }
+
     /// `explicit`: the fields of `choice` BB is to take as asked (`studioExecutionRequest`).
     /// Pass `botId: nil` to start a plain thread via `bot_conversation_start` (falling back to `createThread` on older servers).
     public func startConversation(botId: String?, projectId: String, text: String, choice: ExecutionChoice, explicit: Set<ExecutionField>,
