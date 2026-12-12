@@ -47,7 +47,7 @@ const automationFields = {
   reasoning: z.string().max(40).optional(),
   script: z.string().max(262_144).optional().describe("Watcher script (stdout wakes you)"),
   interpreter: z.enum(["bash", "sh", "node", "python3"]).optional(),
-  target: z.string().max(200).optional().describe('"main" or runner id/name'),
+  target: z.string().max(200).optional().describe('"main", a conversation thread id/title (check-ins/reminders), or runner id/name (watchers)'),
   machine: z.string().nullable().optional().describe("Runner host id/name, or null for server"),
   confirm: z.boolean().optional().describe("Runner preflight confirm"),
 };
@@ -71,7 +71,7 @@ const automationChanges = (input: AutomationToolInput) => ({
   ...(input.schedule ? { schedule: toSchedule(input.schedule) } : {}),
   ...(input.model || input.reasoning ? { model: { model: input.model ?? null, reasoning: input.reasoning ?? null } } : {}),
   ...(input.script ? { script: { body: input.script, interpreter: input.interpreter ?? "bash" } } : {}),
-  ...(input.target ? { target: input.target } : {}),
+  ...(input.target !== undefined ? { target: input.target } : {}),
   ...(input.machine !== undefined ? { machine: input.machine } : {}),
   ...(input.confirm !== undefined ? { confirm: input.confirm } : {}),
 });
@@ -112,8 +112,19 @@ export function registerScheduleTools({ bb, bots, runners, automations, getThrea
   const describeRunner = (runner: Awaited<ReturnType<typeof runners.list>>[number]) =>
     `- ${runner.name} (${runner.id}, ${runner.state}${runner.machineName ? `, ${runner.machineName}${runner.machineOffline ? " — machine offline" : ""}` : ""}${runner.adopted ? ", adopted" : ""}): ${runner.schedule.cadence}${runner.schedule.cadence === "custom" ? ` ${runner.schedule.cron}` : ` at ${runner.schedule.time}`}${runner.nextRunAt ? `, next ${new Date(runner.nextRunAt).toLocaleString()}` : ""}. Job: ${runner.job}${runner.lastReport ? `\n  Last report (${runner.lastLevel}): ${runner.lastReport}` : ""}${runner.threadId ? `\n  Thread: /threads/${runner.threadId}` : ""}`;
 
+  const targetSuffix = (each: Awaited<ReturnType<typeof automations.list>>[number], includeId = false) => {
+    if (each.kind === "watcher") return ` → wakes ${each.targetName}`;
+    if ((each.kind === "checkin" || each.kind === "reminder") && each.target !== "main") {
+      const label = each.targetName && each.targetName !== each.target
+        ? (includeId ? `${each.targetName} (${each.target})` : each.targetName)
+        : each.target;
+      return ` → ${label}`;
+    }
+    return "";
+  };
+
   const describeAutomation = (each: Awaited<ReturnType<typeof automations.list>>[number]) =>
-    `- ${each.name} (${each.kind}, ${each.id}, ${each.state}): ${each.scheduleText}${each.nextRunAt ? `, next ${new Date(each.nextRunAt).toLocaleString()}` : ""}${each.kind === "watcher" ? ` → wakes ${each.targetName}` : ""}. ${each.kind === "watcher" ? `Script (${each.script?.interpreter})` : each.instruction}${each.model?.model ? ` [${each.model.model}${each.model.reasoning ? `/${each.model.reasoning}` : ""}]` : ""}${each.lastOutcome ? `\n  Last: ${each.lastOutcome}` : ""}`;
+    `- ${each.name} (${each.kind}, ${each.id}, ${each.state}): ${each.scheduleText}${each.nextRunAt ? `, next ${new Date(each.nextRunAt).toLocaleString()}` : ""}${targetSuffix(each, true)}. ${each.kind === "watcher" ? `Script (${each.script?.interpreter})` : each.instruction}${each.model?.model ? ` [${each.model.model}${each.model.reasoning ? `/${each.model.reasoning}` : ""}]` : ""}${each.lastOutcome ? `\n  Last: ${each.lastOutcome}` : ""}`;
 
   const noteScheduleChange = async (name: string, threadId: string | undefined, botId: string, result: string) => {
     const main = bots.stored(botId)?.threadId;
@@ -128,7 +139,7 @@ export function registerScheduleTools({ bb, bots, runners, automations, getThrea
     }).catch((error) => bb.log.warn(`Noting a schedule change in Main failed: ${errorText(error)}`));
   };
 
-  const runnerTool = (name: string, description: string, parameters: z.ZodObject, execute: (input: never, botId: string) => Promise<string>) =>
+  const runnerTool = (name: string, description: string, parameters: z.ZodObject, execute: (input: never, botId: string, threadId?: string) => Promise<string>) =>
     bb.agents.registerTool({
       name,
       description,
@@ -136,7 +147,7 @@ export function registerScheduleTools({ bb, bots, runners, automations, getThrea
       execute: async (input, ctx) => {
         try {
           const botId = ownBot(ctx.threadId);
-          const result = await execute(input as never, botId);
+          const result = await execute(input as never, botId, ctx.threadId);
           if (SCHEDULE_CHANGES.has(name) && !result.startsWith("{")) void noteScheduleChange(name, ctx.threadId, botId, result);
           return result;
         } catch (error) {
@@ -165,7 +176,7 @@ export function registerScheduleTools({ bb, bots, runners, automations, getThrea
       }
       if (!items.length) return "Nothing scheduled yet.";
       // One short line each (src/paging.ts); the full item with id.
-      const rows = items.map((each) => ({ id: each.id, line: `- ${each.name} (${each.kind}, ${each.id}, ${each.state}): ${each.scheduleText}${each.nextRunAt ? `, next ${new Date(each.nextRunAt).toLocaleString()}` : ""}${each.lastOutcome ? ` · last: ${clipLine(each.lastOutcome, 100)}` : ""}` }));
+      const rows = items.map((each) => ({ id: each.id, line: `- ${each.name} (${each.kind}, ${each.id}, ${each.state}): ${each.scheduleText}${each.nextRunAt ? `, next ${new Date(each.nextRunAt).toLocaleString()}` : ""}${each.kind !== "watcher" ? targetSuffix(each) : ""}${each.lastOutcome ? ` · last: ${clipLine(each.lastOutcome, 100)}` : ""}` }));
       const part = pageItems(rows, (each) => each.id, (each) => each.line.length, { after });
       if (part.missing) return staleCursor(`Scheduled item ${after}`, callText("automation_list", {}));
       const next = nextLine(part, (last) => callText("automation_list", { after: last }), "scheduled items");
@@ -177,15 +188,15 @@ export function registerScheduleTools({ bb, bots, runners, automations, getThrea
     "automation_create",
     "Create a scheduled item (checkin, reminder, watcher, or runner). Watchers run a script and wake only on stdout (trailing JSON line supports each/key/severity/clear). A runner may answer with preflight warnings: review them and retry with confirm: true. Call them scheduled items to the user.",
     z.object({ kind: z.enum(["checkin", "reminder", "watcher", "runner"]), name: z.string().trim().min(1).max(60), ...automationFields, schedule: toolSchedule }),
-    async (input: AutomationToolInput & { kind: "checkin" | "reminder" | "watcher" | "runner"; name: string }, botId) => {
+    async (input: AutomationToolInput & { kind: "checkin" | "reminder" | "watcher" | "runner"; name: string }, botId, threadId) => {
       const schedule = toSchedule(input.schedule!);
-      return `Made:\n${describeAutomation(await automations.create({ kind: input.kind, name: input.name, schedule, ...automationChanges(input) } as never, botId))}`;
+      return `Made:\n${describeAutomation(await automations.create({ kind: input.kind, name: input.name, schedule, ...automationChanges(input) } as never, botId, threadId))}`;
     },
   );
 
   runnerTool(
     "automation_update",
-    "Update a scheduled item's name, instruction, schedule, model or watcher script.",
+    "Update a scheduled item's name, instruction, schedule, target, model or watcher script.",
     z.object({ id: z.string().min(1).describe("Automation id or name"), name: z.string().trim().min(1).max(60).optional(), ...automationFields }),
     async (input: AutomationToolInput & { id: string }, botId) => describeAutomation(await automations.update({ id: input.id, ...automationChanges(input) } as never, botId)),
   );

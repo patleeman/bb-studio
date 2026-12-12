@@ -51,6 +51,8 @@ export interface ContinueDeps {
   isSingleThread?(botId: string): boolean;
   spawn(request: Record<string, unknown>): Promise<{ id: string; projectId?: string | null }>;
   recordConversation(threadId: string, botId: string): void;
+  /** Retarget check-ins/reminders pointing at the old conversation to the new one. */
+  retargetAutomations?(fromThreadId: string, toThreadId: string, botId: string): number | void;
   focus(botId: string): void;
   changed(threadId: string): void;
 }
@@ -90,6 +92,7 @@ export async function continueInNew(deps: ContinueDeps, sourceThreadId: string, 
     ...model,
   });
   deps.recordConversation(made.id, source.botId);
+  if (!source.isMain) deps.retargetAutomations?.(sourceThreadId, made.id, source.botId);
   deps.changed(made.id);
   deps.changed(sourceThreadId);
   return { threadId: made.id, projectId: made.projectId ?? thread.projectId, title: input.title, post: continuedLines(made.id, input.title) };

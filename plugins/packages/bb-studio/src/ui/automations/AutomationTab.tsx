@@ -66,7 +66,9 @@ function AutomationItem({ botId, rowId }: { botId: string; rowId: string }) {
 const SCRIPT = "max-h-40 overflow-auto rounded-md bg-muted px-2 py-1.5 font-mono text-xs whitespace-pre-wrap";
 
 function ownFacts(automation: BotAutomationView): BotPageFact[] {
+  const showTarget = (automation.kind === "checkin" || automation.kind === "reminder") && automation.target !== "main";
   return [
+    ...(showTarget ? [{ label: "Conversation", value: automation.targetName || automation.target }] : []),
     ...(automation.kind === "watcher" && automation.script ? [{ label: "Script", value: <pre className={SCRIPT}>{automation.script.body}</pre> }] : []),
     ...(automation.instruction ? [{ label: instructionLabel(automation.kind), value: <span className="whitespace-pre-wrap">{automation.instruction}</span> }] : []),
     ...(automation.model?.model ? [{ label: "Model", value: `${automation.model.model}${automation.model.reasoning ? ` · ${automation.model.reasoning}` : ""}` }] : []),

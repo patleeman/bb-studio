@@ -30,6 +30,7 @@ export function ScheduledPage({ view }: { view: BotView }) {
     [scheduledList.data, bot.id, query]); // eslint-disable-line react-hooks/exhaustive-deps
   const itemKey = (item: { id: string; botId: string | null }) => (item.id === "heartbeat" ? `heartbeat:${item.botId}` : item.id);
   const recurring = new Map((list.data?.tasks ?? []).filter((t) => t.automation?.role === "schedule").map((t) => [t.automation!.id, t]));
+  const autoById = new Map((automationList.data?.automations ?? []).map((each) => [each.id, each]));
   const ready = !!scheduledList.data || !!scheduledList.error;
   const scheduledRows = foldRows(scheduled, unfolded);
   const anyScheduled = (scheduledList.data?.items ?? []).some((item) => item.source === "automation" && item.botId === bot.id);
@@ -44,12 +45,15 @@ export function ScheduledPage({ view }: { view: BotView }) {
           {scheduledList.error && !scheduledList.data ? <p role="alert" data-testid="scheduled-error" className="pb-2 text-xs text-destructive">{scheduledList.error}</p> : null}
           {scheduledRows.shown.map((item) => {
             const parent = recurring.get(itemKey(item));
+            const auto = autoById.get(item.id);
+            const targetLabel = auto && (auto.kind === "checkin" || auto.kind === "reminder") && auto.target !== "main" ? (auto.targetName || auto.target) : null;
+            const meta = targetLabel ? `${scheduledMeta(item, now, zone)} · ${targetLabel}` : scheduledMeta(item, now, zone);
             const severity = parent?.automation?.severity ?? null;
             const last = parent?.progress.line ? `${severity ? `${SEVERITY_LABEL[severity]} · ` : ""}${parent.progress.line}` : null;
             const runs = parent ? rowOpen({ kind: "todo", id: parent.id }, parent.title) : null;
             return (
               <BotPageRow key={item.key} testId="scheduled-row" data={{ "data-scheduled": item.key, ...(parent ? { "data-task": parent.id } : {}) }} icon={SCHEDULED_ICON[item.kind]} muted={item.state === "paused"}
-                title={item.title} titleText={last ? `${item.title} · Last: ${last}` : item.title} meta={scheduledMeta(item, now, zone)} {...rowOpen(item.link, item.title)}
+                title={item.title} titleText={last ? `${item.title} · Last: ${last}` : item.title} meta={meta} {...rowOpen(item.link, item.title)}
                 columns={last ? [{ key: "last", content: <span data-testid="scheduled-last" title={last}>{last}</span>, className: cn("max-w-[40%]", severity === "critical" ? "text-destructive" : /^Needs you/.test(parent?.progress.line ?? "") || severity === "warn" ? "text-warning" : "text-subtle-foreground") }] : undefined}
                 actions={runs ? <Button type="button" variant="ghost" size="sm" data-testid="scheduled-runs" className="h-7 px-2 text-xs font-normal" aria-label={`Runs: ${item.title}`} onClick={(event) => runs.onOpen(event)}>Runs</Button> : undefined} />
             );

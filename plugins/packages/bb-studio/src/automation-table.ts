@@ -211,7 +211,9 @@ export function readStudioEntries(db: Database.Database, scheduleStatus: Schedul
       when: schedule ? whenText(schedule) : "",
       status: row.state === "active" ? "active" : row.state === "paused" ? "paused" : "off",
       createdAt: row.created_at, bbIds: refs,
-      threadId: row.target !== "main" ? runnerThread.get(row.target) ?? null : row.target_thread_id ?? botThread.get(row.bot_id) ?? null,
+      threadId: row.kind === "watcher"
+        ? (row.target !== "main" ? runnerThread.get(row.target) ?? null : botThread.get(row.bot_id) ?? null)
+        : (row.target !== "main" ? row.target_thread_id ?? row.target : row.target_thread_id ?? botThread.get(row.bot_id) ?? null),
       lastRunAt: own.at, lastRun: own.status,
       instruction: row.instruction.trim() || null, script: row.kind === "watcher" ? row.script : null,
     };

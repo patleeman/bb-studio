@@ -937,3 +937,168 @@ it("skips a watcher for the tick when seen_ids is malformed instead of re-notify
     warn.mockRestore();
   }
 });
+
+function addConversation(x: X, threadId: string, title: string | null, opts: { botId?: string; isMain?: boolean; archivedAt?: number | null } = {}) {
+  const botId = opts.botId ?? "bot_main";
+  x.db.prepare(
+    "INSERT INTO bot_threads (thread_id, bot_id, kind, is_main, title, archived_at, source, created_at, updated_at) VALUES (?, ?, 'conversation', ?, ?, ?, 'created', 1, 1)",
+  ).run(threadId, botId, opts.isMain ? 1 : 0, title, opts.archivedAt ?? null);
+  x.threads.set(threadId, makeThreadResponse({ id: threadId, projectId: "proj_personal", providerId: "codex", title: title ?? undefined, ...(opts.archivedAt ? { archivedAt: opts.archivedAt } : {}) }));
+}
+
+it("targets Bot conversations on check-ins and reminders by thr_ id, thread: prefix, and case-insensitive title", async () => {
+  const x = await setup();
+  addConversation(x, "thr_budget", "Budget Review");
+  addConversation(x, "thr_trip", "Spring Trip");
+  addConversation(x, "thr_archived", "Old Chat", { archivedAt: 100 });
+
+  const byId = await x.auto.create({
+    kind: "checkin", name: "Budget check", instruction: "Review spend.",
+    schedule: { type: "cron", cron: "0 9 * * *" }, target: "thr_budget",
+  });
+  expect(byId).toMatchObject({ target: "thr_budget", targetName: "Budget Review", threadId: "thr_budget" });
+
+  const byPrefix = await x.auto.create({
+    kind: "reminder", name: "Book flights", instruction: "Confirm dates.",
+    schedule: { type: "once", at: x.clock.now + 60_000 }, target: "thread:thr_trip",
+  });
+  expect(byPrefix).toMatchObject({ target: "thr_trip", targetName: "Spring Trip", threadId: "thr_trip" });
+
+  const byTitle = await x.auto.create({
+    kind: "checkin", name: "Budget weekly", instruction: "Weekly tally.",
+    schedule: { type: "cron", cron: "0 10 * * 1" }, target: "budget review",
+  });
+  expect(byTitle).toMatchObject({ target: "thr_budget", targetName: "Budget Review", threadId: "thr_budget" });
+
+  const dbRow = x.db.prepare("SELECT target, target_thread_id FROM bot_automations WHERE id = ?").get(byId.id) as { target: string; target_thread_id: string };
+  expect(dbRow).toEqual({ target: "thr_budget", target_thread_id: "thr_budget" });
+
+  // Archived or unknown conversations are rejected.
+  await expect(x.auto.create({
+    kind: "checkin", name: "Bad target", instruction: "Nope.",
+    schedule: { type: "cron", cron: "0 9 * * *" }, target: "thr_archived",
+  })).rejects.toThrow(/No live conversation/);
+});
+
+it("defaults check-ins and reminders to the calling non-Main conversation when target is omitted, and to main otherwise", async () => {
+  const x = await setup();
+  addConversation(x, "thr_side", "Side Topic");
+
+  const fromSide = await x.auto.create({
+    kind: "checkin", name: "Side check", instruction: "Check side topic.",
+    schedule: { type: "cron", cron: "0 9 * * *" },
+  }, undefined, "thr_side");
+  expect(fromSide).toMatchObject({ target: "thr_side", targetName: "Side Topic", threadId: "thr_side" });
+
+  const fromMain = await x.auto.create({
+    kind: "checkin", name: "Main check", instruction: "Check main.",
+    schedule: { type: "cron", cron: "0 9 * * *" },
+  }, undefined, "bot1");
+  expect(fromMain).toMatchObject({ target: "main", targetName: "Dot", threadId: "bot1" });
+
+  const noContext = await x.auto.create({
+    kind: "reminder", name: "No context", instruction: "Ping main.",
+    schedule: { type: "once", at: x.clock.now + 60_000 },
+  });
+  expect(noContext).toMatchObject({ target: "main", targetName: "Dot", threadId: "bot1" });
+
+  // Explicit target: "main" overrides the calling non-Main conversation.
+  const explicitMain = await x.auto.create({
+    kind: "reminder", name: "Explicit main", instruction: "Ping main explicitly.",
+    schedule: { type: "once", at: x.clock.now + 120_000 }, target: "main",
+  }, undefined, "thr_side");
+  expect(explicitMain).toMatchObject({ target: "main", targetName: "Dot", threadId: "bot1" });
+});
+
+it("updates target on an existing check-in/reminder and fires into the new target thread", async () => {
+  const x = await setup();
+  addConversation(x, "thr_ops", "Ops Desk");
+
+  const made = await x.auto.create({
+    kind: "checkin", name: "Status sweep", instruction: "Check alerts.",
+    schedule: { type: "cron", cron: "0 9 * * *" },
+  });
+  expect(made).toMatchObject({ target: "main", threadId: "bot1" });
+
+  const moved = await x.auto.update({ id: made.id, target: "Ops Desk" });
+  expect(moved).toMatchObject({ target: "thr_ops", targetName: "Ops Desk", threadId: "thr_ops" });
+  const row = x.db.prepare("SELECT target, target_thread_id FROM bot_automations WHERE id = ?").get(made.id) as { target: string; target_thread_id: string };
+  expect(row).toEqual({ target: "thr_ops", target_thread_id: "thr_ops" });
+
+  // Firing delivers into thr_ops, not Main.
+  await fire(x, made.id);
+  const mine = () => sent(x).filter((m) => m.input[0]!.text.includes(made.id));
+  expect(mine()).toHaveLength(1);
+  expect(mine()[0]!.threadId).toBe("thr_ops");
+
+  // Main handoff follow() leaves non-Main targeted automations alone.
+  x.bot.threadId = "bot9";
+  await x.auto.follow(x.bot);
+  const afterFollow = x.db.prepare("SELECT target, target_thread_id FROM bot_automations WHERE id = ?").get(made.id) as { target: string; target_thread_id: string };
+  expect(afterFollow).toEqual({ target: "thr_ops", target_thread_id: "thr_ops" });
+
+  // Updating target back to "main" retargets to the current Main thread.
+  const backToMain = await x.auto.update({ id: made.id, target: "main" });
+  expect(backToMain).toMatchObject({ target: "main", targetName: "Dot", threadId: "bot9" });
+});
+
+it("falls back gracefully to Main when a targeted conversation is archived or deleted before firing", async () => {
+  const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    const x = await setup();
+    addConversation(x, "thr_arch", "Archived Soon");
+    addConversation(x, "thr_gone", "Deleted Soon");
+
+    const archivedCheckin = await x.auto.create({
+      kind: "checkin", name: "Archived target", instruction: "Check status.",
+      schedule: { type: "cron", cron: "0 9 * * *" }, target: "thr_arch",
+    });
+    const deletedReminder = await x.auto.create({
+      kind: "reminder", name: "Deleted target", instruction: "Follow up.",
+      schedule: { type: "once", at: x.clock.now + 60_000 }, target: "thr_gone",
+    });
+
+    // Archive thr_arch in bot_threads and delete thr_gone from BB.
+    x.db.prepare("UPDATE bot_threads SET archived_at = ? WHERE thread_id = ?").run(x.clock.now, "thr_arch");
+    x.threads.delete("thr_gone");
+
+    await fire(x, archivedCheckin.id);
+    await fire(x, deletedReminder.id);
+
+    const archivedMsgs = sent(x).filter((m) => m.input[0]!.text.includes(archivedCheckin.id));
+    const deletedMsgs = sent(x).filter((m) => m.input[0]!.text.includes(deletedReminder.id));
+    expect(archivedMsgs).toHaveLength(1);
+    expect(archivedMsgs[0]!.threadId).toBe("bot1");
+    expect(deletedMsgs).toHaveLength(1);
+    expect(deletedMsgs[0]!.threadId).toBe("bot1");
+    expect(warn.mock.calls.some(([msg]) => typeof msg === "string" && msg.includes("falling back to Main"))).toBe(true);
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+it("retargets check-ins and reminders on conversation continuation while leaving Main automations alone", async () => {
+  const x = await setup();
+  addConversation(x, "thr_old", "Project A");
+  addConversation(x, "thr_new", "Project A (cont.)");
+
+  const targeted = await x.auto.create({
+    kind: "checkin", name: "Project A check", instruction: "Check milestones.",
+    schedule: { type: "cron", cron: "0 9 * * *" }, target: "thr_old",
+  });
+  const onMain = await x.auto.create({
+    kind: "checkin", name: "Main brief", instruction: "Morning brief.",
+    schedule: { type: "cron", cron: "0 8 * * *" },
+  });
+
+  expect(x.auto.retargetConversation("thr_old", "thr_new", "bot_main")).toBe(1);
+
+  const list = await x.auto.list();
+  expect(list.find((a) => a.id === targeted.id)).toMatchObject({ target: "thr_new", targetName: "Project A (cont.)", threadId: "thr_new" });
+  expect(list.find((a) => a.id === onMain.id)).toMatchObject({ target: "main", threadId: "bot1" });
+
+  await fire(x, targeted.id);
+  const mine = sent(x).filter((m) => m.input[0]!.text.includes(targeted.id));
+  expect(mine).toHaveLength(1);
+  expect(mine[0]!.threadId).toBe("thr_new");
+});

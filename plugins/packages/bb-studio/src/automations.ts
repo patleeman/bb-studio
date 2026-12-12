@@ -201,7 +201,7 @@ export type CreateInput = {
   kind: AutomationKind; name: string; instruction?: string; schedule: Schedule;
   model?: { model?: string | null; reasoning?: string | null } | null;
   script?: ScriptInput | null;
-  /** A watcher's target: the Bot's thread ("main", the default) or a runner id. */
+  /** A watcher's target ("main" or runner id), or a check-in/reminder's target ("main", thread id, or conversation title). */
   target?: string | null;
   /** A runner's machine (host id/name, or null for server) and preflight confirm. */
   machine?: string | null;
@@ -249,13 +249,21 @@ export class Automations {
     this.automationsOff = deps.automationsOff ?? automationsPluginOff(deps.sdk);
     // A watcher on Studio's scheduler runs its script here.
     deps.scheduler.script("watcher", (id) => this.runWatcher(id));
-    // A due check-in or reminder reads its row and its Bot's thread as they are now, so it follows a handed-off thread by itself.
-    deps.scheduler.resolve("automation", (id) => {
+    // A due check-in or reminder reads its row and its target thread as they are now, so it follows a handed-off Main or a continued conversation by itself.
+    deps.scheduler.resolve("automation", async (id) => {
       const row = this.deps.db.prepare("SELECT * FROM bot_automations WHERE id = ?").get(id) as Row | undefined;
-      const threadId = row && row.kind !== "watcher" && !row.cleanup_pending ? this.deps.bot(row.bot_id)?.threadId : null;
-      if (!row || !threadId) return null;
+      if (!row || row.kind === "watcher" || row.cleanup_pending) return null;
       if (row.kind === "reminder" && this.deps.copiedReminder?.(row.id)) return null;
-      return { threadId, prompt: row.kind === "checkin" ? checkinPrompt(row.name, row.instruction) : reminderPrompt(row.name, row.instruction, row.created_at) };
+      const mainThreadId = this.deps.bot(row.bot_id)?.threadId ?? null;
+      const prompt = row.kind === "checkin" ? checkinPrompt(row.name, row.instruction) : reminderPrompt(row.name, row.instruction, row.created_at);
+      if (row.target === "main") return mainThreadId ? { threadId: mainThreadId, prompt } : null;
+      const wanted = row.target_thread_id || row.target;
+      if (wanted && await this.isTargetThreadLive(wanted)) return { threadId: wanted, prompt };
+      if (mainThreadId) {
+        console.warn(`[studio] automation ${row.id} (${row.name}): target thread ${wanted} is archived or missing; falling back to Main (${mainThreadId}).`);
+        return { threadId: mainThreadId, prompt };
+      }
+      return null;
     });
   }
 
@@ -429,11 +437,83 @@ export class Automations {
     return { status, output: result.output || null, error: result.error };
   }
 
-  /** Checks that the Bot's Main conversation has a provider and model (or the automation picks one). */
-  private async requireAgentModel(threadId: string, model: string | null): Promise<void> {
+  /** Checks that the target conversation has a provider and model (or the automation picks one). */
+  private async requireAgentModel(threadId: string, model: string | null, isMain = true): Promise<void> {
     const [thread, defaults] = await Promise.all([this.deps.sdk.threads.get({ threadId }), threadModel(this.deps.sdk, threadId, this.deps.scheduler.preferredModel?.(threadId)).catch(() => null)]);
     if (thread.providerId && (model ?? defaults?.model)) return;
-    throw new Error("The Bot's Main conversation has no model yet. Choose one in it (or set the Bot's default model in Bot settings), then try again.");
+    throw new Error(isMain
+      ? "The Bot's Main conversation has no model yet. Choose one in it (or set the Bot's default model in Bot settings), then try again."
+      : "That conversation has no model yet. Choose one in it (or set the Bot's default model in Bot settings), then try again.");
+  }
+
+  private liveConversations(botId: string): { thread_id: string; is_main: number; title: string | null }[] {
+    try {
+      return this.deps.db.prepare(
+        "SELECT thread_id, is_main, title FROM bot_threads WHERE bot_id = ? AND kind = 'conversation' AND archived_at IS NULL",
+      ).all(botId) as { thread_id: string; is_main: number; title: string | null }[];
+    } catch {
+      return [];
+    }
+  }
+
+  private conversationTitles(botId: string): Map<string, string | null> {
+    try {
+      const rows = this.deps.db.prepare(
+        "SELECT thread_id, title FROM bot_threads WHERE bot_id = ? AND kind = 'conversation'",
+      ).all(botId) as { thread_id: string; title: string | null }[];
+      return new Map(rows.map((row) => [row.thread_id, row.title?.trim() || null]));
+    } catch {
+      return new Map();
+    }
+  }
+
+  private async isTargetThreadLive(threadId: string): Promise<boolean> {
+    try {
+      const rec = this.deps.db.prepare("SELECT archived_at FROM bot_threads WHERE thread_id = ?").get(threadId) as { archived_at: number | null } | undefined;
+      if (rec && rec.archived_at !== null) return false;
+    } catch { /* No bot_threads table in minimal test DBs. */ }
+    try {
+      const thread = await this.deps.sdk.threads.get({ threadId });
+      return thread.deletedAt == null && thread.archivedAt == null;
+    } catch (error) {
+      // Only treat a 404/not-found as missing; transient errors let the scheduler wait and retry.
+      return !missing(error);
+    }
+  }
+
+  private async conversationTarget(target: string | null | undefined, bot: AutomationBot, fromThreadId?: string): Promise<string> {
+    const raw = target?.trim() ?? "";
+    if (!raw) {
+      if (fromThreadId && fromThreadId !== bot.threadId) {
+        const caller = this.liveConversations(bot.id).find((each) => each.thread_id === fromThreadId);
+        if (caller && !caller.is_main) return caller.thread_id;
+      }
+      return "main";
+    }
+    if (raw.toLowerCase() === "main") return "main";
+    const hasThreadPrefix = raw.startsWith("thread:");
+    const stripped = hasThreadPrefix ? raw.slice("thread:".length).trim() : raw;
+    if (!stripped) return "main";
+    if (bot.threadId && stripped === bot.threadId) return "main";
+    const conversations = this.liveConversations(bot.id);
+    const byId = conversations.find((each) => each.thread_id === stripped);
+    if (byId) return byId.is_main ? "main" : byId.thread_id;
+    if (!hasThreadPrefix) {
+      const lower = raw.toLowerCase();
+      let byTitle = conversations.filter((each) => each.title?.trim().toLowerCase() === lower);
+      if (byTitle.length === 0) {
+        const untitled = conversations.filter((each) => !each.title?.trim());
+        const resolved = await Promise.all(untitled.map(async (each) => {
+          const thread = await this.deps.sdk.threads.get({ threadId: each.thread_id }).catch(() => null);
+          const title = (thread as { title?: string | null } | null)?.title?.trim().toLowerCase();
+          return title === lower ? each : null;
+        }));
+        byTitle = resolved.filter((each): each is NonNullable<typeof each> => !!each);
+      }
+      if (byTitle.length === 1) return byTitle[0]!.is_main ? "main" : byTitle[0]!.thread_id;
+      if (byTitle.length > 1) throw new Error(`More than one conversation is named "${raw}"; pass its thread id (thr_…) instead.`);
+    }
+    throw new Error(`No live conversation "${raw}" for ${bot.name}.`);
   }
 
   private scriptExecution(row: Row) {
@@ -449,15 +529,16 @@ export class Automations {
   /** A check-in or reminder: one trigger on Studio's scheduler, on while the row and its Bot are active. */
   private async provisionOwn(row: Row, bot: AutomationBot, schedule: Schedule): Promise<Row> {
     const on = row.state === "active" && bot.state === "active";
-    // Its run reads the Main and its model when due (the resolver, and the scheduler's model fallback), so
+    // Its run reads the target thread and its model when due (the resolver, and the scheduler's model fallback), so
     // pausing, or following a new Main, never reads the thread: a gone Main or one with no model can't block it.
-    if (on && !bot.threadId) throw new Error(`${bot.name} has no Main conversation. Pick one in Bot settings (or start a new one), then turn this on.`);
+    const targetThreadId = row.target === "main" ? bot.threadId : row.target;
+    if (on && !targetThreadId) throw new Error(`${bot.name} has no Main conversation. Pick one in Bot settings (or start a new one), then turn this on.`);
     const projectId = PERSONAL;
     this.save(row.id, { provision_pending: 1 });
     // Left from before the move to Studio's scheduler: their BB automations go (best effort).
     for (const old of this.resources(row)) if (!isScheduleId(old.id)) await this.call("automations_delete", { projectId: old.projectId, automationId: old.id }, z.unknown()).catch(() => {});
     const id = this.deps.scheduler.ensure({ owner: "automation", ownerId: row.id }, { schedule, timeZone: (schedule.type !== "once" && schedule.timezone) || localZone() }, on);
-    this.save(row.id, { bb_ids: JSON.stringify([id]), resources: JSON.stringify([{ id, projectId }]), project_id: projectId, target_thread_id: bot.threadId, provision_pending: 0 });
+    this.save(row.id, { bb_ids: JSON.stringify([id]), resources: JSON.stringify([{ id, projectId }]), project_id: projectId, target_thread_id: targetThreadId, provision_pending: 0 });
     return this.deps.db.prepare("SELECT * FROM bot_automations WHERE id = ?").get(row.id) as Row;
   }
 
@@ -593,7 +674,9 @@ export class Automations {
       if (!onlyId) runners = await this.deps.runners.list(bot.id);
       else {
         const target = rows[0]?.target;
-        const runnerId = target ? target === "main" ? null : target : [HEARTBEAT_ID, MAINTENANCE_ID].includes(onlyId) ? null : onlyId;
+        const runnerId = rows[0]?.kind === "watcher"
+          ? (target && target !== "main" ? target : null)
+          : rows[0] ? null : ([HEARTBEAT_ID, MAINTENANCE_ID].includes(onlyId) ? null : onlyId);
         if (runnerId) runners = [await this.deps.runners.get(runnerId, bot.id)];
       }
     }
@@ -619,6 +702,7 @@ export class Automations {
         model: null, script: null, target: "main", targetName: bot.name, threadId: null,
       });
     }
+    const convTitles = this.conversationTitles(bot.id);
     for (const row of rows) {
       const automations = this.ids(row).map((id) => bb.get(id)).filter((each): each is BbAutomation => !!each);
       const next = automations.map((each) => each.nextRunAt ?? Infinity).reduce((a, b) => Math.min(a, b), Infinity);
@@ -628,7 +712,13 @@ export class Automations {
       if (!row.provision_pending && !row.cleanup_pending && row.kind === "reminder" && state === "active" && automations.length > 0 && automations.every((each) => isScheduleId(each.id) ? each.done === true : !!last && !each.nextRunAt)) { state = "done"; }
       const schedule = this.parseSchedule(row);
       if (!schedule) continue;
-      const runner = row.target !== "main" ? runners.find((each) => each.id === row.target) : null;
+      const runner = row.kind === "watcher" && row.target !== "main" ? runners.find((each) => each.id === row.target) : null;
+      const targetThreadId = row.kind === "watcher"
+        ? (runner ? runner.threadId : bot.threadId)
+        : (row.target === "main" ? bot.threadId : (row.target_thread_id || row.target));
+      const targetName = row.kind === "watcher"
+        ? (runner?.name ?? bot.name)
+        : (row.target === "main" ? bot.name : (convTitles.get(targetThreadId ?? row.target) ?? targetThreadId ?? row.target));
       views.push({
         id: row.id, kind: row.kind, name: row.name, original: false, inBb: this.inBb(row.created_at, row.state), bbIds: this.ids(row), instruction: row.instruction,
         schedule, scheduleText: describeSchedule(schedule),
@@ -636,7 +726,7 @@ export class Automations {
         lastOutcome: this.pendingOutcome(row) ?? this.resumedSince(this.ids(row), Math.max(last, row.last_fired_at ?? 0)) ?? (row.kind === "watcher" && row.last_fire ? `Woke it: ${row.last_fire.split("\n")[0]!.slice(0, 200)}` : automations.find((each) => each.lastRunAt === last)?.lastRunStatus ?? null),
         model: row.kind === "watcher" ? null : { model: row.model, reasoning: row.reasoning },
         script: row.kind === "watcher" ? { body: row.script ?? "", interpreter: (row.interpreter ?? "bash") as Interpreter, timeoutMs: row.timeout_ms ?? 120_000, workingDirectory: row.working_dir ?? null, envKeys: Object.keys(this.parseEnv(row)) } : null,
-        target: row.target, targetName: runner?.name ?? bot.name, threadId: runner ? runner.threadId : bot.threadId,
+        target: row.target, targetName, threadId: targetThreadId,
       });
     }
     for (const runner of runners) {
@@ -713,18 +803,35 @@ export class Automations {
     });
   }
 
-  /** Check-ins and reminders follow the Bot's thread when it's handed off. */
+  /** Main check-ins and reminders follow the Bot's thread when it's handed off. */
   async follow(bot: AutomationBot): Promise<void> {
     if (!bot.threadId) return;
     for (const row of this.rows(bot.id)) {
-      if (row.cleanup_pending || row.provision_pending || row.kind === "watcher" || row.state !== "active" || !row.target_thread_id || row.target_thread_id === bot.threadId) continue;
+      if (row.cleanup_pending || row.provision_pending || row.kind === "watcher" || row.state !== "active" || row.target !== "main" || !row.target_thread_id || row.target_thread_id === bot.threadId) continue;
       await this.provision(row).catch((error) => console.warn(`[studio] automation ${row.id} didn't follow the Bot's thread`, error));
     }
   }
 
+  /** Retarget check-ins and reminders pointing at an old conversation to its continuation thread. */
+  retargetConversation(fromThreadId: string, toThreadId: string, botId?: string): number {
+    if (!fromThreadId || !toThreadId || fromThreadId === toThreadId) return 0;
+    const now = Date.now();
+    const result = botId
+      ? this.deps.db.prepare(
+          `UPDATE bot_automations SET target = ?, target_thread_id = ?, updated_at = ?
+           WHERE bot_id = ? AND kind IN ('checkin', 'reminder') AND target != 'main' AND (target = ? OR target_thread_id = ?)`,
+        ).run(toThreadId, toThreadId, now, botId, fromThreadId, fromThreadId)
+      : this.deps.db.prepare(
+          `UPDATE bot_automations SET target = ?, target_thread_id = ?, updated_at = ?
+           WHERE kind IN ('checkin', 'reminder') AND target != 'main' AND (target = ? OR target_thread_id = ?)`,
+        ).run(toThreadId, toThreadId, now, fromThreadId, fromThreadId);
+    if (result.changes > 0) this.deps.changed();
+    return result.changes;
+  }
+
   // ---- Changes ----
 
-  async create(input: CreateInput, botId?: string): Promise<BotAutomationView> {
+  async create(input: CreateInput, botId?: string, fromThreadId?: string): Promise<BotAutomationView> {
     const bot = this.bot(botId);
     if (bot.state !== "active") throw new Error(`${bot.name} is ${bot.state}. Resume it first.`);
     const name = input.name.trim();
@@ -741,12 +848,15 @@ export class Automations {
     if (input.kind !== "reminder" && input.schedule.type === "once") throw new Error("Use a reminder for one time.");
     if (input.kind !== "watcher" && !input.instruction?.trim()) throw new Error("Say what it should do.");
     if (input.kind === "watcher" && !input.script?.body.trim()) throw new Error("A watcher needs a script.");
-    const target = input.kind === "watcher" ? this.target(input.target, bot.id) : "main";
+    const target = input.kind === "watcher"
+      ? this.target(input.target, bot.id)
+      : await this.conversationTarget(input.target, bot, fromThreadId);
     compileSchedule(input.schedule);
-    // A new check-in or reminder says now when the Main can't run it (no Main, no model), not at its first run.
+    // A new check-in or reminder says now when its target thread can't run it (no thread, no model), not at its first run.
     if (input.kind !== "watcher") {
-      if (!bot.threadId) throw new Error(`${bot.name} has no Main conversation. Pick one in Bot settings (or start a new one), then try again.`);
-      await this.requireAgentModel(bot.threadId, input.model?.model || null);
+      const targetThreadId = target === "main" ? bot.threadId : target;
+      if (!targetThreadId) throw new Error(`${bot.name} has no Main conversation. Pick one in Bot settings (or start a new one), then try again.`);
+      await this.requireAgentModel(targetThreadId, input.model?.model || null, target === "main");
     }
     const id = `aut_${Math.random().toString(36).slice(2, 12)}`;
     const now = Date.now();
@@ -830,6 +940,9 @@ export class Automations {
       if (row.kind === "reminder" && input.schedule.type !== "once") throw new Error("A reminder is one time.");
       if (row.kind !== "reminder" && input.schedule.type === "once") throw new Error("Use a reminder for one time.");
     }
+    const nextTarget = input.target !== undefined
+      ? (row.kind === "watcher" ? this.target(input.target, bot.id) : await this.conversationTarget(input.target, bot))
+      : row.target;
     const next: Row = {
       ...row,
       ...(name ? { name } : {}),
@@ -837,7 +950,8 @@ export class Automations {
       ...(input.schedule ? { schedule_json: JSON.stringify(input.schedule) } : {}),
       ...(input.model !== undefined && row.kind !== "watcher" ? { model: input.model?.model || null, reasoning: input.model?.reasoning || null } : {}),
       ...(input.script && row.kind === "watcher" ? this.scriptFields(input.script) : {}),
-      ...(input.target !== undefined && row.kind === "watcher" ? { target: this.target(input.target, bot.id) } : {}),
+      target: nextTarget,
+      ...(row.kind !== "watcher" ? { target_thread_id: nextTarget === "main" ? bot.threadId : nextTarget } : {}),
       // A new time brings a done reminder or an ended schedule back.
       ...(input.schedule && (row.state === "done" || row.state === "ended") ? { state: "active" as const } : {}),
     };
@@ -847,10 +961,11 @@ export class Automations {
     compileSchedule(nextSchedule);
     if (next.kind === "watcher" && !next.script?.trim()) throw new Error("A watcher needs a script.");
     if (next.kind !== "watcher") {
-      if (!bot.threadId) throw new Error(`${bot.name} has no Main conversation. Pick one in Bot settings (or start a new one), then try again.`);
-      await this.requireAgentModel(bot.threadId, next.model);
+      const targetThreadId = next.target === "main" ? bot.threadId : next.target;
+      if (!targetThreadId) throw new Error(`${bot.name} has no Main conversation. Pick one in Bot settings (or start a new one), then try again.`);
+      await this.requireAgentModel(targetThreadId, next.model, next.target === "main");
     }
-    this.save(row.id, { name: next.name, instruction: next.instruction, schedule_json: next.schedule_json, model: next.model, reasoning: next.reasoning, script: next.script, interpreter: next.interpreter, timeout_ms: next.timeout_ms, env_json: next.env_json, working_dir: next.working_dir, target: next.target, state: next.state, provision_pending: 1 });
+    this.save(row.id, { name: next.name, instruction: next.instruction, schedule_json: next.schedule_json, model: next.model, reasoning: next.reasoning, script: next.script, interpreter: next.interpreter, timeout_ms: next.timeout_ms, env_json: next.env_json, working_dir: next.working_dir, target: next.target, target_thread_id: next.target_thread_id, state: next.state, provision_pending: 1 });
     await this.provision(this.row(row.id, bot.id));
     return this.one(row.id, bot.id);
   }
@@ -975,9 +1090,10 @@ export class Automations {
     for (const target of targets) {
       const run = (await this.bbRuns(target, 50)).find((each) => each.id === runId);
       if (!run) continue;
-      // A check-in writes in the Bot's chat and a runner's run in its thread, even when the run doesn't say so.
+      // A check-in or reminder writes in its target thread and a runner's run in its thread, even when the run doesn't say so.
       const runnerId = kind === "runner" ? this.isRunner(id, bot.id) : null;
-      const threadId = run.threadId ?? (kind === "checkin" ? bot.threadId : runnerId ? (await this.deps.runners.get(runnerId, bot.id).catch(() => null))?.threadId ?? null : null);
+      const ownRow = (kind === "checkin" || kind === "reminder") && id !== HEARTBEAT_ID ? this.row(id, bot.id) : null;
+      const threadId = run.threadId ?? (kind === "checkin" || kind === "reminder" ? (ownRow?.target_thread_id ?? bot.threadId) : runnerId ? (await this.deps.runners.get(runnerId, bot.id).catch(() => null))?.threadId ?? null : null);
       if (!threadId) return { threadId: null, seq: null, path: page(target) };
       const seq = await this.messageAt(threadId, run.startedAt ?? run.scheduledFor ?? null).catch(() => null);
       // It sent nothing there (it failed first): its run's log says what happened.

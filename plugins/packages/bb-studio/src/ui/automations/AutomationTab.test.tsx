@@ -73,6 +73,14 @@ it("a reminder's tab shows what the Bot is told only as a labelled fact, never a
   state.views = [];
 });
 
+it("shows the target conversation fact for a check-in targeting a non-Main conversation", () => {
+  state.table = table([row({ id: "aut_budget", kind: "checkin", name: "Budget check", when: "Daily 09:00", lastRunAt: null, status: "active", threadId: "thr_budget" })]);
+  state.views = [{ ...view("aut_budget", "checkin", "Budget check"), target: "thr_budget", targetName: "Budget Review", threadId: "thr_budget", state: "active" }];
+  renderTab("aut_budget");
+  expect(facts()).toEqual({ Kind: "Check-in", Status: "Active", When: "Daily 09:00", "Last run": "Never", Conversation: "Budget Review", Instruction: "Write today's card." });
+  state.views = [];
+});
+
 it("on a mirrored install, the tab of what runs in bb is read-only", () => {
   state.table = table([
     row({ id: "aut_3k8tydwuck", kind: "watcher", name: "Morning card", inBb: true, readOnly: true, script: "./card.sh", threadId: "thr_demo000022" }),

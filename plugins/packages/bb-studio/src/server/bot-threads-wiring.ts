@@ -286,6 +286,7 @@ export function setupBotThreadExtras({
     },
     spawn: async (request) => await bb.sdk.threads.spawn(request as never) as { id: string; projectId?: string | null },
     recordConversation: (threadId, botId) => { botThreads.store.recordConversation(threadId, botId); },
+    retargetAutomations: (fromThreadId, toThreadId, botId) => automations.retargetConversation(fromThreadId, toThreadId, botId),
     focus: (botId) => botThreads.store.setFocus(botId),
     changed: (threadId) => botThreads.threadChanged(threadId),
   });

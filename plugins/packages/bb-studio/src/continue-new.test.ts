@@ -140,3 +140,24 @@ it("refuses continuing into a new conversation for single-thread chatgpt-dot bot
   ).rejects.toThrow(/one continuous Main conversation/);
   expect(spawned).toHaveLength(0);
 });
+
+it("carries targeted automations over to the new thread for non-Main conversations, and leaves Main automations alone", async () => {
+  const retargeted: [string, string, string][] = [];
+  await continueInNew(deps({
+    conversation: (threadId) => ({
+      thr_side: { botId: "bot_a", kind: "conversation" as const, isMain: false, title: "Budget" },
+      thr_main: { botId: "bot_a", kind: "conversation" as const, isMain: true, title: "Main" },
+    })[threadId] ?? null,
+    retargetAutomations: (from, to, botId) => { retargeted.push([from, to, botId]); return 1; },
+  }), "thr_side", { title: "Budget Q2", handoff: "Notes" });
+  expect(retargeted).toEqual([["thr_side", "thr_hud", "bot_a"]]);
+
+  retargeted.length = 0;
+  await continueInNew(deps({
+    conversation: (threadId) => ({
+      thr_main: { botId: "bot_a", kind: "conversation" as const, isMain: true, title: "Main" },
+    })[threadId] ?? null,
+    retargetAutomations: (from, to, botId) => { retargeted.push([from, to, botId]); return 0; },
+  }), "thr_main", { title: "Spinoff", handoff: "Notes" });
+  expect(retargeted).toEqual([]);
+});
