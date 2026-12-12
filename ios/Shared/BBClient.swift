@@ -555,7 +555,11 @@ extension BBClient {
     }
 
     public func projectDefaults(_ projectId: String) async throws -> ExecutionChoice? {
-        try await get("/api/v1/projects/\(projectId)/default-execution-options")
+        if let resolved: ExecutionChoice = try? await get("/api/v1/projects/\(projectId)/new-thread-execution"),
+           let providerId = resolved.providerId, !providerId.isEmpty {
+            return resolved
+        }
+        return try await get("/api/v1/projects/\(projectId)/default-execution-options")
     }
 
     // MARK: Attachments

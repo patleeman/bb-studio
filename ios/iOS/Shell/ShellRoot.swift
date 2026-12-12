@@ -150,6 +150,30 @@ private struct ShellTabs: View {
 
     var body: some View {
         TabView(selection: $router.tab) {
+            Tab("New", systemImage: "square.and.pencil", value: ShellTab.new) {
+                ShellStack(path: $router.newPath, bot: bot, store: store) {
+                    NewThreadView(
+                        text: "",
+                        botId: BotSpaces.initialNewConversationBotId(requested: nil, shown: bot.id, bots: store.spaces?.bots ?? [bot]),
+                        explicitBot: false,
+                        keepsDraft: true,
+                        autoFocus: false
+                    ) { id, targetBotId in
+                        Task {
+                            if let targetBotId {
+                                BotCollapseStore.shared.setCollapsed(targetBotId, false)
+                                store.watch(targetBotId, fetch: false)
+                                router.shownBotId = targetBotId
+                            }
+                            await store.refresh()
+                            router.resetNewTab()
+                            router.openConversation(id)
+                            router.focusInput()
+                        }
+                    }
+                    .id(router.newRequests)
+                }
+            }
             Tab("Home", systemImage: "house", value: ShellTab.home) {
                 ShellListDetail(path: $router.feedPath, bot: bot, store: store, width: width, title: "Home", empty: "No item open") {
                     FeedHomeView(botId: bot.id)

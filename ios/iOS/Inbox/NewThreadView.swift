@@ -49,6 +49,8 @@ struct NewThreadView: View {
     private let started: ((String, String?) -> Void)?
     /// Home's New conversation keeps its message (`NewConversationDraft`) under the Bot it's with.
     private let keepsDraft: Bool
+    /// Whether to pop open the keyboard immediately on appear (false on the root New tab).
+    private let autoFocus: Bool
     @State private var restored = false
     /// Sent: nothing is kept any more, even a save still waiting.
     @State private var sent = false
@@ -62,12 +64,13 @@ struct NewThreadView: View {
     @State private var reasoning = ""
     @State private var permissionMode = ""
 
-    init(text: String = "", botId: String? = nil, explicitBot: Bool = false, keepsDraft: Bool = false, started: ((String, String?) -> Void)? = nil) {
+    init(text: String = "", botId: String? = nil, explicitBot: Bool = false, keepsDraft: Bool = false, autoFocus: Bool = true, started: ((String, String?) -> Void)? = nil) {
         _text = State(initialValue: text)
         _botId = State(initialValue: explicitBot ? (botId ?? "") : "")
         shownBotId = botId ?? ""
         self.explicitBot = explicitBot
         self.keepsDraft = keepsDraft
+        self.autoFocus = autoFocus
         self.started = started
     }
 
@@ -92,7 +95,7 @@ struct NewThreadView: View {
             .onAppear {
                 sanitizeSingleThreadBot()
                 restoreDraft()
-                focused = true
+                if autoFocus { focused = true }
                 // There's no thread to send to yet: what you say goes in the message.
                 let insert: (String) -> Void = { spoken in text = TalkDraft.finished(spoken, typed: &talkTyped, draft: text) }
                 talk.insert = insert
@@ -438,6 +441,8 @@ struct NewThreadView: View {
 
     /// One load per provider: a change of provider cancels the load before
     /// it, so a slow answer for the last provider never lands over this one's.
+    /// If the requested default provider is disabled or unavailable, fall back
+    /// to the server's active default provider instead of dead-ending.
     private func loadOptions() async {
         let provider = optionsProvider
         do {
@@ -445,8 +450,22 @@ struct NewThreadView: View {
             guard !Task.isCancelled else { return }
             options = loaded
             loadedProvider = provider
+            error = nil
         } catch {
             guard !Task.isCancelled else { return }
+            if !provider.isEmpty, let fallback = try? await client.executionOptions(providerId: nil) {
+                guard !Task.isCancelled else { return }
+                let availableIds = Set(fallback.providers.filter { $0.available != false }.map(\.id))
+                if !availableIds.contains(provider) {
+                    if providerId == provider { providerId = ""; modelId = "" }
+                    if projectDefaults?.providerId == provider { projectDefaults = nil }
+                    if botPreset?.providerId == provider { botPreset = nil }
+                    options = fallback
+                    loadedProvider = ""
+                    self.error = nil
+                    return
+                }
+            }
             self.error = BBClient.describe(error, server: client.baseURL)
         }
     }

@@ -57,7 +57,7 @@ final class ShellPostureTests: XCTestCase {
     /// desktop: it pushes on Conversations' stack, and what it opens pushes
     /// over it, never twice in a row.
     @MainActor func testMemoryPushesOnConversationsAndLibraryIsATab() {
-        XCTAssertEqual(ShellTab.allCases, [.home, .conversations, .library, .search], "no Memory tab")
+        XCTAssertEqual(ShellTab.allCases, [.new, .home, .conversations, .library, .search], "no Memory tab")
         let router = Router()
         router.tab = .search
         router.open(item: .page(.memory))
