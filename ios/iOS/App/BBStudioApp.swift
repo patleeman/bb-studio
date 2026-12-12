@@ -111,6 +111,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate, UNUserNotificationCent
             // Match both origin and thread locally. A clear for server A can
             // arrive while B is selected or Tailscale is offline.
             await NotificationActions.clear(threadIds: Set(threadIds), serverId: serverId)
+            await AppBadge.update(BBClient())
             completionHandler(.newData)
         }
     }

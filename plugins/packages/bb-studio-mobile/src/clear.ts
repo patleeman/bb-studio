@@ -48,9 +48,16 @@ export function partition(
   return { clear, keep };
 }
 
-/** A silent push: the app removes delivered notifications for these threads. */
-export function clearPayload(threadIds: string[], serverId?: string): string {
-  return JSON.stringify({ aps: { "content-available": 1 }, clearThreadIds: threadIds, ...(serverId ? { serverId } : {}) });
+/** A silent push: the app removes delivered notifications for these threads and updates the icon badge. */
+export function clearPayload(threadIds: string[], serverId?: string, badge?: number): string {
+  return JSON.stringify({
+    aps: {
+      "content-available": 1,
+      ...(typeof badge === "number" ? { badge } : {}),
+    },
+    clearThreadIds: threadIds,
+    ...(serverId ? { serverId } : {}),
+  });
 }
 
 export type NotifiedWorkers = Record<string, string[]>;

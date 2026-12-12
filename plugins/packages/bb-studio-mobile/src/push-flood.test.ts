@@ -112,7 +112,7 @@ describe("BB's push for a finished turn, by its turn alone", () => {
       for (const threadId of ["thr_status", "thr_merge"]) expect(await host.push(threadId, "reply")).toEqual({ data: [{ status: "ok" }] });
       expect(host.requests.map((request) => request.body.threadId)).toEqual(["thr_status"]);
       expect(host.requests[0]!.body).toMatchObject({ aps: { alert: { body: "reply" } } });
-      expect(asked).toEqual([]);
+      expect(asked.filter((rpc) => rpc !== "studio.needsYou.count")).toEqual([]);
     } finally { await host.harness.lifecycle.dispose(); }
   });
 });

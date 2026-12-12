@@ -1,6 +1,7 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { APNS_TOKEN_PREFIX, isGoneResult, sendApns, type Http2ApnsSender } from "./apns.js";
 import type { ApnsConfigLoader, DeviceStore } from "./apns-config.js";
+import { computeBadgeCount } from "./badge.js";
 import { CLEAR_BATCH, clearPayload, keptWorkers, noteNotified, noteWorkers, partition, type Notified, type NotifiedWorkers, type ThreadReadState } from "./clear.js";
 import { DEVICES_KEY } from "./contract.js";
 import { redactSecrets } from "./redact.js";
@@ -95,9 +96,10 @@ export function createClearRunner(deps: {
         .filter((to) => to.startsWith(APNS_TOKEN_PREFIX))
         .map((to) => to.slice(APNS_TOKEN_PREFIX.length));
       const gone = new Set<string>();
+      const badge = clear.length > 0 ? await computeBadgeCount(bb) : undefined;
       for (let start = 0; start < clear.length; start += CLEAR_BATCH) {
         const batch = clear.slice(start, start + CLEAR_BATCH);
-        const payload = clearPayload(batch, serverId);
+        const payload = clearPayload(batch, serverId, badge);
         devices = devices.filter((deviceToken) => !gone.has(deviceToken));
         let delivered = devices.length > 0;
         for (const deviceToken of devices) {

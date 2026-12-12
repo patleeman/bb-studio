@@ -14,6 +14,7 @@ import type { ClearRunner } from "./clear-runner.js";
 import { DESK_HOLD_KEY, LAST_DELIVERY_KEY, MUTED_KEY, type LastDelivery } from "./contract.js";
 import { DeskHold, holdable, type DeskBeat } from "./desk.js";
 import { appendJournal, JOURNAL_KEY, journalEntry, type JournalEntry, type JournalOutcome } from "./journal.js";
+import { computeBadgeCount } from "./badge.js";
 import { isQuietCompletion } from "./notifications.js";
 import { collapseIdFor, PushWindows, summaryBody, windowKey } from "./push-window.js";
 import { redactSecrets } from "./redact.js";
@@ -74,10 +75,7 @@ export async function createDeliveryPipeline(deps: {
       return state === undefined ? undefined : settled(state);
     },
     // The badge a held push carries is counted again when it goes out.
-    badge: () => bb.sdk.plugins.callRpc({
-      pluginId: "studio", method: "needsYou.count", input: {} as never,
-      outputSchema: z.object({ count: z.number().int().min(0) }), signal: AbortSignal.timeout(5_000),
-    }).then((answer) => answer.count, () => undefined),
+    badge: () => computeBadgeCount(bb),
     send: async (messages) => { await deliver(messages, { windowed: false, held: false, later: "desk" }); },
     log: (message) => bb.log.info(message),
   });
@@ -160,7 +158,14 @@ export async function createDeliveryPipeline(deps: {
 
     if (apnsIndexes.length > 0) {
       await filters.enrichInteractions(apnsIndexes.map((index) => messages[index]!), lookups);
-      for (const index of apnsIndexes) messages[index]!.data = { ...messages[index]!.data, serverId };
+      const badge = await computeBadgeCount(bb);
+      for (const index of apnsIndexes) {
+        messages[index]!.data = {
+          ...messages[index]!.data,
+          serverId,
+          ...(badge !== undefined ? { badge } : {}),
+        };
+      }
       const apns = await apnsConfig();
       await Promise.all(
         apnsIndexes.map(async (index) => {

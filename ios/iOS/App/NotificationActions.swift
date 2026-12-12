@@ -131,6 +131,7 @@ enum NotificationActions {
         } catch {
             await confirm(threadId, "Didn't go through: \(BBClient.describe(error))", serverId: info["serverId"] as? String)
         }
+        await AppBadge.update(client)
         return true
     }
 
