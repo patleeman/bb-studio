@@ -2,7 +2,6 @@ import { createFakePluginHost, makeThreadResponse } from "@get-bb/plugin-sdk/tes
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { BOT_ID, Bots } from "./bot";
 import { BOT_RUN_PREFIX, PERSONAL_PROJECT_ID, ProjectLeads } from "../project-lead";
-import { ProfileStore, defaultProfiles } from "../ask/profiles";
 import { migratedPluginDb } from "../test/migrated-db";
 import { testScheduler } from "../test/scheduler-fixture";
 
@@ -229,22 +228,5 @@ describe("Bots.remove", () => {
     expect(x.bots.stored(botId)).toBeNull();
     expect(x.db.prepare("SELECT COUNT(*) AS n FROM bot_runners WHERE bot_id = ?").get(botId)).toEqual({ n: 0 });
     expect(x.db.prepare("SELECT COUNT(*) AS n FROM bot_automations WHERE bot_id = ?").get(botId)).toEqual({ n: 0 });
-  });
-
-  it("ProfileStore.clearBot resets profiles referencing a deleted Bot to primary", async () => {
-    const storeMap = new Map<string, unknown>();
-    const profiles = new ProfileStore({
-      get: async <T,>(key: string) => storeMap.get(key) as T | undefined,
-      set: async (key: string, value: unknown) => { storeMap.set(key, value); },
-    });
-    const base = defaultProfiles();
-    await profiles.set({
-      ...base,
-      profiles: base.profiles.map((p) => p.id === "work" ? { ...p, bot: "bot_bufo" } : p),
-    });
-    expect(await profiles.clearBot("bot_other")).toBe(false);
-    expect(await profiles.clearBot("bot_bufo")).toBe(true);
-    const updated = await profiles.get();
-    expect(updated.profiles.find((p) => p.id === "work")?.bot).toBe("primary");
   });
 });

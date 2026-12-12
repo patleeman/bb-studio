@@ -1,4 +1,4 @@
-import { KIND as LOOP_KIND } from "../../loops/ui/model";
+import { KIND as LOOP_KIND } from "./loop-model";
 import { KIND as WORK_KIND } from "../../work/ui/model";
 import { isClosed, needsYou, USER_OWNER, type Task, type TaskEvent, type TaskKind } from "../contract";
 

@@ -55,7 +55,6 @@ const { ItemGestures } = await import("./ItemGestures");
 const { ThreadTabReceiver, resetThreadTabRequests } = await import("../kit/app/thread-panel");
 const { PageTabReceiver, resetPageTabRequests } = await import("./page-tab-requests");
 const { setTabNavigator } = await import("./tab-open");
-const { openTarget } = await import("../minis/ui/mini-frame");
 const { DrawingDirective } = await import("../draw/ui/drawing-directive");
 const { RecordingCard } = await import("../talk/ui/recording-card");
 
@@ -237,19 +236,6 @@ describe("item gestures", () => {
   });
 });
 
-describe("mini apps' bb.open", () => {
-  it("opens threads, items, bb:// links and app paths through the router, and refuses anything else", () => {
-    const open = vi.fn();
-    openTarget("thr_abc", open);
-    openTarget(PAGE, open);
-    openTarget("/projects/p/threads/thr_q", open);
-    openTarget("bb://page/pg_b", open);
-    expect(open.mock.calls.map(([target]) => (target as { ref: unknown }).ref)).toEqual([{ kind: "conversation", id: "thr_abc" }, { kind: "page", id: "pg_b" }, { kind: "conversation", id: "thr_q" }, { kind: "page", id: "pg_b" }]);
-    expect(() => openTarget("https://example.com", open)).toThrow(/bb.open takes/);
-    expect(() => openTarget("/settings", open)).toThrow(/bb.open takes/);
-  });
-});
-
 // Every opener goes through useStudioOpen. These files may still call the
 // low-level openers: the helper and the kit's own plumbing, Studio routes
 // that aren't items (settings, the Bot pages, Todos, Setup), redirects of old
@@ -262,9 +248,9 @@ const ALLOWED = new Set([
   "src/ui/health/HealthViews.tsx", "src/ui/thread-header.tsx", "src/ui/thread-context.tsx", "src/ui/studio-tab/StudioTab.tsx",
   "src/ui/bot/workspace.ts", "src/ui/bot/BotPage.tsx", "src/ui/bot/BotAttention.tsx", "src/ui/bot/BotHome.tsx", "src/ui/bot/BotTabs.tsx", "src/ui/bot/BotControls.tsx", "src/ui/bot/BotSidebar.tsx",
   "src/ui/automations/ThreadAutomations.tsx", "src/ui/automations/AutomationsPanel.tsx", "src/settings/ui/sections.tsx", "src/settings/ui/PushSection.tsx",
-  "src/design/ui/route.tsx", "src/artifacts/ui/route.tsx", "src/minis/ui/route.tsx", "src/draw/ui/route.tsx",
-  "src/voice/live/ui/QuickSettings.tsx", "src/bring-over/ui/FirstChatLink.tsx", "src/loops/ui/hooks.ts", "src/pages/ui/PagesPanel.tsx", "src/talk/ui/recordings-panel.tsx", "src/talk/ui/controller.ts",
-  "src/chat/ui/ChatOverlay.tsx", "src/code/file-opener.tsx",
+  "src/design/ui/route.tsx", "src/artifacts/ui/route.tsx", "src/draw/ui/route.tsx",
+  "src/tasks/ui/hooks.ts", "src/pages/ui/PagesPanel.tsx", "src/talk/ui/recordings-panel.tsx", "src/talk/ui/controller.ts",
+  "src/code/file-opener.tsx",
   // The link router's own fallback to the main view.
   "src/links/open.ts",
   // "Studio: Show the Bot" goes to a conversation (a thread): it opens no item.

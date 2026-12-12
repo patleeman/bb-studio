@@ -4,9 +4,9 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { migratedSqlDb, migratedSqlFileDb } from "../test/migrated-db";
-import { registerLoops } from "../loops/register";
 import { AutomationTasks, type AutomationTaskDeps, alwaysPrints, CLEAR_AFTER_MS, findingKey, KEEP_RUNS, parentIdOf, readSources, splitControl, URGENT_RUN_NOTE, type AutomationBotInfo } from "./automations";
 import { isClosed, type Task } from "./contract";
+import { toLoop } from "./views";
 import { registerTasks } from "./register";
 import { withTaskTools } from "./test/tools";
 import { TaskStore } from "./store";
@@ -79,14 +79,13 @@ function setup(deps: Partial<AutomationTaskDeps> = {}) {
     sdk: { threads: { get: async () => null, update: vi.fn(async () => ({})), timeline: vi.fn(async () => ({ rows: [] })) } },
   };
   const post = async (text: string) => { posts.push(text); };
-  const loops = registerLoops(bb as never, db);
   withTaskTools(tools, db, registerTasks(bb as never, db, post, async (threadId, text) => { sent.push({ threadId, text }); }));
   registerUserTasks(bb as never, db, {
     thread: async () => null, held: () => [],
   });
   const tool = async (name: string, input: unknown, threadId: string) => JSON.parse(await tools[name]!.execute(input, { threadId }));
   const exec = (name: string, input: unknown, threadId: string) => tools[name]!.execute(input, { threadId });
-  return { store, tasks, raw, posts, sent, loops, handlers, tool, exec };
+  return { store, tasks, raw, posts, sent, handlers, tool, exec };
 }
 
 const all = (store: TaskStore) => store.all();
@@ -224,13 +223,13 @@ it("a run's reply becomes its result; a failed run is Failed; the next run close
 
 it("a check-in run that needs the user moves to them (Today and its card) and stays open; its schedule shows Needs you", async () => {
   seed();
-  const { store, tasks, tool, posts, loops } = setup();
+  const { store, tasks, tool, posts } = setup();
   tasks.started({ owner: "automation", ownerId: "aut_daily" }, "thr_main");
   const run = children(store, "aut_daily")[0]!;
   const out = await tool("task_handoff", { id: run.id, to: "user", needs: "Approve the Atlas budget raise" }, "thr_main");
   expect(out.task).toMatchObject({ owner: "patrick", state: "waiting", title: "Daily check-in: Approve the Atlas budget raise", attention: { queue: "surfaced" } });
   expect(posts).toEqual([`Please post this card in your chat exactly once: ::loop{id="${run.id}"}`]);
-  expect(loops.store.get(run.id)).toMatchObject({ status: "surfaced", owner: "patrick" });
+  expect(toLoop(store.get(run.id))).toMatchObject({ status: "surfaced", owner: "patrick" });
   at(NOW + 60_000);
   tasks.settle("thr_main", "I put it in your Today.", "succeeded");
   expect(store.get(run.id).state).toBe("waiting");
@@ -239,7 +238,7 @@ it("a check-in run that needs the user moves to them (Today and its card) and st
 
 it("a runner's report lands on its run: log and tell close it quietly, urgent hands it to the user", () => {
   seed();
-  const { store, tasks, loops } = setup();
+  const { store, tasks } = setup();
   tasks.started({ owner: "runner", ownerId: "run_staff" }, "thr_staff");
   expect(tasks.report("run_staff", "thr_staff", "log", "Nothing urgent in the inbox.")).toBeNull();
   expect(children(store, "run_staff")[0]).toMatchObject({ owner: "thread:thr_staff", state: "done", progress: { line: "Nothing urgent in the inbox." } });
@@ -251,7 +250,7 @@ it("a runner's report lands on its run: log and tell close it quietly, urgent ha
   const urgent = children(store, "run_staff")[2]!;
   expect(note).toBe(URGENT_RUN_NOTE(urgent.id));
   expect(urgent).toMatchObject({ owner: "patrick", state: "waiting", title: "Staff: The card was charged twice; call the bank today.", needs: "The card was charged twice; call the bank today.", progress: { line: null }, attention: { queue: "surfaced" } });
-  expect(loops.store.get(urgent.id).status).toBe("surfaced");
+  expect(toLoop(store.get(urgent.id)).status).toBe("surfaced");
   expect(store.history(urgent.id).map((e) => e.type)).toContain("handed_to_you");
   expect(store.get("task_auto-run-staff").progress.line).toBe("Needs you: The card was charged twice; call the bank today.");
   expect(tasks.report("run_nope", "thr_x", "log", "x")).toBeNull();
@@ -259,7 +258,7 @@ it("a runner's report lands on its run: log and tell close it quietly, urgent ha
 
 it("quiet runs fold away: the Tasks list and the phone's todo list leave them out, and old ones are pruned", async () => {
   seed();
-  const { store, tasks, handlers, loops } = setup();
+  const { store, tasks, handlers } = setup();
   tasks.sync();
   for (let i = 0; i < KEEP_RUNS + 5; i++) {
     at(NOW + i * HOUR);
@@ -272,7 +271,6 @@ it("quiet runs fold away: the Tasks list and the phone's todo list leave them ou
   const listed = (await handlers["tasks.list"]!({})).tasks as Task[];
   expect(listed.filter((t) => t.automation?.role === "run").map((t) => t.owner)).toEqual(["patrick"]);
   expect(listed.filter((t) => t.automation?.role === "schedule")).toHaveLength(5);
-  expect(loops.store.all().filter((l) => l.id.startsWith("task_")).map((l) => l.title)).toEqual(["Staff: Act now"]);
   at(NOW + 40 * 86_400_000);
   expect(tasks.prune()).toBe(5);
   expect(children(store, "aut_daily")).toHaveLength(KEEP_RUNS);
@@ -485,7 +483,7 @@ it("P1: a repeat with different text records it on the task; history adds a line
 it("severity: higher wakes again and raises it, the same or lower stays quiet, critical to the user pushes once, and clearing resets it", async () => {
   seed();
   const pushes: string[] = [];
-  const { store, tasks, tool, loops } = setup({ push: async (task) => { pushes.push(task.id); } });
+  const { store, tasks, tool } = setup({ push: async (task) => { pushes.push(task.id); } });
   expect(tasks.watcherRun("aut_silent", "[info] Disk 80% full", null, NOW)).toMatchObject({ post: "Disk 80% full" });
   const [disk] = children(store, "aut_silent");
   expect(disk!.automation!.severity).toBe("info");
@@ -499,7 +497,7 @@ it("severity: higher wakes again and raises it, the same or lower stays quiet, c
   await tool("task_handoff", { id: disk!.id, to: "user", needs: "Free some space on nas1" }, "thr_main");
   expect(tasks.watcherRun("aut_silent", 'Disk 99% full\n{"severity": "critical"}', null, NOW + 4 * HOUR)).toMatchObject({ post: "Disk 99% full" });
   expect(pushes).toEqual([disk!.id]);
-  expect(loops.store.get(disk!.id).owner).toBe("patrick");
+  expect(toLoop(store.get(disk!.id)).owner).toBe("patrick");
   tasks.watcherRun("aut_silent", "[critical] Disk 99% full", null, NOW + 5 * HOUR);
   expect(pushes).toHaveLength(1);
   expect(store.history(disk!.id).filter((e) => e.type === "worse").map((e) => JSON.parse(e.data).severity)).toEqual(["warn", "critical"]);

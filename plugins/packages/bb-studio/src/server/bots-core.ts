@@ -21,9 +21,6 @@ import { ThemeGpuRouter } from "../theme/gpu-server";
 import { ThemeService } from "../theme/service";
 import { ThemeStore } from "../theme/store";
 import type { EngineScheduler } from "../triggers/scheduler";
-import type { RefuseAsk } from "../ask/lock";
-import { PROFILES_CHANGED_CHANNEL } from "../ask/contract";
-import type { ProfileStore } from "../ask/profiles";
 
 /** The note on a "stopped after failing" line in a Bot's chat: the Bot triages it (docs/needs-you/REDO.md). */
 export const STOPPED_NOTE = "Studio notice: something you own stopped after failing. You decide what the user sees: if you can fix it (resume it, retry it), do. If the user must act, tell them in one or two short lines what stopped and what to do. If it needs nothing from them, reply exactly [PASS].";
@@ -42,9 +39,6 @@ export interface BotsCoreDeps {
   getBotThreads: () => ReturnType<typeof registerBotThreads>;
   getRunners: () => Runners;
   getAutomations: () => Automations;
-  getAskProfiles?: () => ProfileStore | null;
-  /** Refuses an Instant chat (src/ask/lock.ts) in every path here that changes a thread it is given. */
-  refuseAsk: RefuseAsk;
 }
 
 /**
@@ -63,8 +57,6 @@ export function setupBotsCore({
   getBotThreads,
   getRunners,
   getAutomations,
-  getAskProfiles,
-  refuseAsk,
 }: BotsCoreDeps) {
   const themes = new ThemeStore(db);
   // Each project's optional lead thread and its heartbeat (src/project-lead.ts).
@@ -79,7 +71,6 @@ export function setupBotsCore({
   const projectLeads: ProjectLeads = new ProjectLeads({
     db,
     sdk: bb.sdk,
-    refuseAsk,
     scheduler,
     changed: tagsChanged,
     personalPrompt: (): string => bots.prompt(),
@@ -107,7 +98,6 @@ export function setupBotsCore({
     return bot ? { id: bot.id, name: bot.name, threadId: bot.threadId, state: bot.state, primary: bot.primary !== false, kind: bot.kind ?? "studio" } : null;
   };
   const bots: Bots = new Bots({
-    refuseAsk,
     importedAt,
     warn: (message) => bb.log.warn(message),
     db,
@@ -136,14 +126,6 @@ export function setupBotsCore({
     onRemoved: async (botId) => {
       getOwnedThreads().forgetBot(botId);
       botSignal.add([{ botId, kinds: ["conversations", "workers", "presence"] }]);
-      const profiles = getAskProfiles?.();
-      if (profiles) {
-        try {
-          if (await profiles.clearBot(botId)) bb.realtime.publish(PROFILES_CHANGED_CHANNEL, {});
-        } catch (error) {
-          bb.log.warn(`Delete Bot ${botId}: couldn't update Ask profiles: ${errorText(error)}`);
-        }
-      }
     },
     onArchived: (botId) => {
       botSignal.add([{ botId, kinds: ["conversations", "workers", "presence"] }]);

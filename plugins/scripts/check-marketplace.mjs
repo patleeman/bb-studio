@@ -14,7 +14,6 @@ addFormats(ajv);
 const schema = await readJson("plugins/scripts/schemas/marketplace.schema.json");
 const validate = ajv.compile(schema);
 if (!validate(market)) errors.push(...validate.errors.map((error) => `Schema ${error.instancePath || "/"}: ${error.message}`));
-const retired = new Set(["plugins/packages/bb-studio-agents"]);
 const marketIds = new Set();
 const listed = new Set();
 for (const entry of market.plugins) {
@@ -42,7 +41,7 @@ for (const name of await readdir(join(plugins, "packages"))) {
   const path = `plugins/packages/${name}`;
   let manifest;
   try { manifest = await readJson(join(path, "package.json")); } catch { continue; }
-  if (manifest.bb?.name && !listed.has(path) && !retired.has(path)) errors.push(`${path}: plugin absent from marketplace.json`);
+  if (manifest.bb?.name && !listed.has(path)) errors.push(`${path}: plugin absent from marketplace.json`);
 }
 if (errors.length) { console.error(errors.join("\n")); process.exitCode = 1; }
 else console.log(`Marketplace: ${marketIds.size} matching plugins`);

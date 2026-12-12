@@ -1,5 +1,5 @@
 import { useEffect, useRef, type ReactNode } from "react";
-import type { LoopPeople } from "../../loops/ui/hooks";
+import type { LoopPeople } from "./hooks";
 import type { TaskView } from "../rpc-contract";
 import { TaskCardView } from "./TaskCard";
 

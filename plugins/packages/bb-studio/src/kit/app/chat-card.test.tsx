@@ -5,14 +5,13 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
 
-vi.mock("../ui/index", async () => (await import("../../loops/ui/test-kit")).kitUi);
+vi.mock("../ui/index", async () => (await import("../../test/ui-test-kit")).kitUi);
 const { CHAT_CARD, CHAT_CARD_BODY, CHAT_CARD_HEAD, ChatCard, ChatCardAction, ChatCardFooter, ChatCardHeader, ChatCardIconButton } = await import("./chat-card");
 
 const { GLASS_ATTRIBUTE, PAGE_HEADER, THEME_CSS } = await import("../../theme/tokens");
 
 const CARDS = [
   "src/kit/app/directive-card.tsx",
-  "src/minis/ui/mini-card.tsx",
   "src/tasks/ui/TaskCard.tsx",
   "src/ui/conversations/finish.tsx",
   "src/ui/conversations/ContinuedCard.tsx",

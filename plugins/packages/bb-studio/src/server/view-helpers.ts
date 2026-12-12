@@ -15,7 +15,6 @@ import type { SidebarView, StarredItemView, TabView } from "../contract";
 import { errorText, type HubItem, type StudioHub } from "../hub";
 import { STUDIO_PLUGIN_ID } from "../kit/contract";
 import { untitled } from "../kit/format";
-import type { registerLoops } from "../loops/register";
 import { planMove } from "../move-items";
 import { type EntryRow, type NewTabSearchSources, type NewTabSources } from "../newtab";
 import { externalResults } from "../search-external";
@@ -42,7 +41,6 @@ export interface ViewHelpersDeps {
   botThreads: ReturnType<typeof registerBotThreads>;
   automations: Automations;
   scheduler: EngineScheduler;
-  loops: ReturnType<typeof registerLoops>;
   artifacts: ReturnType<typeof registerArtifacts>;
   searchIndex: SearchIndex;
   threadTitles: ThreadTitles;
@@ -64,7 +62,6 @@ export function createViewHelpers({
   botThreads,
   automations,
   scheduler,
-  loops,
   artifacts,
   searchIndex,
   threadTitles,
@@ -206,14 +203,14 @@ export function createViewHelpers({
     });
   };
   const entryTitle = async (kind: "automation" | "todo", id: string): Promise<string | null> => {
-    if (kind === "todo") { try { return loops.store.get(id).title; } catch { return taskTitle(db, id); } }
+    if (kind === "todo") return taskTitle(db, id);
     const ref = parseAutomationRefId(id);
     if (!ref || !bots.list().some((bot) => bot.id === ref.botId)) return null;
     return (await automationTableFor(ref.botId)).rows.find((row) => row.id === ref.rowId)?.name ?? null;
   };
   const entryRows = async (_query: string, _limit: number): Promise<EntryRow[]> => {
     const all = bots.list();
-    const todos = loops.store.all().filter((loop) => loop.closedAt === null).map((loop): EntryRow => ({ kind: "todo", id: loop.id, title: loop.title, updatedAt: loop.updatedAt }));
+    const todos: EntryRow[] = [];
     const tables = await Promise.all(all.map((bot) => automationTableFor(bot.id).catch(() => null)));
     const rows = tables.flatMap((table) => (table?.rows ?? []).map((row): EntryRow => ({ kind: "automation", id: automationRefId(table!.botId, row.id), title: row.name, updatedAt: row.lastRunAt ?? 0 })));
     return [...todos, ...rows];

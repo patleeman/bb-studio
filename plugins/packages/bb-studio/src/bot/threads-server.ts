@@ -24,7 +24,6 @@ import { modelProblem } from "../thread-model";
 import { isFinishing } from "./finish";
 import { kindOf, type BotChange } from "./signal";
 import type { BotChangeKind } from "./threads-contract";
-import { hiddenByTrash } from "./trash";
 import type { MirroredBatch, MirrorLive } from "../mirror-live";
 import { SideThreads } from "./side-threads";
 import { MessageThreads, type MessageRef } from "../message-threads";
@@ -35,10 +34,6 @@ import type { IndexedItem } from "../item-index";
 import { familyHref, itemType } from "../item-model";
 import type { Recording } from "../kit/talk-contract";
 import { PLUGIN_ID as TALK_PLUGIN_ID, recordingHref } from "../talk/shared/format";
-import type { RefuseAsk } from "../ask/lock";
-import type { RouterRequirements } from "../router/contract";
-import { classifyTurn1Role, type Turn1Classification } from "../router/classify";
-import { PERMISSION_MODES, type PermissionMode, type RouterRole } from "../router/shared";
 import { isSingleThreadBot, isSingleThreadProvider, SINGLE_THREAD_BOT_ERROR } from "./single-thread";
 
 type Bb = Pick<BbPluginApi, "events" | "sdk" | "agents" | "onDispose">;
@@ -83,22 +78,10 @@ export interface BotThreadsServerDeps {
   seeds?: ThreadSeeds;
   /** A Bot's default model (src/bot.ts): what its new conversations start on; null when it has none. */
   defaultModel(botId: string): { providerId: string; model: string; reasoning: ReasoningLevel | null } | null;
-  /** A Bot's Model Router role when no explicit model is pinned (defaults to "primary"). */
-  botRole?(botId: string): RouterRole;
-  /** Capability & Usage Model Router resolver (src/router/). */
-  resolveRole?(input: { role: RouterRole; caller: string; requires?: RouterRequirements }): Promise<{ providerId: string; model: string } | null>;
-  /** Optional Turn-1 role classifier for Auto threads (strict 500 ms budget). */
-  classifyTurn1?(prompt: string): Promise<Turn1Classification>;
-  /** Records a newly created thread's router role and manual pin state. */
-  onThreadRouted?(threadId: string, state: { role: RouterRole; pinned: boolean }): void;
   /** The schedules that wake threads, by thread id (src/worker-schedules.ts): workers' badges and next runs. Answers at once. */
   workerSchedules?(): ReadonlyMap<string, WorkerSchedule>;
-  /** An ask's hidden thread (src/ask/): never a worker to push about, nudge for or list. */
-  isAsk?(threadId: string): boolean;
   /** Older summaries of a Bot's conversations kept elsewhere, by thread id (none now: memory records are retired; a conversation keeps its own). */
   conversationSummaries?(botId: string): ReadonlyMap<string, string>;
-  /** Refuses an Instant chat (src/ask/lock.ts): it is never adopted as a conversation, forked or copied into a thread. */
-  refuseAsk?: RefuseAsk;
 }
 
 /** How many forks the start looks up the fork point of. */
@@ -401,20 +384,18 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
   /** One Bot's rows with BB's view of them, for the sidebar and its "N older" lists. */
   const botRows = async (id: string) => {
     await Promise.all([fillLatest(id).catch(() => {}), fillActivity(ACTIVITY_PER_VIEW).catch(() => 0)]);
-    // Recently deleted (src/bot-trash.ts): out of every list until restored or purged.
-    const trashed = hiddenByTrash(db);
-    const records = store.all(id).filter((rec) => !trashed.has(rec.threadId));
+    const records = store.all(id);
     const listed = records.filter((rec) => rec.archivedAt === null);
     const raisedBy = listed.flatMap((rec) => rec.needsYou?.source && store.get(rec.needsYou.source)?.kind === "worker" ? [rec.needsYou.source] : []);
     const links = [...listed.flatMap((rec) => [rec.forkedFrom?.threadId, rec.ownerConversationId].filter((each): each is string => !!each)), ...raisedBy];
     const threads = await facts([...listed.map((rec) => rec.threadId), ...links]);
     const readAt = factsCache?.at ?? Date.now();
-    const others = links.filter((link) => !trashed.has(link) && !records.some((rec) => rec.threadId === link)).flatMap((link) => store.get(link) ?? []);
+    const others = links.filter((link) => !records.some((rec) => rec.threadId === link)).flatMap((link) => store.get(link) ?? []);
     const all = [...records, ...others];
     // A worker's approval or question answered anywhere: the conversation it marked is clear.
     const stale = staleRaises(all, threads, readAt);
     for (const source of stale) store.clearNeedsYouFrom(source);
-    return { records: stale.length ? [...store.all(id).filter((rec) => !trashed.has(rec.threadId)), ...others] : all, threads };
+    return { records: stale.length ? [...store.all(id), ...others] : all, threads };
   };
   /** Reads the latest real activity of rows that have none yet, from their events, a few at a time. */
   const fillActivity = async (limit: number) => {
@@ -542,8 +523,6 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
   };
   const owner = async (threadId: string): Promise<string | null> => (await placed(threadId))?.botId ?? null;
   const info = async (threadId: string): Promise<BotThreadInfo | null> => {
-    // An ask's thread is nobody's worker to the UI: its view keeps BB's own composer and header.
-    if (deps.isAsk?.(threadId)) return null;
     const rec = await placed(threadId);
     if (!rec) return null;
     const bot = deps.bots().find((each) => each.id === rec!.botId);
@@ -592,10 +571,9 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
    * workers active in the last week are asked (a pending interaction marks
    * the worker active when it arrives), and only those BB says wait.
    */
-  const isAsk = (threadId: string): boolean => !!deps.isAsk?.(threadId);
   const pushIds = (threadId: string): { botId?: string; conversationId?: string; workerId?: string } => {
     const rec = store.get(threadId);
-    if (!rec || isAsk(threadId)) return {};
+    if (!rec) return {};
     if (rec.kind === "conversation") return { botId: rec.botId, conversationId: rec.threadId };
     const owner = rec.ownerConversationId ? store.get(rec.ownerConversationId) : null;
     const conversationId = owner && owner.archivedAt === null ? owner.threadId : deps.bots().find((bot) => bot.id === rec.botId)?.threadId ?? null;
@@ -643,7 +621,6 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
   const sides = deps.sideThreads ?? new SideThreads({ db, sdk: bb.sdk, changed: () => {}, botFor: (threadId) => { const rec = store.get(threadId); return rec?.isMain ? { id: rec.botId, name: "" } : null; } });
   const messageThreads = new MessageThreads({
     sdk: bb.sdk, sides,
-    ...(deps.refuseAsk ? { refuseAsk: deps.refuseAsk } : {}),
     source: async (threadId) => store.get(threadId) ?? await info(threadId).then(() => store.get(threadId)),
     title: async (threadId) => {
       const rec = store.get(threadId);
@@ -674,78 +651,24 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
       store.setFocus(botId);
     }
     let spawnRequest = request as Record<string, unknown>;
-    const askedProvider = typeof spawnRequest.providerId === "string" ? spawnRequest.providerId : undefined;
-    const askedModel = typeof spawnRequest.model === "string" ? spawnRequest.model : undefined;
-    const rawPermission = typeof spawnRequest.permissionMode === "string" ? spawnRequest.permissionMode : undefined;
-    const permissionMode = rawPermission && (PERMISSION_MODES as readonly string[]).includes(rawPermission)
-      ? (rawPermission as PermissionMode)
-      : undefined;
-    const configuredRole = botId !== null ? (deps.botRole?.(botId) ?? "primary") : "primary";
-    const autoRequested = !askedProvider || askedProvider === "auto" || !askedModel;
-    let role: RouterRole = configuredRole;
-    if (autoRequested && configuredRole === "primary" && Array.isArray(spawnRequest.input)) {
-      const openingText = spawnRequest.input
-        .filter((part): part is { type: string; text: string; visibility?: string } =>
-          Boolean(part) && typeof part === "object" && (part as { visibility?: string }).visibility !== "agent-only" && (part as { type?: string }).type === "text" && typeof (part as { text?: string }).text === "string",
-        )
-        .map((part) => part.text.trim())
-        .filter(Boolean)
-        .join("\n");
-      if (openingText) {
-        const classified = deps.classifyTurn1
-          ? await deps.classifyTurn1(openingText).catch(() => null)
-          : await classifyTurn1Role(openingText).catch(() => null);
-        if (classified?.role) role = classified.role;
-      }
-    }
-    // "Auto" or unset provider/model: resolve through the Model Router using the resolved role.
-    if (autoRequested && deps.resolveRole) {
-      const explicitProvider = askedProvider && askedProvider !== "auto" ? askedProvider : undefined;
-      const requires: RouterRequirements | undefined =
-        permissionMode || explicitProvider
-          ? {
-              ...(permissionMode ? { permissionMode } : {}),
-              ...(explicitProvider ? { allowedProviders: [explicitProvider] } : {}),
-            }
-          : undefined;
-      const routed = await deps.resolveRole({ role, caller: "thread:auto", ...(requires ? { requires } : {}) }).catch(() => null);
-      if (routed) {
-        spawnRequest = { ...spawnRequest, providerId: routed.providerId, model: routed.model };
-      } else if (askedProvider === "auto") {
-        const { providerId: _auto, ...withoutAuto } = spawnRequest;
-        spawnRequest = withoutAuto;
-      }
+    if (spawnRequest.providerId === "auto") {
+      const { providerId: _auto, ...withoutAuto } = spawnRequest;
+      spawnRequest = withoutAuto;
     }
     let thread: { id: string; projectId?: string | null };
-    let usedFallback = false;
     const metadata = botId !== null ? { pluginMetadata: { botConversation: botId } } : { pluginMetadata: { ...PLAIN_THREAD_METADATA } };
     try {
       thread = await bb.sdk.threads.spawn({ ...spawnRequest, ...metadata } as never) as typeof thread;
     } catch (error) {
       // The composer was seeded with the Bot's default model, which can't start now (its provider signed out, the model gone):
-      // try the Model Router first, then BB's default, so + New still works. A model the user picked themselves fails as BB says.
+      // fall back to BB's default so + New still works. A model the user picked themselves fails as BB says.
       const preset = botId !== null ? deps.defaultModel(botId) : null;
       const asked = spawnRequest as { providerId?: string; model?: string };
       if (!preset || asked.providerId !== preset.providerId || asked.model !== preset.model || !modelProblem(error)) throw error;
-      const routed = deps.resolveRole
-        ? await deps.resolveRole({
-            role,
-            caller: "thread:auto-fallback",
-            ...(permissionMode ? { requires: { permissionMode } } : {}),
-          }).catch(() => null)
-        : null;
-      deps.log(`The default model ${preset.providerId}/${preset.model} couldn't start a conversation (${String((error as Error)?.message ?? error).slice(0, 200)}); using ${routed ? `${routed.providerId}/${routed.model}` : "BB's default"}.`);
+      deps.log(`The default model ${preset.providerId}/${preset.model} couldn't start a conversation (${String((error as Error)?.message ?? error).slice(0, 200)}); using BB's default.`);
       const { providerId: _providerId, model: _model, reasoningLevel: _reasoning, executionInputSources: _sources, ...rest } = spawnRequest;
-      thread = await bb.sdk.threads.spawn({ ...rest, ...(routed ? { providerId: routed.providerId, model: routed.model } : {}), ...metadata } as never) as typeof thread;
-      usedFallback = true;
+      thread = await bb.sdk.threads.spawn({ ...rest, ...metadata } as never) as typeof thread;
     }
-    // Manual provider/model selection pins the thread so the router never auto-migrates it.
-    const preset = botId !== null ? deps.defaultModel(botId) : null;
-    const manualPick =
-      !autoRequested &&
-      !usedFallback &&
-      (!preset || askedProvider !== preset.providerId || askedModel !== preset.model);
-    deps.onThreadRouted?.(thread.id, { role, pinned: manualPick });
     if (botId !== null) {
       store.recordConversation(thread.id, botId);
       threadChanged(thread.id);
@@ -778,11 +701,7 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
     if (isSingleThread(bot.id)) throw new Error(SINGLE_THREAD_BOT_ERROR);
     // A Bot's conversations live in the personal project; a Main that is gone (being replaced) doesn't stop a new one.
     const projectId = (await botProject(bot.id)) ?? PERSONAL_PROJECT_ID;
-    const preset = deps.defaultModel(bot.id);
-    const routed = !preset && deps.resolveRole
-      ? await deps.resolveRole({ role: deps.botRole?.(bot.id) ?? "primary", caller: `bot:${bot.id}` }).catch(() => null)
-      : null;
-    const chosen = preset ?? (routed ? { providerId: routed.providerId, model: routed.model, reasoning: null } : null);
+    const chosen = deps.defaultModel(bot.id);
     const model = chosen ? {
       providerId: chosen.providerId, model: chosen.model, ...(chosen.reasoning ? { reasoningLevel: chosen.reasoning } : {}),
       executionInputSources: { providerId: "explicit", model: "explicit", ...(chosen.reasoning ? { reasoningLevel: "explicit" } : {}) },
@@ -796,8 +715,8 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
     } catch (error) {
       // The Bot's default model can't start (its provider signed out, or the model gone): the project's default instead.
       // Only then: a timeout may have made the thread already, and retrying would make a second conversation.
-      if (!preset || !modelProblem(error)) throw error;
-      deps.log(`${bot.name}'s default model ${preset.providerId}/${preset.model} couldn't start a conversation (${String((error as Error)?.message ?? error).slice(0, 200)}); using the project's default.`);
+      if (!chosen || !modelProblem(error)) throw error;
+      deps.log(`${bot.name}'s default model ${chosen.providerId}/${chosen.model} couldn't start a conversation (${String((error as Error)?.message ?? error).slice(0, 200)}); using the project's default.`);
       thread = await bb.sdk.threads.spawn(request as never) as typeof thread;
     }
     store.recordConversation(thread.id, bot.id);
@@ -813,7 +732,6 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
    * a title, that renames it). Answers the record and what happened.
    */
   const adoptConversation = async ({ threadId, botId, title }: { threadId: string; botId?: string; title?: string | null }): Promise<{ rec: BotThreadRecord; renamed: boolean }> => {
-    await deps.refuseAsk?.(threadId, "it can't be a Bot's conversation");
     const rec = store.get(threadId);
     const main = deps.bots().find((bot) => bot.threadId === threadId);
     if (rec?.isMain || main) throw new Error(`That is ${main?.name ?? "the Bot"}'s Main, already a conversation.`);
@@ -865,20 +783,17 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
       deps.log(`threads_unassigned list failed: ${error instanceof Error ? error.message : String(error)}`);
       return [];
     }) as (ThreadFacts & { deletedAt?: number | null; providerId?: string | null; model?: string | null; visibility?: string | null })[];
-    const trashed = hiddenByTrash(db);
     const signals = deps.signals();
     const mainIds = new Set(deps.bots().map((bot) => bot.threadId).filter((id): id is string => !!id));
     const kept: (ThreadFacts & { providerId?: string | null; model?: string | null })[] = [];
     for (const thread of listed) {
-      if (!thread?.id || thread.archivedAt || thread.deletedAt || trashed.has(thread.id)) continue;
-      const isLegacyAsk = !!deps.isAsk?.(thread.id);
-      // Keep non-ask hidden threads out of Threads; legacy Instant/ask threads are no longer hidden.
-      if (thread.visibility === "hidden" && !isLegacyAsk) continue;
+      if (!thread?.id || thread.archivedAt || thread.deletedAt) continue;
+      if (thread.visibility === "hidden") continue;
       if (mainIds.has(thread.id)) continue;
       if (signals.runnerBot(thread.id) || signals.leadThreads.has(thread.id) || signals.internal.has(thread.id)) continue;
       if (studioHelperFork(thread)) continue;
       const rec = store.get(thread.id);
-      if (rec && !isLegacyAsk) continue;
+      if (rec) continue;
       kept.push(thread);
     }
     const byId = new Map<string, ThreadFacts>(kept.map((thread) => [thread.id, thread]));
@@ -1228,5 +1143,5 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
     return { classified, linked: linked.length };
   };
 
-  return { store, text, rpc, startConversation, adoptConversation, unassignedThreads, assignBot, reparentThread, botProject, botOrCurrent, isAsk, start, reconcile, threadChanged, catchUp, messageThreads, owner, pushIds, approvalPush, tools: ["bot_conversations", "bot_needs_you", "conversation_adopt", "thread_assign_bot", "thread_reparent"] as const };
+  return { store, text, rpc, startConversation, adoptConversation, unassignedThreads, assignBot, reparentThread, botProject, botOrCurrent, start, reconcile, threadChanged, catchUp, messageThreads, owner, pushIds, approvalPush, tools: ["bot_conversations", "bot_needs_you", "conversation_adopt", "thread_assign_bot", "thread_reparent"] as const };
 }

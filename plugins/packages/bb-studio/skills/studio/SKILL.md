@@ -982,25 +982,14 @@ shows both as one kind, Apps; each keeps its own id prefix and tools.
 - A saved app (an artifact, `art_…`) is a finished file the user keeps: an
   image, an HTML page, a report, a data file. Save one with `apps (op: create)`
   (type `"artifact"`); the `artifacts` skill has the details.
-- An interactive app (a mini app, `mini_…`) is React (JSX) with Studio Kit
-  components and Tailwind classes; records, state and approved network come
-  from `window.playground` (Kit hooks wrap them). The `minis` skill has the
-  full reference.
-
-When the user wants something to interact with (a tracker, board,
-calculator, form, poll, small tool or a visualization to play with), or data
-they'll come back to, make an interactive app with `apps (op: create)` (type
-`"mini"`), rather than a playground or a one-off HTML file. Find apps with
-`apps (op: list)` and read any one with `apps (op: read)`. Change an interactive app with
-`apps (op: update)` (it compiles before saving), its data with `minis_data`, and
-drive any open app (`mini_…` or live HTML `art_…`) with `apps (op: live)`.
+Find saved apps with `apps (op: list)`, read any one with `apps (op: read)`,
+create one with `apps (op: create)` (type `"artifact"`), and drive any live HTML
+artifact (`art_…`) with `apps (op: live)`.
 
 Show an app with the card line the tool's result gives, on its own line in
-your reply: `::mini{id="mini_…"}` for an interactive app and
-`::artifact{id="art_…"}` for a saved one. When your instructions say
-`::app{id="…"}` (Studio's App cards setting is on), write that for both.
-Embed one in a page with an embed block `{"kind":"mini","target":"mini_…"}`
-or `{"kind":"artifact","target":"art_…"}`.
+your reply: `::artifact{id="art_…"}` (or `::app{id="art_…"}` when Studio's App
+cards setting is on). Embed one in a page with an embed block
+`{"kind":"artifact","target":"art_…"}`.
 
 ### The Next row
 

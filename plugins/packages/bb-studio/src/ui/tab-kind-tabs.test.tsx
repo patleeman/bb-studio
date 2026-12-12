@@ -13,10 +13,9 @@ it("registers the Bot pages and the New … actions beside a conversation, named
     ["bot-automations", "Scheduled", "thread", "undefined"],
     ["archive", "Conversations", "thread", "undefined"],
     ["automation", "Automation", "thread", "undefined"],
-    ["todo", "To-do", "thread", "undefined"],
     ...NEW_TAB_ACTIONS.filter((action) => action.create).map((action) => [action.tabId, action.title, "thread", "function"]),
   ]);
-  expect(tabs.filter((tab) => "experimental_showInNewTab" in tab).map((tab) => tab.id)).toEqual(["bot-automations", "automation", "todo"]);
+  expect(tabs.filter((tab) => "experimental_showInNewTab" in tab).map((tab) => tab.id)).toEqual(["bot-automations", "automation"]);
 });
 
 it("opens what a New … action made as a tab beside the conversation, else in the main view", () => {

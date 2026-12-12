@@ -3,7 +3,7 @@ import { act, StrictMode, type ReactNode } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { installTestPluginRuntime } from "@get-bb/plugin-sdk/testing/app";
-import type { ScheduledItem } from "../../loops/scheduled";
+import type { ScheduledItem } from "../../tasks/scheduled";
 import { wakeLabel } from "./model";
 import { ScheduledView } from "./ThreadAutomations";
 

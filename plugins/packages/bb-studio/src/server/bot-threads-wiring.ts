@@ -1,5 +1,3 @@
-import type { AskStore } from "../ask/store";
-import { askSpawn } from "../ask/hidden";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
@@ -16,7 +14,6 @@ import { BotPageState } from "../bot/page-state";
 import type { SideThreads } from "../bot/side-threads";
 import type { BotChange, BotSignal } from "../bot/signal";
 import { recordingFiles, registerBotThreads } from "../bot/threads-server";
-import { registerBotTrash, TRASH_PURGE_EVERY_MS } from "../bot/trash";
 import { registerContinueNew } from "../continue-new";
 import { isSingleThreadBot, isSingleThreadProvider } from "../bot/single-thread";
 import type { ModelSelection } from "../decisions/contract";
@@ -47,8 +44,6 @@ import type { TriggerEngine } from "../triggers/engine";
 import type { EngineScheduler } from "../triggers/scheduler";
 import { studioThreadSchedules, WorkerSchedules } from "../worker-schedules";
 import type { registerWorkbenchAgent } from "../workbench-agent/server";
-import type { RefuseAsk } from "../ask/lock";
-import type { ModelRouterService } from "../router/service";
 
 export interface BotThreadsDeps {
   bb: BbPluginApi;
@@ -71,12 +66,6 @@ export interface BotThreadsDeps {
   artifacts: ReturnType<typeof registerArtifacts>;
   isDisposed: () => boolean;
   getActing: () => (threadId: string | undefined) => Promise<{ botId: string } | null>;
-  /** Ask v1 (src/ask/store.ts): asks' hidden threads, out of every list of the Bot's. */
-  asks: AskStore;
-  /** Refuses an Instant chat (src/ask/lock.ts) in every path here that changes a thread it is given. */
-  refuseAsk: RefuseAsk;
-  /** Capability & Usage Model Router (src/router/). */
-  getRouter?: () => ModelRouterService | null;
 }
 
 /**
@@ -105,9 +94,6 @@ export function setupBotThreads({
   artifacts,
   isDisposed,
   getActing,
-  asks,
-  refuseAsk,
-  getRouter,
 }: BotThreadsDeps) {
   // One Bot, many conversations (src/bot-threads.ts): every thread's Bot and
   // kind, filled once from what exists, kept current from BB's events, and
@@ -179,7 +165,7 @@ export function setupBotThreads({
   // Signals starts later (server.ts attaches it): a move before then has no Signals to re-point.
   let signalsService: SignalsService | null = null;
   const mainMoves = new MainMoves({
-    db, sdk: bb.sdk, kv: bb.storage.kv, refuseAsk,
+    db, sdk: bb.sdk, kv: bb.storage.kv,
     bot: (ref) => ref ? bots.stored(ref) ?? bots.list().find((each) => each.name.toLowerCase() === ref.trim().toLowerCase()) ?? null : bots.stored(),
     pointMain: (botId, threadId, previous) => bots.moveMain(botId, threadId, previous),
     conversation: (threadId) => { const rec = botThreads.store.get(threadId); return rec ? { botId: rec.botId, kind: rec.kind, isMain: rec.isMain } : null; },
@@ -193,7 +179,7 @@ export function setupBotThreads({
     automationsOff: automationsPluginOff(bb.sdk),
     changed: () => botThreadsChanged(bots.list().map((bot) => ({ botId: bot.id, kinds: ["conversations"] as const }))),
   });
-  bb.rpc.register(moveProviderContract, moveProviderHandlers(refuseAsk, (threadId, input) => moveHandoffs.prepare(threadId, input)));
+  bb.rpc.register(moveProviderContract, moveProviderHandlers((threadId, input) => moveHandoffs.prepare(threadId, input)));
   const pushRpc = (call: Parameters<typeof bb.sdk.plugins.callRpc>[0]) => bb.sdk.plugins.callRpc(call);
   // The schedules that wake threads (src/worker-schedules.ts): Studio's read on each view, bb's
   // refreshed in the background. A change in bb's tells every Bot's sidebar.
@@ -204,7 +190,6 @@ export function setupBotThreads({
   });
   void workerSchedules.refresh();
   const botThreads = registerBotThreads(bb, db, {
-    refuseAsk,
     workerSchedules: () => workerSchedules.current(),
     tabCounts: (threadIds) => threadWorkspace.store.tabCounts(threadIds),
     bots: () => bots.list().map((bot) => ({ id: bot.id, name: bot.name, avatar: bot.avatar, shape: bot.shape ?? null, color: bot.color ?? null, primary: !!bot.primary, threadId: bot.threadId, appearance: bot.appearance ?? null, presence: bots.presenceOf(bot.id), state: bot.state, providerId: bot.providerId ?? null, defaultModel: bot.defaultModel ?? null })),
@@ -214,10 +199,8 @@ export function setupBotThreads({
       runnerBot: (threadId) => runners.forThread(threadId)?.bot_id ?? null,
       leadThreads: new Set(projectLeads.list().flatMap((lead) => (lead.projectId !== PERSONAL_PROJECT_ID && lead.leadThreadId ? [lead.leadThreadId] : []))),
       internal: learning.reviewThreads(),
-      ask: (thread) => asks.hidden(thread.id) || askSpawn(thread, asks.spawning()),
       managedBot: (threadId) => ownedThreads.ownerOf(threadId),
     }),
-    isAsk: (threadId) => asks.hidden(threadId),
     items: () => [...itemIndex.list({ limit: 2000 }), ...(builtinOn(kindSettings.current, "talk") ? recordingFiles(recordings.store.list({ limit: 500 })) : [])],
     originThreads: () => services.originThreads(),
     creatorThreads: () => services.creatorThreads(),
@@ -238,24 +221,6 @@ export function setupBotThreads({
     sideThreads,
     seeds: threadSeeds,
     defaultModel: (botId) => bots.defaultModel(botId),
-    botRole: (botId) => bots.routerRole(botId),
-    resolveRole: async (input) => {
-      const router = getRouter?.();
-      if (!router) return null;
-      const res = await router.resolve(input);
-      return res.ok && res.candidate ? { providerId: res.candidate.providerId, model: res.candidate.model } : null;
-    },
-    classifyTurn1: async (prompt) => {
-      const router = getRouter?.();
-      if (router) return router.classifyTurn1(prompt);
-      const { classifyTurn1Role } = await import("../router/classify");
-      return classifyTurn1Role(prompt);
-    },
-    onThreadRouted: (threadId, state) => {
-      const router = getRouter?.();
-      if (!router) return;
-      router.setThreadPinned(threadId, state.pinned, state.role);
-    },
   });
 
   return {
@@ -289,8 +254,6 @@ export interface BotThreadExtrasDeps {
   hostEvents: { listening: boolean };
   isDisposed: () => boolean;
   getActing: () => (threadId: string | undefined) => Promise<{ botId: string } | null>;
-  /** Ask v1 (src/ask/store.ts): an ask's turns get no digest. */
-  asks: AskStore;
 }
 
 /**
@@ -316,7 +279,6 @@ export function setupBotThreadExtras({
   hostEvents,
   isDisposed,
   getActing,
-  asks,
 }: BotThreadExtrasDeps) {
   registerContinueNew(bb, {
     conversation: (threadId) => { const rec = botThreads.store.get(threadId); return rec ? { botId: rec.botId, kind: rec.kind, isMain: rec.isMain, title: rec.title } : null; },
@@ -336,8 +298,6 @@ export function setupBotThreadExtras({
   // Awareness (src/live-activity.ts): what each conversation and worker is
   // doing now, the per-turn digest of the others, and bot_activity_lookup.
   const liveActivity = registerLiveActivity(bb, db, {
-    isAsk: (threadId) => asks.hidden(threadId),
-    holdMove: (threadId) => asks.movedLocked(threadId),
     threads: botThreads.store,
     actingBot: async (threadId) => (await getActing()(threadId))?.botId ?? null,
     log: (message) => bb.log.warn(message),
@@ -373,17 +333,6 @@ export function setupBotThreadExtras({
   triggers.every("bot-threads", 2 * 60_000, () => botThreads.reconcile());
   triggers.every("mirror-catch-up", 60_000, () => void botThreads.catchUp().catch((error) => { if (!isDisposed()) bb.log.warn(`Mirrored threads catch-up: ${errorText(error)}`); }));
   triggers.every("bot-finish", 60_000, () => botFinish.finish.sweep());
-  // Recently deleted (src/bot-trash.ts): deletes from the phone, the desktop and the CLI, kept 30 days, then deleted in BB.
-  const botTrash = registerBotTrash(bb, {
-    db,
-    threads: botThreads.store,
-    botOrCurrent: (botId) => botThreads.botOrCurrent(botId),
-    isBotThread: (threadId) => bots.list().some((bot) => bots.chain(bot.id).includes(threadId)),
-    isFinishing: (threadId) => botFinish.finish.state(threadId) === "finishing",
-    changed: botThreadsChanged,
-    log: (message) => bb.log.warn(message),
-  });
-  triggers.every("bot-trash", TRASH_PURGE_EVERY_MS, () => botTrash.trash.purge());
   /** A Studio bot's id for its learning settings (the primary without one). */
   const pageState = new BotPageState(db);
   const pageBotId = (botId?: string) => { const bot = bots.stored(botId); if (!bot) throw new Error(botId ? `No Bot "${botId}".` : "Make your Bot first."); return bot.id; };
@@ -418,7 +367,6 @@ export function setupBotThreadExtras({
   return {
     onboarding,
     botFinish,
-    botTrash,
     pageState,
     pageBotId,
     pageStateView,

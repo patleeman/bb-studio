@@ -5,7 +5,6 @@ import type { Automations } from "../automations";
 import { EXTERNAL_AGENTS_PLUGIN_ID, type Bots } from "../bot/bot";
 import type { BotCacheWarmer } from "../bot/cache";
 import type { registerBotFinish } from "../bot/finish";
-import type { registerBotTrash } from "../bot/trash";
 import type { BotMaintenance } from "../bot/maintenance";
 import { mainMoveRpc, type MainMoves } from "../bot/main-move";
 import type { BotNudges } from "../bot/nudge";
@@ -32,7 +31,7 @@ import type { ProviderComments } from "../provider-comments";
 import { backgroundKinds } from "../query";
 import type { Runners } from "../runners";
 import { externalResults } from "../search-external";
-import type { SearchHit, SearchIndex } from "../search-index";
+import type { SearchIndex } from "../search-index";
 import type { StudioServices } from "../services";
 import { withPanelsVisible } from "../sidebar";
 import type { SkillLearning } from "../skill-learning";
@@ -70,7 +69,6 @@ export interface StudioRpcDeps {
   botThreads: ReturnType<typeof registerBotThreads>;
   mainMoves: MainMoves;
   botFinish: ReturnType<typeof registerBotFinish>;
-  botTrash: ReturnType<typeof registerBotTrash>;
   nudges: BotNudges;
   ownedThreads: BotOwnedThreads;
   sideThreads: SideThreads;
@@ -88,7 +86,6 @@ export interface StudioRpcDeps {
   runners: Runners;
   newTabSources: NewTabSources;
   newTabSearchSources: NewTabSearchSources;
-  getVoiceSearch: () => ((query: string, limit: number) => SearchHit[]) | null;
   overview: () => Promise<{ providers: ProviderView[]; items: ListedItem[]; tags: ReturnType<TagStore["list"]> }>;
   contentSearch: (query: string) => Promise<{ keys: string[]; snippets: Record<string, string> }>;
   deleteItems: (pluginId: string, ids: string[]) => Promise<{ done: string[]; failed: { id: string; error: string }[] }>;
@@ -131,7 +128,6 @@ export function registerStudioRpc({
   botThreads,
   mainMoves,
   botFinish,
-  botTrash,
   nudges,
   ownedThreads,
   sideThreads,
@@ -149,7 +145,6 @@ export function registerStudioRpc({
   runners,
   newTabSources,
   newTabSearchSources,
-  getVoiceSearch,
   overview,
   contentSearch,
   deleteItems,
@@ -187,11 +182,7 @@ export function registerStudioRpc({
       const skip = query.trim() || kinds?.length ? [] : [...backgroundKinds(await hub.providers())];
       const studio = query.trim() ? searchIndex.search(query, { kinds, projectId, limit }) : searchIndex.recent(limit, { kinds, projectId, skip });
       const others = query.trim() ? await externalResults(bb, query, { kinds, projectId, limit }) : [];
-      // Voice threads are hidden under the Bot, which BB's thread search skips: Studio finds them in their transcripts.
-      const voiceSearch = getVoiceSearch();
-      const voice = query.trim() && (!kinds?.length || kinds.includes("thread")) && (projectId === undefined || projectId === PERSONAL_PROJECT_ID)
-        ? (voiceSearch?.(query, limit) ?? []).filter((hit) => !others.some((other) => other.ref.id === hit.ref.id)) : [];
-      return [...studio, ...others, ...voice].sort((a, b) => b.score - a.score || b.updatedAt - a.updatedAt).slice(0, limit)
+      return [...studio, ...others].sort((a, b) => b.score - a.score || b.updatedAt - a.updatedAt).slice(0, limit)
         .map((hit) => {
           // A thread is a conversation or a worker of a Bot: the Search panel lists them apart.
           const threadKind = hit.kind === "thread" ? botThreads.store.get(hit.ref.id)?.kind : undefined;
@@ -273,10 +264,9 @@ export function registerStudioRpc({
     },
     bot_list: ({ includeArchived }) => ({ bots: bots.list({ includeArchived }) }),
     bot_reorder: ({ botIds }) => { bots.reorder(botIds); return { ok: true as const }; },
-    // One Bot, many conversations (src/bot-threads-server.ts), Finish (src/bot-finish.ts) and Recently deleted (src/bot-trash.ts).
+    // One Bot, many conversations (src/bot-threads-server.ts) and Finish (src/bot-finish.ts).
     ...botThreads.rpc,
     ...botFinish.rpc,
-    ...botTrash.rpc,
     // A worker's approval as a card in its conversation (src/worker-approvals.ts).
     ...workerApprovalRpc({
       sdk: bb.sdk as never,

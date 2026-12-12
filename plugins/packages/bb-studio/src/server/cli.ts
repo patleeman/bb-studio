@@ -4,8 +4,6 @@ import { homedir } from "node:os";
 import { isAbsolute, join, resolve as resolvePath } from "node:path";
 import { ACCOUNTS_USAGE, accountsCli } from "../accounts/cli";
 import type { registerAccounts } from "../accounts/register";
-import { ROUTER_USAGE, routerCli } from "../router/cli";
-import type { registerRouter } from "../router/register";
 import type { registerArtifacts } from "../artifacts/server";
 import { AUTH_USAGE, authCli } from "../auth/cli";
 import type { AuthService } from "../auth/service";
@@ -22,7 +20,6 @@ import type { HealthMonitor } from "../health";
 import { errorText, type StudioHub } from "../hub";
 import { subcommand, usage } from "../kit/cli";
 import { relativeTime } from "../kit/format";
-import type { registerMinis } from "../minis/server";
 import type { registerPages } from "../pages/server";
 import { runPresenceCli } from "../presence/cli";
 import type { PresenceService } from "../presence/service";
@@ -62,11 +59,9 @@ export interface StudioCliDeps {
   decisions: Awaited<ReturnType<typeof registerDecisions>>;
   auth: AuthService;
   accounts: ReturnType<typeof registerAccounts>;
-  router?: ReturnType<typeof registerRouter>;
   artifacts: ReturnType<typeof registerArtifacts>;
   drawings: ReturnType<typeof registerDraw>;
   designs: ReturnType<typeof registerDesign>;
-  minis: ReturnType<typeof registerMinis>;
   recordings: Awaited<ReturnType<typeof registerTalk>>;
   presenceService: PresenceService;
   themeService: ThemeService;
@@ -97,11 +92,9 @@ export function registerStudioCli({
   decisions,
   auth,
   accounts,
-  router,
   artifacts,
   drawings,
   designs,
-  minis,
   recordings,
   presenceService,
   themeService,
@@ -136,7 +129,6 @@ export function registerStudioCli({
       { name: "health", summary: "Check every plugin for setup problems and failures", usage: "bb studio health [--json]" },
       { name: "auth", summary: "Show signed-out providers and Account Pooler accounts, and sign in again", usage: AUTH_USAGE },
       { name: "accounts", summary: "Every Account Pooler account (BB Studio's and bb's) and local login: status, quota, pinned threads and warnings", usage: ACCOUNTS_USAGE },
-      { name: "router", summary: "Capability & usage model router status and role resolution", usage: ROUTER_USAGE },
       { name: "setup", summary: "Show which BB Studio add-ons are installed and working, and the commands to finish setup", usage: "bb studio setup [--json]" },
       { name: "reindex", summary: "Rebuild the Studio search index", usage: "bb studio reindex" },
       { name: "backup", summary: "Save every Studio item, from every add-on, into one .zip file", usage: "bb studio backup [--out <file|folder>]" },
@@ -146,7 +138,6 @@ export function registerStudioCli({
       { name: "designs", summary: "List and read designs: list, show, html, rename, delete", usage: "bb studio designs <list|show|html|rename|delete> …" },
       { name: "recordings", summary: "Read Talk recordings and their transcripts: list, show, transcript, notes", usage: "bb studio recordings <list|show|transcript|notes> …" },
       { name: "pages", summary: "Read and write pages: list, show, create, append; explore stats for the Next row", usage: "bb studio pages <list|show|create|append|explore> …" },
-      { name: "minis", summary: "List mini apps, read their records and state, and run their actions", usage: "bb studio minis <list|show|data|state|watch|actions|do> …" },
       { name: "theme", summary: "List, show, check, create, update, apply and delete Bot themes", usage: "bb studio theme <list|show|create|update|apply|check|delete|template> …" },
       { name: "presence", summary: "List, show, check, create, update, apply and delete Bot presences", usage: "bb studio presence <list|show|create|update|apply|check|delete|template> …" },
       { name: "move-provider", summary: "Move threads to another provider with their history; status and verify", usage: MOVE_USAGE },
@@ -161,12 +152,10 @@ export function registerStudioCli({
       if (argv[0] === "decisions") return decisions.cli(argv.slice(1));
       if (argv[0] === "auth") return authCli(argv.slice(1), auth, { signal: ctx.signal });
       if (argv[0] === "accounts") return accountsCli(argv.slice(1), { accounts: accounts.service, auth }, { signal: ctx.signal });
-      if (argv[0] === "router") return router ? routerCli(argv.slice(1), router.service) : { exitCode: 1, stderr: "Model router isn't loaded.\n" };
       if (argv[0] === "artifacts") return artifacts.cli(argv.slice(1), ctx);
       // `drawings` is the old name of `whiteboards`; both stay.
       if (argv[0] === "whiteboards" || argv[0] === "drawings") return drawings.cli(argv.slice(1), ctx);
       if (argv[0] === "designs") return designs.cli(argv.slice(1), ctx);
-      if (argv[0] === "minis") return minis.cli(argv.slice(1));
       if (argv[0] === "recordings") return recordings.cli(argv.slice(1));
       if (argv[0] === "presence") return runPresenceCli(argv.slice(1), { service: presenceService, readFile: (path) => readTextFile(cliPath(path, ctx.cwd), "utf8"), resolveBot: async (ref) => themeBot(ref, await selfBot(ctx.threadId ?? undefined)) });
       if (argv[0] === "theme") return runThemeCli(argv.slice(1), { service: themeService, readFile: (path) => readTextFile(cliPath(path, ctx.cwd), "utf8"), resolveBot: async (ref) => themeBot(ref, await selfBot(ctx.threadId ?? undefined)), weather: { sky: () => forestWeather.sky(Intl.DateTimeFormat().resolvedOptions().timeZone ?? null), setCity: (city) => forestWeather.setCity(city) }, sky: { place: () => forestWeather.place(Intl.DateTimeFormat().resolvedOptions().timeZone ?? null), preview: () => readPreview(bb.storage.kv), setPreview: (at) => writePreview(bb.storage.kv, at), view: () => readView(bb.storage.kv), setView: (view) => writeView(bb.storage.kv, view), now: () => Date.now(), zoneOffsetMinutes: () => -new Date().getTimezoneOffset() } });
@@ -276,7 +265,7 @@ export function registerStudioCli({
             return { exitCode: 0, stdout: `Indexed ${count} Studio items.\n` };
           }
           default:
-            return usage("bb studio <list|tags|starred|move|providers|health|setup|reindex|backup|restore|pages|artifacts|whiteboards|designs|recordings|minis|theme|presence|decisions> …");
+            return usage("bb studio <list|tags|starred|move|providers|health|setup|reindex|backup|restore|pages|artifacts|whiteboards|designs|recordings|theme|presence|decisions> …");
         }
       } catch (error) {
         return { exitCode: 1, stderr: `${errorText(error)}\n` };

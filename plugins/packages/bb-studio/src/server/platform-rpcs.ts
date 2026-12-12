@@ -14,7 +14,6 @@ import type { ItemIndex } from "../item-index";
 import { BUILTIN_KINDS, builtinOn, frontendState, kindRowViews, rowKinds, type KindRoute, type KindSettingsStore } from "../kinds";
 import { kindsContract, type KindsState } from "../kinds-contract";
 import { STUDIO_PLUGIN_ID, STUDIO_REALTIME_CHANNEL } from "../kit/contract";
-import type { registerMinis } from "../minis/server";
 import type { registerPages } from "../pages/server";
 import { importReactionsSettings, REACTIONS_PLUGIN_ID, REACTIONS_SETTINGS_IMPORTED } from "../reactions/server";
 import type { SearchIndex } from "../search-index";
@@ -41,7 +40,6 @@ export interface PlatformRpcsDeps {
   drawings: ReturnType<typeof registerDraw>;
   designs: ReturnType<typeof registerDesign>;
   recordings: Awaited<ReturnType<typeof registerTalk>>;
-  minis: ReturnType<typeof registerMinis>;
 }
 
 /** Registers theme weather/sky/options, Setup, Setup → Kinds, and Backup RPCs. */
@@ -60,7 +58,6 @@ export function registerPlatformRpcs({
   drawings,
   designs,
   recordings,
-  minis,
 }: PlatformRpcsDeps): { forestWeather: ForestWeather; setup: SetupService; backups: BackupService } {
   const forestWeather = new ForestWeather({ kv: bb.storage.kv });
   bb.rpc.register(forestContract, {
@@ -146,7 +143,6 @@ export function registerPlatformRpcs({
       excalidraw: { name: "Studio Draw", handlers: drawings.backup },
       design: { name: "Studio Design", handlers: designs.backup },
       talk: { name: "Studio Talk", handlers: recordings.backup },
-      minis: { name: "Studio Apps", handlers: minis.backup },
     },
   });
   registerBackup(bb, backups, join(bb.server.experimental_dataDir, "plugins", STUDIO_PLUGIN_ID));

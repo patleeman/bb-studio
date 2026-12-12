@@ -1,4 +1,4 @@
-import { loop as loopSchema, type Loop } from "../loops/contract";
+import { loop as loopSchema, type Loop } from "./loop-compat";
 import { workCard as workSchema, type WorkCard } from "../work/contract";
 import type { WorkState } from "../work/shared";
 import { isClosed, needsYou, USER_OWNER, type Task, type TaskKind, type TaskState } from "./contract";

@@ -1,7 +1,7 @@
 import type Database from "better-sqlite3";
 import { existsSync, readdirSync, rmSync } from "node:fs";
 import { basename, dirname, extname, join } from "node:path";
-import { loop as loopSchema } from "../loops/contract";
+import { loop as loopSchema } from "./loop-compat";
 import { workCard as workSchema } from "../work/contract";
 import { needsYou } from "./contract";
 import { markTasksUnavailable, TaskStore } from "./store";

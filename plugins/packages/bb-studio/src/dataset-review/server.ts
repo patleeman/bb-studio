@@ -4,7 +4,6 @@ import { randomBytes } from "node:crypto";
 import { existsSync, lstatSync, readFileSync, realpathSync, renameSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { z } from "zod";
-import type { RefuseAsk } from "../ask/lock";
 import { serveBytes } from "../kit/server/index";
 import { datasetStageSchema, gradingModeSchema } from "./contract";
 import { isPathInside, loadDataset, type AssetMap } from "./loader";
@@ -508,12 +507,11 @@ export const datasetReviewToolParams = z.object({
 export interface SetupDatasetReviewDeps {
   bb: BbPluginApi;
   db: Database;
-  refuseAsk: RefuseAsk;
   /** When true, caller invokes returned `registerTool()` later to preserve tool registration order. */
   deferTool?: boolean;
 }
 
-export function setupDatasetReview({ bb, db, refuseAsk, deferTool = false }: SetupDatasetReviewDeps) {
+export function setupDatasetReview({ bb, db, deferTool = false }: SetupDatasetReviewDeps) {
   const warn = (message: string) => {
     bb.log?.warn?.(message);
   };
@@ -669,8 +667,6 @@ export function setupDatasetReview({ bb, db, refuseAsk, deferTool = false }: Set
       if (!targetThreadId) {
         throw new Error("No target thread is associated with this dataset review.");
       }
-
-      await refuseAsk(targetThreadId, "it cannot receive dataset review feedback");
 
       // Verify thread exists and is neither archived, deleted, nor hidden before sending.
       interface ThreadRecord {

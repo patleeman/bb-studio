@@ -4,8 +4,6 @@ import type { ThreadFacts } from "./threads";
 import { libraryItems, libraryKind, recordingFiles, registerBotThreads } from "./threads-server";
 import type { IndexedItem } from "../item-index";
 import { migratedPluginDb } from "../test/migrated-db";
-import { askGuard, INSTANT_CHAT } from "../test/ask-lock-fixture";
-import type { RefuseAsk } from "../ask/lock";
 
 const dispose: (() => Promise<void>)[] = [];
 /** While set, BB's thread reads wait on it (a reload while Studio still waits on BB). */
@@ -17,8 +15,6 @@ afterEach(async () => { for (const fn of dispose.splice(0)) await fn(); });
  * conversation "redesign" started the worker "lead", which started "review".
  */
 async function setup(options: {
-  isAsk?: (threadId: string) => boolean;
-  refuseAsk?: RefuseAsk;
   hosts?: { id: string; name: string }[];
   environments?: Record<string, { hostId: string | null }>;
 } = {}) {
@@ -113,8 +109,6 @@ async function setup(options: {
     actingBot: async () => null,
     defaultModel: (botId) => defaults.get(botId) ?? null,
     conversationSummaries: () => saved,
-    ...(options.isAsk ? { isAsk: options.isAsk } : {}),
-    ...(options.refuseAsk ? { refuseAsk: options.refuseAsk } : {}),
   });
   await server.start();
   return { bb, harness, server, db: mem, threads, send, fork, spawn, update, getPluginMetadata, models, defaults, changed, lastEvent, replies, interactions, saved, timelineRows, timeline, hostsList, envGet };
@@ -134,12 +128,6 @@ it("answers a Bot's sidebar and one thread's place for the main view", async () 
   // The line above its composer: what is going on first.
   expect(conversation.workers.map((each) => [each.threadId, each.status])).toEqual([["lead", "running"], ["review", "done"]]);
   expect((await server.rpc.bot_thread_info({ threadId: "nope" })).info).toBeNull();
-});
-
-it("gives an ask's thread no place for the main view, so its view keeps BB's own composer", async () => {
-  const { server } = await setup({ isAsk: (threadId) => threadId === "review" });
-  expect((await server.rpc.bot_thread_info({ threadId: "review" })).info).toBeNull();
-  expect((await server.rpc.bot_thread_info({ threadId: "redesign" })).info).toMatchObject({ kind: "conversation" });
 });
 
 it("follows the Bot the sidebar shows: the user's next thread is its conversation, and its dot turns amber when it needs them", async () => {
@@ -384,13 +372,6 @@ it("lists the approvals a conversation's workers wait on, for its live cards; a 
   expect((await server.rpc.bot_conversation_approvals({ threadId: "thr_main" })).approvals).toEqual([]);
 }, 10_000);
 
-it("sends no phone push ids for an ask's thread", async () => {
-  const { server } = await setup({ isAsk: (threadId) => threadId === "redesign" });
-  expect(server.rpc.bot_push_ids({ threadId: "redesign" })).toEqual({});
-  expect(server.isAsk("redesign")).toBe(true);
-  expect(server.isAsk("lead")).toBe(false);
-});
-
 it("builds a worker approval's phone push for its conversation, with the ids Studio Mobile matches BB's own push against", async () => {
   const { server } = await setup();
   const approval = (id: string, subject = "command") => ({ id, status: "pending", payload: { kind: "approval", reason: null, availableDecisions: ["allow_once", "deny"], subject: { kind: subject, itemId: "i", command: `git push ${id}` } } });
@@ -572,29 +553,6 @@ it("lets a new thread still waiting on BB end quietly when Studio reloads: nothi
   }
 });
 
-it("leaves a conversation in Recently deleted, and its workers, out of every list", async () => {
-  const { server, bb } = await setup();
-  bb.storage.database().prepare("INSERT INTO bot_deleted (thread_id, bot_id, title, deleted_at, purge_at, was_archived, archived_ids, workers) VALUES ('redesign', 'dot', 'Fork redesign', 1, 2, 0, '[]', 2)").run();
-  const view = await server.rpc.bot_threads_view({});
-  expect(view.conversations.map((each) => each.threadId)).toEqual(["thr_main"]);
-  expect(view.workers).toEqual([]);
-  const page = await server.rpc.bot_conversations_all({});
-  expect(page.conversations.map((each) => each.threadId)).toEqual(["thr_main"]);
-  expect(page.workers).toEqual([]);
-  expect((await server.rpc.bot_conversations_search({ query: "redesign" })).hits).toEqual([]);
-});
-
-it("a listed fork doesn't bring a deleted conversation back into Archive", async () => {
-  const { server, bb } = await setup();
-  const db = bb.storage.database();
-  db.prepare("INSERT INTO bot_threads (thread_id, bot_id, kind, is_main, source, created_at, updated_at, archived_at, finished_summary) VALUES ('gone', 'dot', 'conversation', 0, 'created', 1, 1, 70, 'Done.')").run();
-  db.prepare("INSERT INTO bot_threads (thread_id, bot_id, kind, is_main, forked_from_thread_id, forked_from_message_id, source, created_at, updated_at) VALUES ('kid', 'dot', 'conversation', 0, 'gone', 'msg_1', 'created', 2, 2)").run();
-  db.prepare("INSERT INTO bot_deleted (thread_id, bot_id, title, deleted_at, purge_at, was_archived, archived_ids, workers) VALUES ('gone', 'dot', 'Gone', 1, 2, 1, '[]', 0)").run();
-  const older = await server.rpc.bot_threads_older({});
-  expect(older.finished.map((each) => each.threadId)).not.toContain("gone");
-  expect((await server.rpc.bot_summaries({})).summaries.map((each) => each.threadId)).not.toContain("gone");
-});
-
 it("debounces the 8-second thread.created reconcile timer across bulk creations and clears it on dispose", async () => {
   vi.useFakeTimers();
   try {
@@ -620,21 +578,6 @@ it("debounces the 8-second thread.created reconcile timer across bulk creations 
   } finally {
     vi.useRealTimers();
   }
-});
-
-it("won't fork an Instant chat, open a thread from its message or make it a conversation, until Ask hands it off", async () => {
-  const { asks, refuseAsk } = askGuard("redesign", "lead");
-  const { server, fork, spawn } = await setup({ refuseAsk });
-  await expect(server.rpc.bot_fork_conversation({ threadId: "redesign", messageId: "msg_7", turnId: null, sourceSeqEnd: 4 })).rejects.toThrow(INSTANT_CHAT);
-  await expect(server.rpc.bot_thread_reply({ threadId: "redesign", messageId: "msg_7" })).rejects.toThrow(INSTANT_CHAT);
-  await expect(server.rpc.bot_conversation_adopt({ threadId: "lead", title: "Sidebar rewrite" })).rejects.toThrow(INSTANT_CHAT);
-  expect(fork).not.toHaveBeenCalled();
-  expect(spawn).not.toHaveBeenCalled();
-  expect(server.store.get("lead")?.kind).not.toBe("conversation");
-  // Handed off, they're ordinary threads.
-  asks.clear();
-  expect(await server.rpc.bot_fork_conversation({ threadId: "redesign", messageId: "msg_7", turnId: null, sourceSeqEnd: 4 })).toMatchObject({ projectId: "proj_studio" });
-  expect(await server.rpc.bot_conversation_adopt({ threadId: "lead", title: "Sidebar rewrite" })).toMatchObject({ threadId: "lead", botId: "dot" });
 });
 
 it("makes a worker a conversation from the sidebar's menu: listed in the Bot's sidebar, with the workers it started under it", async () => {

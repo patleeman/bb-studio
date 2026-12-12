@@ -6,7 +6,7 @@ import type { CollectionItem } from "../kit/app/index";
 import type { ProviderView, TabView, TagView } from "../contract";
 import { formatQuery } from "../query";
 import { typeOfKind } from "../item-model";
-import { MINI_ICON } from "../minis/shared";
+import { ARTIFACT_ICON } from "../artifacts/shared";
 
 const STUDIO_PLUGIN = "studio";
 export const APPS_QUERY = formatQuery({ filters: [{ field: "family", value: "app" }], text: "" });
@@ -38,7 +38,7 @@ const tagQuery = (name: string) => formatQuery({ filters: [{ field: "tag", value
 function mergeApps(kinds: readonly SidebarKind[]): SidebarKind[] {
   const apps = kinds.filter((kind) => typeOfKind(kind.pluginId, kind.id)?.family === "app");
   if (!apps.length) return [...kinds];
-  const row: SidebarKind = { pluginId: STUDIO_PLUGIN, id: "app", label: "Apps", icon: MINI_ICON, count: apps.reduce((n, kind) => n + kind.count, 0), query: APPS_QUERY };
+  const row: SidebarKind = { pluginId: STUDIO_PLUGIN, id: "app", label: "Apps", icon: ARTIFACT_ICON, count: apps.reduce((n, kind) => n + kind.count, 0), query: APPS_QUERY };
   return kinds.flatMap((kind) => kind === apps[0] ? [row] : apps.includes(kind) ? [] : [kind]);
 }
 

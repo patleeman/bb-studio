@@ -13,7 +13,7 @@ it("includes Memory and links.resolve", () => {
 });
 
 it("includes the task and work card reads for the phone", () => {
-  expect(Object.keys(rpcContract)).toEqual(expect.arrayContaining(["tasks.get", "tasks.getMany", "tasks.list", "work.get", "work.list", "work.dismiss", "work.clear", "loops.get", "loops.scheduled"]));
+  expect(Object.keys(rpcContract)).toEqual(expect.arrayContaining(["tasks.get", "tasks.getMany", "tasks.list", "work.get", "work.list", "work.dismiss", "work.clear", "loops.scheduled"]));
 });
 
 it("no longer publishes the removed loops, tasks and strands RPCs", () => {
@@ -21,16 +21,7 @@ it("no longer publishes the removed loops, tasks and strands RPCs", () => {
   for (const method of gone) expect(Object.keys(rpcContract)).not.toContain(method);
 });
 
-it("publishes the Capability & Usage Model Router RPCs and no Tool Gateway methods", () => {
-  expect(Object.keys(rpcContract).filter((method) => method.startsWith("router.")).sort()).toEqual([
-    "router.getThreadState",
-    "router.log",
-    "router.resolve",
-    "router.setProviderEnabled",
-    "router.setRoleOrder",
-    "router.setThreadPinned",
-    "router.setThreadRole",
-    "router.status",
-  ]);
+it("publishes no removed Model Router or Tool Gateway methods", () => {
+  expect(Object.keys(rpcContract).filter((method) => method.startsWith("router."))).toEqual([]);
   expect(Object.keys(rpcContract).filter((method) => method.startsWith("toolGateway."))).toEqual([]);
 });

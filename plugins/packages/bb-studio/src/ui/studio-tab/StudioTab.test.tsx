@@ -187,7 +187,6 @@ describe("coming back to the Studio tab", () => {
     ["page", "pg_1", "PageTab:pg_1"],
     ["drawing", "drw_0123456789abcdef", "DrawingEditor:drw_0123456789abcdef"],
     ["design", "dsn_0123456789abcdef", "TabCanvas:dsn_0123456789abcdef"],
-    ["mini", "mini_0123456789abcdef", "TabMini:mini_0123456789abcdef"],
     ["artifact", "art_0123456789abcdef", "ArtifactViewer:art_0123456789abcdef"],
     ["recording", "rec_aaaaaaaa", "RecordingDetail:rec_aaaaaaaa"],
   ])("shows the %s it had open", async (kind, id, expected) => {

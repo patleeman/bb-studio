@@ -6,10 +6,9 @@ import type Database from "better-sqlite3";
 import type { registerTasks } from "../register";
 import { guardTasks } from "../store";
 import { randomUUID } from "node:crypto";
-import { LoopStore } from "../../loops/store";
-import type { Loop } from "../../loops/contract";
+import type { Loop } from "../loop-compat";
 import { TaskStore } from "../store";
-import { taskFromLoop } from "../views";
+import { inLoopView, taskFromLoop, toLoop } from "../views";
 import { closedByUser, KEPT_CLOSED } from "../contract";
 
 type Ctx = { threadId?: string | null };
@@ -77,7 +76,7 @@ export function addTodo(db: Database.Database, text: string) {
 export function todoGroups(db: Database.Database) {
   const g = { needsYouNow: [] as Loop[], comingUp: [] as Loop[], agentsOnIt: [] as Loop[], waitingOnOthers: [] as Loop[], done: [] as Loop[] };
   const waits = (l: Loop) => !l.closedAt && (l.status === "queued" || l.status === "snoozed");
-  for (const l of new LoopStore(db).all()) {
+  for (const l of new TaskStore(db).all().filter(inLoopView).map(toLoop)) {
     if (l.closedAt) { if (l.closedAt > Date.now() - 7 * 86400000) g.done.push(l); }
     else if (l.kind === "waiting") g.waitingOnOthers.push(l);
     else if (l.owner !== "patrick" && !waits(l)) g.agentsOnIt.push(l);

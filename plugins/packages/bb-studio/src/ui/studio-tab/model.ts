@@ -3,7 +3,6 @@
 import { ARTIFACT_ICON, PLUGIN_ID as ARTIFACTS_PLUGIN, REALTIME_CHANNEL as ARTIFACTS_CHANNEL, isArtifactId } from "../../artifacts/shared";
 import { DESIGN_ICON, PLUGIN_ID as DESIGN_PLUGIN, REALTIME_CHANNEL as DESIGN_CHANNEL, isDesignId } from "../../design/shared";
 import { DRAW_ICON, PLUGIN_ID as DRAW_PLUGIN, REALTIME_CHANNEL as DRAW_CHANNEL, isDrawingId } from "../../draw/shared";
-import { MINI_ICON, PLUGIN_ID as MINIS_PLUGIN, REALTIME_CHANNEL as MINIS_CHANNEL, isMiniId } from "../../minis/shared";
 import { isReviewId } from "../../dataset-review/shared";
 import { PLUGIN_ID as PAGES_PLUGIN, REALTIME_CHANNEL as PAGES_CHANNEL, isPageId } from "../../pages/constants";
 import { PLUGIN_ID as TALK_PLUGIN, RECORDING_CHANGED, TALK_ICON, isRecordingId } from "../../talk/shared/format";
@@ -44,7 +43,7 @@ export const TAB_KINDS: readonly TabKindInfo[] = [
   { kind: "page", pluginId: PAGES_PLUGIN, channel: PAGES_CHANNEL, label: "Page", plural: "Pages", icon: "studio/pages", isId: isPageId, gate: "page" },
   { kind: "drawing", pluginId: DRAW_PLUGIN, channel: DRAW_CHANNEL, label: "Whiteboard", plural: "Whiteboards", icon: DRAW_ICON, isId: isDrawingId, gate: "drawing" },
   { kind: "design", pluginId: DESIGN_PLUGIN, channel: DESIGN_CHANNEL, label: "Design", plural: "Designs", icon: DESIGN_ICON, isId: isDesignId, gate: "design" },
-  { kind: "mini", pluginId: MINIS_PLUGIN, channel: MINIS_CHANNEL, label: "App", plural: "Apps", icon: MINI_ICON, isId: isMiniId, gate: "mini" },
+  { kind: "mini", pluginId: "minis", channel: "minis:changed", label: "App", plural: "Apps", icon: "AppWindow", isId: (id) => /^mini_[0-9a-f]{16}$/.test(id), gate: "mini" },
   { kind: "artifact", pluginId: ARTIFACTS_PLUGIN, channel: ARTIFACTS_CHANNEL, label: "Artifact", plural: "Artifacts", icon: ARTIFACT_ICON, isId: isArtifactId, gate: "artifact" },
   { kind: "recording", pluginId: TALK_PLUGIN, channel: RECORDING_CHANGED, label: "Recording", plural: "Recordings", icon: TALK_ICON, isId: isRecordingId, gate: "recording" },
   { kind: "dictation", pluginId: TALK_PLUGIN, channel: RECORDING_CHANGED, label: "Dictation", plural: "Dictations", icon: "Mic", isId: isRecordingId, gate: "recording", background: true },

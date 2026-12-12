@@ -8,9 +8,9 @@ import type { BotView } from "../../contract";
 import { BotPageEmpty, BotPageGroup, BotPageLayout, BotPageMore, BotPageRow, BotPageToolbar, foldRows, noMatch, useBotPageQuery, useRowOpen } from "../bot-page";
 import { useLive } from "../live";
 import { SEVERITY_LABEL } from "../../tasks/ui/model";
-import { SCHEDULED_ICON, scheduledMeta } from "../../loops/ui/scheduled-model";
+import { SCHEDULED_ICON, scheduledMeta } from "../../tasks/ui/scheduled-model";
 import { NewAutomationMenu, newKinds, useAutomationEditor, useAutomations } from "../bot/Automations";
-import { useTodosZone } from "../../loops/ui/hooks";
+import { useTodosZone } from "../../tasks/ui/hooks";
 
 export function ScheduledPage({ view }: { view: BotView }) {
   const bot = view.bot!;

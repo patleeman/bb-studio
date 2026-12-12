@@ -13,7 +13,6 @@ let configure: (context: unknown) => unknown;
 let dispose: () => Promise<void> = async () => {};
 let db: { prepare(sql: string): { run(...args: unknown[]): unknown; get(...args: unknown[]): unknown } } | null = null;
 const MAIN = "thr_out_main";
-const MINI_FILES = { "mini.json": JSON.stringify({ entry: "main.jsx", libs: [], collections: { items: { indexes: [] } } }), "main.jsx": "export default function App() { return null; }\n" };
 
 const run = async (name: string, input: unknown, threadId = MAIN) => {
   const result = await tools.get(name)!.execute(input, { threadId, projectId: "proj_personal", callId: "call_1" });
@@ -124,18 +123,6 @@ describe("areas", () => {
 });
 
 describe("apps", () => {
-  it("finds a mini app's records in parts, each once, and refuses an offset past the end", async () => {
-    const created = await run("apps", { op: "create", type: "mini", input: { name: "Tracker", files: MINI_FILES } });
-    const miniId = /mini_[A-Za-z0-9]+/.exec(created)![0];
-    for (let index = 0; index < 80; index++) await run("minis_data", { miniId, op: "insert", collection: "items", data: { title: `Item ${index}`, note: "x".repeat(200) } });
-    const replies = await walk(await run("minis_data", { miniId, op: "find", collection: "items" }));
-    expect(replies.length).toBeGreaterThan(2);
-    const seen = all(replies, /"title": "(Item \d+)"/g);
-    expect(seen.length).toBe(80);
-    expect(new Set(seen).size).toBe(80);
-    expect(await run("minis_data", { miniId, op: "find", collection: "items", query: { offset: 500 } })).toMatch(/past the end/);
-  });
-
   it("reads a long artifact in parts that add up to its text", async () => {
     const content = Array.from({ length: 900 }, (_, index) => `Line ${index}: ${"text ".repeat(8)}`).join("\n");
     const created = await run("apps", { op: "create", type: "artifact", input: { title: "Notes", name: "notes.md", content } });
@@ -148,10 +135,10 @@ describe("apps", () => {
   });
 
   it("lists apps in parts", async () => {
-    for (let index = 0; index < 120; index++) await run("apps", { op: "create", type: "mini", input: { name: `App ${String(index).padStart(3, "0")} ${"long name part ".repeat(3)}`, files: MINI_FILES } });
+    for (let index = 0; index < 120; index++) await run("apps", { op: "create", type: "artifact", input: { title: `App ${String(index).padStart(3, "0")} ${"long name part ".repeat(3)}`, name: `app-${index}.md`, content: "hello" } });
     const replies = await walk(await run("apps", { op: "list" }));
     expect(replies.length).toBeGreaterThan(1);
-    const seen = all(replies, /\(id (mini_[A-Za-z0-9]+)/g);
+    const seen = all(replies, /\(id (art_[A-Za-z0-9]+)/g);
     expect(new Set(seen).size).toBe(seen.length);
     expect(seen.length).toBeGreaterThanOrEqual(121);
   });
@@ -224,25 +211,6 @@ describe("schedule", () => {
 });
 
 describe("parts while the data changes", () => {
-  it("migrates every mini app record once while following Next (a find whose matches change)", async () => {
-    const created = await run("apps", { op: "create", type: "mini", input: { name: "Migrate", files: MINI_FILES } });
-    const miniId = /mini_[A-Za-z0-9]+/.exec(created)![0];
-    for (let index = 0; index < 90; index++) await run("minis_data", { miniId, op: "insert", collection: "items", data: { n: index, v: 1, note: "y".repeat(150) } });
-    const query = { where: { v: 1 } };
-    const migrated: number[] = [];
-    let reply = await run("minis_data", { miniId, op: "find", collection: "items", query });
-    for (let guard = 0; guard < 20; guard++) {
-      const records = JSON.parse(reply.slice(reply.indexOf("<mini-data>") + 11, reply.indexOf("</mini-data>"))) as { id: string; data: { n: number } }[];
-      for (const record of records) { await run("minis_data", { miniId, op: "patch", collection: "items", recordId: record.id, fields: { v: 2 } }); migrated.push(record.data.n); }
-      const next = nextCall(reply);
-      if (!next) break;
-      reply = await run(next.tool, next.args);
-    }
-    expect(migrated.length).toBe(90);
-    expect(new Set(migrated).size).toBe(90);
-    expect(await run("minis_data", { miniId, op: "count", collection: "items", query })).toBe("0 record(s).");
-  });
-
   it("doesn't repeat recordings when one is retitled between parts", async () => {
     const first = await run("talk", { op: "list" });
     const shown = all([first], /\((rec_[a-z0-9_]+)\)/g);

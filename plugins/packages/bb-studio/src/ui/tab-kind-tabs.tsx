@@ -14,7 +14,6 @@ import { OFF_NEW_TAB, threadTab } from "../kit/app/thread-panel";
 import { pageTab } from "../kit/app/workbench";
 import { NotFoundTab } from "../links/NotFoundTab";
 import { NOT_FOUND_TAB, NOT_FOUND_TITLE } from "../links/router";
-import { TodoTab } from "../loops/ui/TodoTab";
 import { AutomationTab } from "./automations/AutomationTab";
 import { ITEM_KINDS, NEW_TAB_ACTIONS, newTabFields, newTabTitle, STUDIO_PLUGIN, tabKindEntry, type TabKindId } from "../tab-kinds";
 import { AUTOMATIONS_PANEL, AutomationsPanel } from "./automations/AutomationsPanel";
@@ -22,7 +21,7 @@ import { currentBot, markLanded, startConversationVia } from "./conversations/st
 import { newConversationPath } from "./conversations/new-conversation";
 import { LibraryPage } from "./library/LibraryPage";
 import { createKind } from "./new-menu";
-import { requestNew } from "../ask/ui/new-page";
+import { requestNew } from "./conversations/new-page";
 import { openFrom, workbenchItem } from "./studio-open";
 import { ENTRY_TITLE, PageBar, type EntryKind } from "./page-bar";
 import { STUDIO_TAB } from "./studio-tab/model";
@@ -54,7 +53,6 @@ export const BOT_PAGE_TABS: readonly { kind: TabKindId; component: ComponentType
 
 export const ENTRY_TABS: readonly { kind: "automation" | "todo"; component: ComponentType<{ params: JsonValue | null }> }[] = [
   { kind: "automation", component: AutomationTab },
-  { kind: "todo", component: TodoTab },
 ];
 
 export const PAGE_PANELS: readonly (string | undefined)[] = [undefined, AUTOMATIONS_PANEL];

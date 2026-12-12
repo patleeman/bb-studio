@@ -66,7 +66,7 @@ import { newConversationPath } from "./new-conversation";
 import { botLanding, threadLocator } from "../bot/threadListSwitch";
 import { resumeWord, SharedSpaceNav, spaceLine, spacePageAt, type SpacePage } from "./SpaceHeader";
 import { useNewConversationKey } from "../new-conversation-key";
-import { requestNew } from "../../ask/ui/new-page";
+import { requestNew } from "./new-page";
 import { FEED_SUBPATH } from "../../feed/ui/route";
 import { useFeedCount } from "../../feed/ui/use-feed-count";
 import { ALL_BOTS_ID } from "../../feed/contract";
@@ -885,7 +885,7 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
     markLanded();
     setCurrentBot(targetBotId);
     void call("bot_focus", { botId: targetBotId }).catch(() => {});
-    requestNew(null, explicitBot ? targetBotId : null);
+    requestNew(explicitBot ? targetBotId : null);
     navigate.toPluginPanel("studio", { subPath: newConversationPath(targetBotId, projectId) });
     onNavigate();
   }, [call, navigate, onNavigate]);
@@ -962,7 +962,7 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
   const startNewUnassigned = useCallback(() => {
     markLanded();
     const targetBotId = bot?.id ?? bots[0]?.id ?? "primary";
-    requestNew(null, null);
+    requestNew(null);
     navigate.toPluginPanel("studio", { subPath: newConversationPath(targetBotId, null) });
     onNavigate();
   }, [bot?.id, bots, navigate, onNavigate]);
@@ -993,11 +993,11 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
     );
   }, [sdk, spaces]);
   const handleDeleteThread = useCallback((threadId: string) => {
-    void call("bot_delete", { threadId }).catch(() => sdk.threads.delete({ threadId, childThreadsConfirmed: true })).then(
+    void sdk.threads.delete({ threadId, childThreadsConfirmed: true }).then(
       () => { spaces.refresh(); },
       (cause: unknown) => { toast.error(errorMessage(cause) || "Couldn't delete thread."); },
     );
-  }, [call, sdk, spaces]);
+  }, [sdk, spaces]);
 
   const [deletingBot, setDeletingBot] = useState<{ id: string; name: string } | null>(null);
   const [deletingBotBusy, setDeletingBotBusy] = useState(false);

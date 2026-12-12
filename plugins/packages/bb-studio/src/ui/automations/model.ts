@@ -1,4 +1,4 @@
-import type { ScheduledItem } from "../../loops/scheduled";
+import type { ScheduledItem } from "../../tasks/scheduled";
 
 export const AUTOMATIONS_TAB = "thread-automations";
 

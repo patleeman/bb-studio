@@ -442,12 +442,10 @@ describe("custom HTML card", () => {
 });
 
 describe("mini app card", () => {
-  it("shows the summary and opens the app in a Workbench tab, without running it", () => {
-    const { onOpen } = card(feedItem("custom", { payload: { card: { type: "mini", miniId: "mini_0123456789abcdef" } } }));
+  it("shows the summary without running it", () => {
+    card(feedItem("custom", { payload: { card: { type: "mini", miniId: "mini_0123456789abcdef" } } }));
     expect($("iframe")).toBeNull();
     expect($("[data-testid=feed-custom-mini]")?.textContent).toContain(feedItem("custom").summary);
-    click($("[data-testid=feed-custom-open]"));
-    expect(onOpen).toHaveBeenCalledWith("/plugins/studio/studio/minis/mini_0123456789abcdef", "App");
   });
 });
 
@@ -703,33 +701,6 @@ describe("FeedPage (Home)", () => {
     expect(state.call).not.toHaveBeenCalledWith("feed.act", expect.anything());
   });
 
-  it("an open ask keeps the item's keys from acting, while the list's own keys still work and its arrows close the ask", async () => {
-    const { showHomeAsk, homeAskId } = await import("../../ask/ui/state");
-    state.overview = home([feedItem("email"), feedItem("text")]);
-    render(<FeedPage />);
-    act(() => showHomeAsk("thr_ask"));
-    expect($("[data-testid=ask-pane]")).not.toBeNull();
-    key({ key: "e" });
-    expect(state.call).not.toHaveBeenCalledWith("feed.act", expect.anything());
-    key({ key: "?" });
-    expect($("[data-testid=home-keys]")).not.toBeNull();
-    click($("[data-testid=home-keys]"));
-    key({ key: "ArrowDown" });
-    expect(homeAskId()).toBeNull();
-    expect(focusedId()).toBe("fd_email");
-  });
-
-  it("with focus inside the open ask, none of the list's keys act: the ask stays", async () => {
-    const { showHomeAsk, homeAskId } = await import("../../ask/ui/state");
-    state.overview = home([feedItem("email"), feedItem("text")]);
-    render(<FeedPage />);
-    act(() => showHomeAsk("thr_ask"));
-    const inside = $<HTMLButtonElement>("[data-testid=ask-pane-inner]")!;
-    for (const each of [{ key: "ArrowDown" }, { key: "j" }, { key: "k" }, { key: "/" }, { key: "?" }, { key: "n" }]) key(each, inside);
-    expect(homeAskId()).toBe("thr_ask");
-    expect($("[data-testid=home-keys]")).toBeNull();
-  });
-
   it(". opens More", () => {
     state.overview = home([withActions("email", {}, { id: "fd_email" })]);
     render(<FeedPage />);
@@ -822,7 +793,6 @@ describe("FeedPage (Home)", () => {
     await flush();
     expect($("[data-testid=home-ask-picker]")?.textContent).toContain("Main");
     expect($("[data-testid=home-ask-new]")).toBeNull();
-    expect($("[data-testid=home-ask-quick]")).not.toBeNull();
   });
 
   it("draws a meeting with its afternoon strip and the clash", () => {
@@ -1143,8 +1113,7 @@ describe("FeedPage (Home)", () => {
       expect(open()).toBe("fd_m2");
     });
 
-    it("Snooze -> Pick a time on a non-focused card while detail or Ask is open shows the modal picker and keeps shortcuts alive", async () => {
-      const { showHomeAsk, closeHomeAsk } = await import("../../ask/ui/state");
+    it("Snooze -> Pick a time on a non-focused card while detail is open shows the modal picker and keeps shortcuts alive", async () => {
       state.overview = home([mail("fd_m1", "Ines Varga"), mail("fd_m2", "Rui Costa")]);
       render(<FeedPage />);
       // Expand first card, then click Pick a time on the second (non-focused) card.
@@ -1157,12 +1126,6 @@ describe("FeedPage (Home)", () => {
       // Shortcuts still work after closing the modal picker.
       key({ key: "j" });
       expect(open()).toBe("fd_m2");
-
-      // Also works while Home Ask is open.
-      act(() => showHomeAsk("thr_ask"));
-      click($("[data-row=fd_m1] [data-testid=feed-snooze-pick]"));
-      expect($("[data-testid=feed-pick-time]")).not.toBeNull();
-      act(() => closeHomeAsk());
     });
 
     it("pressing . or s on a card without that menu does not lock out shortcuts, and Esc clears open menus", () => {

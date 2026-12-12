@@ -32,7 +32,7 @@ import { useGlass } from "../../theme/glass";
 import { BACKING_SELECTORS } from "../../theme/tokens";
 import { useCall, useLive } from "../live";
 import { isSingleThreadBot } from "../../bot/single-thread";
-import { setNewPageBotPicker, setNewPagePicker, useNewRequest } from "../../ask/ui/new-page";
+import { setNewPageBotPicker, useNewRequest } from "./new-page";
 
 export const START_PAGE_ATTRIBUTE = "data-studio-start-page";
 export const START_PAGE_CSS = `${BACKING_SELECTORS.pages}:has([${START_PAGE_ATTRIBUTE}]) { background: none; -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: none; }`;
@@ -73,10 +73,6 @@ export function NewConversationPage({ botId, projectId }: { botId: string; proje
     setSelectedBot(asked.botId ?? null);
   }, [asked.n, asked.botId]);
   useEffect(() => settleFocus(), [asked.n, settleFocus]);
-  useEffect(() => {
-    setNewPagePicker(null);
-    return () => setNewPagePicker(null);
-  }, []);
   const singleThreadIds = useMemo(() => new Set(bots.filter((each) => isSingleThreadBot(each)).map((each) => each.id)), [bots]);
   const multiThreadBots = useMemo(() => bots.filter((each) => !singleThreadIds.has(each.id)), [bots, singleThreadIds]);
   const resolvedBot = selectedBot && singleThreadIds.has(selectedBot) ? null : selectedBot;

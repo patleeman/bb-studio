@@ -1,9 +1,9 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import type Database from "better-sqlite3";
 import { STUDIO_REALTIME_CHANNEL } from "../kit/contract";
-import { ownerText } from "../loops/reference";
-import { placeKey } from "../loops/store";
-import type { Loop } from "../loops/contract";
+import { ownerText } from "./loop-compat";
+import { placeKey } from "./loop-compat";
+import type { Loop } from "./loop-compat";
 import { directiveFor } from "../work/shared";
 import { closedByUser, KEPT_CLOSED, createInput, handoffInput, isClosed, listInput, needsYou, updateInput, USER_OWNER, type Task, type TaskCreateInput, type TaskHandoffInput, type TaskListInput, type TaskUpdateInput } from "./contract";
 import type { TaskProblem } from "./check";

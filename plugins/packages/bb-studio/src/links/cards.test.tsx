@@ -17,7 +17,6 @@ import { artifactHref } from "../artifacts/shared";
 import { designHref } from "../design/shared";
 import { drawingHref } from "../draw/shared";
 import { ItemDirectiveCard } from "../kit/app/directive-card";
-import { miniHref } from "../minis/shared";
 import { pagePath } from "../pages/constants";
 import { recordingHref } from "../talk/shared/format";
 import { useOpenCard, type CardClick } from "./open";
@@ -26,7 +25,6 @@ import { parseLink } from "./router";
 const CARDS = [
   { directive: "design", kind: "design", href: designHref("dsn_0123456789abcdef"), id: "dsn_0123456789abcdef" },
   { directive: "page", kind: "page", href: pagePath("pg_0123456789abcdef"), id: "pg_0123456789abcdef" },
-  { directive: "mini", kind: "app", href: miniHref("mini_0123456789abcdef"), id: "mini_0123456789abcdef" },
   { directive: "artifact", kind: "artifact", href: artifactHref("art_0123456789abcdef"), id: "art_0123456789abcdef" },
   { directive: "drawing", kind: "whiteboard", href: drawingHref("drw_0123456789abcdef"), id: "drw_0123456789abcdef" },
   { directive: "recording", kind: "recording", href: recordingHref("rec_0123456789abcdef"), id: "rec_0123456789abcdef" },

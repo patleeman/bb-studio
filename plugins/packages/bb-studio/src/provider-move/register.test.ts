@@ -3,7 +3,6 @@ import { describe, expect, it } from "vitest";
 import { isAcpAgent } from "../provider-family";
 import { createMoveProvider } from "./register";
 import { moveProviderHandlers } from "./contract";
-import { askGuard, INSTANT_CHAT } from "../test/ask-lock-fixture";
 
 const TO = "acp-antigravity-acp";
 
@@ -157,16 +156,11 @@ describe("verify --probe wiring", () => {
 });
 
 describe("moveProvider.prepare", () => {
-  it("copies no Instant chat's history out, until Ask hands it off", async () => {
-    const { asks, refuseAsk } = askGuard("thr_ask");
+  it("delegates prepare to the provided callback", async () => {
     const prepared: string[] = [];
-    const handlers = moveProviderHandlers(refuseAsk, async (threadId, input) => { prepared.push(threadId); return { ok: true, input }; });
+    const handlers = moveProviderHandlers(async (threadId, input) => { prepared.push(threadId); return { ok: true, input }; });
     const input = { from: { providerId: "codex", model: "gpt" }, to: { providerId: "claude-code", model: "opus" } };
-    await expect(handlers["moveProvider.prepare"]({ threadId: "thr_ask", ...input })).rejects.toThrow(INSTANT_CHAT);
-    expect(prepared).toEqual([]);
     expect(await handlers["moveProvider.prepare"]({ threadId: "thr_a", ...input, historyTokens: 400 })).toEqual({ ok: true, input: { ...input, historyTokens: 400 } });
-    asks.delete("thr_ask");
-    await handlers["moveProvider.prepare"]({ threadId: "thr_ask", ...input });
-    expect(prepared).toEqual(["thr_a", "thr_ask"]);
+    expect(prepared).toEqual(["thr_a"]);
   });
 });

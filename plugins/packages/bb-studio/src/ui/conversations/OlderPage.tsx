@@ -24,7 +24,6 @@ import { BotPageEmpty, BotPageGroup, BotPageLayout, BotPageRow, BotPageToolbar, 
 import { useCall, useLive } from "../live";
 import { shortDate } from "./finish";
 import { shortAge, staleFailure } from "./model";
-import { RecentlyDeleted } from "./RecentlyDeleted";
 export { OLDER_SUBPATH, olderBotFromPath, olderPath } from "./model";
 
 export type ConversationsFilter = "all" | "active" | "archived" | "workers" | "failed";
@@ -146,7 +145,6 @@ export default function OlderPage({ botId }: { botId: string | null }) {
         : { title: "No conversations yet" })} /> : null}
       {active.length ? <BotPageGroup title={filter === "failed" ? "Failed conversations" : "Active"} count={active.length}>{active.map(conversationRow)}</BotPageGroup> : null}
       {archived.length ? <BotPageGroup title={filter === "failed" ? "Failed, archived" : "Archived"} count={archived.length}>{archived.map(conversationRow)}</BotPageGroup> : null}
-      {filter === "all" || filter === "archived" ? <RecentlyDeleted botId={bot?.id ?? botId} words={words} onChanged={live.refresh} /> : null}
       {workers.length ? (
         <BotPageGroup title={filter === "failed" ? "Failed workers" : "Workers"} count={workers.length}>
           {workers.map((row) => {

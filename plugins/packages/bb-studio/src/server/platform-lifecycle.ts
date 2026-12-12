@@ -1,7 +1,6 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import { createLiveBbPool, registerAccounts } from "../accounts/register";
-import { registerRouter } from "../router/register";
 import type { registerArtifacts } from "../artifacts/server";
 import { registerAuth } from "../auth/register";
 import type { Automations } from "../automations";
@@ -16,7 +15,6 @@ import { errorText } from "../hub";
 import type { ItemIndex } from "../item-index";
 import type { KindRoute, KindSettingsStore } from "../kinds";
 import { HEALTH_REALTIME_CHANNEL, healthSchemas } from "../kit/health";
-import type { registerMinis } from "../minis/server";
 import { createMoveProvider } from "../provider-move/register";
 import type { registerPages } from "../pages/server";
 import type { ProjectLeads } from "../project-lead";
@@ -50,7 +48,6 @@ export interface PlatformLifecycleDeps {
   drawings: ReturnType<typeof registerDraw>;
   designs: ReturnType<typeof registerDesign>;
   recordings: Awaited<ReturnType<typeof registerTalk>>;
-  minis: ReturnType<typeof registerMinis>;
   decisions: Awaited<ReturnType<typeof registerDecisions>>;
   triggers: TriggerEngine;
   scheduler: EngineScheduler;
@@ -60,10 +57,6 @@ export interface PlatformLifecycleDeps {
   learning: SkillLearning;
   moveHandoffs: MoveHandoffs;
   isClassifier: (title: string | null | undefined) => boolean;
-  /** An ask's hidden thread (src/ask/): Studio's own, not moved. */
-  isAsk: (threadId: string) => boolean;
-  /** The Instant chats among these threads, by row or metadata (src/ask/lock.ts). */
-  lockedAsks: (threadIds: readonly string[]) => Promise<ReadonlySet<string>>;
   tagsChanged: () => void;
   leadsReady: () => Promise<void>;
   isDisposed: () => boolean;
@@ -87,8 +80,7 @@ export function setupPlatformLifecycle({
   drawings,
   designs,
   recordings,
-  minis,
-  decisions,
+  decisions: _decisions,
   triggers,
   scheduler,
   bots,
@@ -97,8 +89,6 @@ export function setupPlatformLifecycle({
   learning,
   moveHandoffs,
   isClassifier,
-  isAsk,
-  lockedAsks,
   tagsChanged,
   leadsReady,
   isDisposed,
@@ -118,7 +108,6 @@ export function setupPlatformLifecycle({
   const liveBb = createLiveBbPool(bb.server.experimental_dataDir, bb.server.loopbackBaseUrl);
   const auth = registerAuth(bb, undefined, liveBb.signIn());
   const accounts = registerAccounts(bb, db, auth, liveBb);
-  const router = registerRouter(bb, db, accounts.service, decisions);
   const { forestWeather, setup, backups } = registerPlatformRpcs({
     bb,
     db,
@@ -134,7 +123,6 @@ export function setupPlatformLifecycle({
     drawings,
     designs,
     recordings,
-    minis,
   });
   triggers.every("plugin-health", HEALTH_INTERVAL_MS, () => health.check().then(() => {}).catch((error) => bb.log.warn(`Plugin health check failed: ${errorText(error)}`)));
   bb.onDispose(() => { health.dispose(); });
@@ -157,10 +145,8 @@ export function setupPlatformLifecycle({
   const moveProvider = createMoveProvider({
     bb,
     db,
-    // Studio's own sessions (Decisions classifier threads, skill reviews, asks) aren't the user's to move.
-    internal: (thread) => isClassifier(thread.title) || !!learning.review(thread.id) || isAsk(thread.id),
-    isAsk,
-    lockedAsks,
+    // Studio's own sessions (Decisions classifier threads, skill reviews) aren't the user's to move.
+    internal: (thread) => isClassifier(thread.title) || !!learning.review(thread.id),
     bots: () => bots.list().map((bot) => ({ id: bot.id, name: bot.name, threadId: bot.threadId, defaultModel: bot.defaultModel ? { providerId: bot.defaultModel.providerId, model: bot.defaultModel.model } : null })),
     botThreads: async (botId) => [...new Set([...bots.chain(botId), ...(await bots.started(botId)).map((thread) => thread.id)])],
     setBotDefault: async (botId, providerId, model) => { await bots.setDefaultModel({ botId, providerId, model }); },
@@ -172,21 +158,10 @@ export function setupPlatformLifecycle({
   });
   bb.onDispose(() => moveProvider.dispose());
 
-  // Phase 2 Model Router: fluent in-place migration on quota depletion (429 / >=95%) and model refusals.
-  const routerMigration = router.attachMigration({
-    moveProvider,
-    shouldSkipThread: (thread) => isClassifier(thread.title) || !!learning.review(thread.id) || isAsk(thread.id),
-  });
-  triggers.every("router-proactive-quota", 60_000, () =>
-    routerMigration.checkRunningThreadsQuota().catch((error) => bb.log.warn(`Model router proactive quota check failed: ${errorText(error)}`)),
-  );
-  bb.onDispose(() => routerMigration.dispose());
-
   return {
     health,
     auth,
     accounts,
-    router,
     forestWeather,
     setup,
     backups,

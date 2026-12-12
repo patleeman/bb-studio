@@ -2,7 +2,6 @@ import { useStudioPageTitle } from "./src/ui/page-bar";
 import { ApprovalCard } from "./src/ui/conversations/ApprovalCard";
 import { registerCodeApp } from "./src/code/register";
 import { registerSettingsApp } from "./src/settings/ui/sections";
-import { registerBringOverLink } from "./src/bring-over/ui/FirstChatLink";
 import { lazy, Suspense, useEffect, useLayoutEffect, type ComponentType } from "react";
 import { StudioWorkspace, WorkspaceBridge } from "./src/ui/Workspace";
 import { forkOnly, hasGlobalWorkbench, registerCommandPalette, registerFirstRun, registerModelPickerGate, registerNewConversation, registerNewTabItems, registerPaletteSearch, registerSidebarSection } from "./src/kit/app/host-sdk";
@@ -17,7 +16,7 @@ import { newTabFields, newTabTitle } from "./src/tab-kinds";
 import { WorkbenchAgentBridge } from "./src/workbench-agent/ui/bridge";
 import { GlobalItemOpener, studioPageItemTab, studioPageTab } from "./src/ui/global-workbench";
 import { registerWorkbenchTabs } from "./src/ui/workbench-tabs";
-import { registerAsk } from "./src/ask/ui/register";
+import { NewBotPicker } from "./src/ui/conversations/NewBotPicker";
 import { PaletteSearchBridge, searchStudioItems } from "./src/ui/palette-search";
 import { OpenedItemsBridge } from "./src/ui/opened-items-bridge";
 import { registerStudioLinkHandler } from "./src/ui/link-handler";
@@ -61,17 +60,15 @@ import { registerLauncherItems } from "./src/launcher/items";
 import { LAUNCHER_WINDOW_ID } from "./src/launcher/shared";
 import { LauncherWindow } from "./src/launcher/ui/Launcher";
 import { StudioCommandPalette } from "./src/launcher/ui/CommandPalette";
-import { ChatOverlay } from "./src/chat/ui/ChatOverlay";
 import { ReloginHost } from "./src/auth/ui/ReloginDialog";
 import { registerAccountsApp } from "./src/accounts/ui/register";
 import { StarHost } from "./src/ui/StarHost";
 import { ItemGestures } from "./src/ui/ItemGestures";
-import { ConversationPage } from "./src/chat/ui/ConversationComposer";
 // bb-studio frontend: the Studio collection, one nav panel whose
 // sub-path filters it to a kind, project leads in
 // the Setup page, and Studio search.
 import { HostRouteBridge, openAppPath, registerWorkspaceProvider, RetainedPanels, retainPanel, StudioBarSlot, usePathname, WORKSPACE_PATH } from "./src/kit/app/index";
-import { BUILTIN_ROUTES, builtinSegment, CHATS_PATH, legacyChatPath, STUDIO_ROOT } from "./src/builtins";
+import { BUILTIN_ROUTES, builtinSegment, STUDIO_ROOT } from "./src/builtins";
 import { MEMORY_SUBPATH, memoryBotFromPath } from "./src/memory/shared";
 import { FEED_SUBPATH, feedBotFromPath } from "./src/feed/ui/route";
 import { SIGNALS_SUBPATH } from "./src/signals/ui/route";
@@ -84,8 +81,6 @@ import { isDrawingId } from "./src/draw/shared";
 import { DrawingDirective } from "./src/draw/ui/drawing-directive";
 import { isDesignId, QUESTIONS_RENDERER } from "./src/design/shared";
 import { DesignCard } from "./src/design/ui/design-card";
-import { isMiniId } from "./src/minis/shared";
-import { MiniCard } from "./src/minis/ui/mini-card";
 import { registerAppCards } from "./src/ui/app-card";
 import { QuestionFormView } from "./src/design/ui/question-form";
 import { APPROVAL_ASK_RENDERER } from "./src/needs-you/renderer";
@@ -106,7 +101,6 @@ import { QuickOpen, toggleQuickOpen } from "./src/ui/QuickOpen";
 import { openCollection, showLibrary, StudioPanel } from "./src/ui/StudioPanel";
 import { HealthFooter, HealthWatch, SETUP_SUBPATH, setHealthFooter } from "./src/ui/health/HealthViews";
 import { SetupPage } from "./src/ui/setup/SetupPage";
-import { HandsFreeComposerButton, HandsFreePill, startHandsFree } from "./src/voice/live/ui/HandsFree";
 import { BOT_SUBPATH } from "./src/ui/bot/BotHome";
 import { BotPanel } from "./src/ui/bot/BotTabs";
 import { BotCacheBanner } from "./src/ui/bot/BotCache";
@@ -179,8 +173,6 @@ const BUILTIN_VIEWS: Record<string, { isId(id: string): boolean; View: Component
   designs: { isId: isDesignId, View: lazy(() => import("./src/design/ui/route")) },
   // A recording's page, and the audio this device kept (`recordings/unsent`).
   recordings: { isId: (id) => isRecordingId(id) || id === UNSENT_PATH, View: lazy(() => import("./src/talk/ui/route")) },
-  // The app's frame loads its own libraries (the shelf); this is the host around it.
-  minis: { isId: isMiniId, View: lazy(() => import("./src/minis/ui/route")) },
 };
 
 /** The thread's Studio tab; its kinds' editors load when an item opens. */
@@ -225,8 +217,6 @@ function StudioRootView({ subPath }: { subPath: string }) {
   // A Bot's + New: BB's new-thread composer on its default model (`new-conversation/<botId>[/<projectId>]`).
   const fresh = newConversationRoute(path);
   if (fresh) return <NewConversationPage botId={fresh.botId} projectId={fresh.projectId} />;
-  // Conversations about items: chats/item/…, chats/choose/…, chats/quote/….
-  if (path === CHATS_PATH || path.startsWith(`${CHATS_PATH}/`)) return <ConversationPage subPath={path.slice(CHATS_PATH.length + 1)} />;
   // A built-in kind: <segment>/<id> is one item; <segment> alone is the
   // library filtered to the kind, like any add-on's kind.
   // Every app type, as `pages` alone lists pages. `apps/<id>` and
@@ -241,14 +231,6 @@ function StudioRootView({ subPath }: { subPath: string }) {
     return <ToWorkspace path={builtin.route.segment} kind={builtin.route.kind} />;
   }
   return <ToWorkspace path={path} />;
-}
-
-/** Sends links to the retired Chat panel (/plugins/studio/chats/…) to Studio's. */
-function LegacyChats() {
-  const pathname = usePathname();
-  const target = legacyChatPath(pathname);
-  useEffect(() => { if (target) openAppPath(target, { replace: true }); }, [target]);
-  return null;
 }
 
 /**
@@ -286,8 +268,6 @@ export default definePluginApp((app) => {
   // Studio's settings sections (src/settings/ui), first so they keep their
   // order after BB's API key fields; and push status on BB's Mobile page.
   registerSettingsApp(app);
-  // The first chat links to Settings → Bring things over from bb while bb is on this Mac (src/bring-over).
-  registerBringOverLink(app);
   hideBbSkills(app.slots);
   hideBbChrome(app.slots);
   registerCodeApp(app);
@@ -321,7 +301,6 @@ export default definePluginApp((app) => {
     registerItemWindows(app.slots, BUILTIN_VIEWS);
     app.slots.experimental_appOverlay({ id: "windows", component: WindowsBridge });
   }
-  app.slots.experimental_appOverlay({ id: "chat", component: ChatOverlay });
   app.slots.experimental_appOverlay({ id: "relogin", component: ReloginHost });
   registerAccountsApp(app);
   registerFirstRun(app.slots, { id: "connect-model", component: ConnectModel });
@@ -339,7 +318,6 @@ export default definePluginApp((app) => {
   app.slots.experimental_appOverlay({ id: "stars", component: StarHost });
   // Right-click and Mod-click on Studio items and threads anywhere on screen.
   app.slots.experimental_appOverlay({ id: "item-gestures", component: ItemGestures });
-  app.slots.experimental_appOverlay({ id: "legacy-chats", component: LegacyChats });
   // Where BB lets a plugin add a section to its sidebar, the Bots list is one
   // and the Studio panel brings its own sidebar; BB's thread list and the
   // user's choice of it are left alone. Elsewhere Studio replaces the list
@@ -400,10 +378,6 @@ export default definePluginApp((app) => {
   app.slots.messageDirective({ id: "work", component: TaskDirective });
   // The Bot's other pages as tabs (Memory, Library, Automations, the Archive) and the New Tab page's "New …" actions (src/tab-kinds.ts).
   registerTabKindTabs(app);
-  // Hands-free voice (src/voice/live/ui): a session is its own thread. Its
-  // composer button is registered below; its pill floats
-  // over every page and thread until End.
-  app.slots.experimental_appOverlay({ id: "handsfree", component: HandsFreePill });
   registerThreadTab(app, { id: SIDE_THREAD_ACTION, title: "Side thread", icon: "MessageSquare", layout: "flush", component: SideThreadPanel, ...OFF_NEW_TAB });
   registerForkFromHere(app.slots, {
     call: async (method, input) => (await post(method, input)) as { threadId: string },
@@ -461,19 +435,11 @@ export default definePluginApp((app) => {
   if (on("page")) {
     app.slots.experimental_appOverlay({ id: "talk-bridge", component: TalkBridge });
   }
-  // The waveform button. BB puts a plugin's composer actions just before its
-  // mic, in registration order (no order or priority field, SDK 0.6.37 or
-  // 0.6.104), so it's Studio's last action: waveform, mic, send. It
-  // starts a session; right-click for its quick settings.
-  app.composer.customize({ id: "handsfree", scopes: ["thread"], actions: [{ id: "handsfree", component: HandsFreeComposerButton }] });
   app.slots.messageDirective({ id: "page", component: whenOn(kinds, "page", PageCard) });
   // Explore (built in, as it was in Pages): the Next row and "along the way" findings.
   registerExploreApp(app);
-  // Apps (built in): `::app{id="…"}`, and the older `::artifact{…}` and
-  // `::mini{…}`, are one card in replies (src/ui/app-card.tsx). A saved app
-  // (art_…) is the artifact card; an interactive one (mini_…) is the mini app
-  // itself, live.
-  registerAppCards(app, { saved: whenOn(kinds, "artifact", ArtifactCard), interactive: whenOn(kinds, "mini", MiniCard) });
+  // Apps (built in): `::app{id="…"}` and `::artifact{…}` cards in replies (src/ui/app-card.tsx).
+  registerAppCards(app, { saved: whenOn(kinds, "artifact", ArtifactCard) });
   // Whiteboards (drawings, built in): the read-only `::drawing{id="…"}` card
   // older replies carry. New replies link the page the whiteboard is in.
   app.slots.messageDirective({ id: "drawing", component: whenOn(kinds, "drawing", DrawingDirective) });
@@ -520,10 +486,9 @@ export default definePluginApp((app) => {
   }
   // The Bot's last conversation, with BB's sidebar unfolded (src/ui/conversations/show-bot.ts).
   if (sidebarSections) app.commands.register({ id: "show-bot", title: "Studio: Show the Bot", defaultShortcut: { key: "0", control: true }, run: () => showBot(async () => (await post("bot_spaces", {})) as { bots: { id: string; mainThreadId: string | null }[]; currentBotId: string | null }, async (input) => (await post("bot_landing", input)) as { threadId: string | null }) });
-  app.commands.register({ id: "handsfree", title: "Studio: Hands-free voice", run: () => startHandsFree() });
   // VS Code-style Studio keyboard shortcuts (⌘/ HUD, ⌘0 focus sidebar, ⌘⌥↑/↓ thread stepping, ⌘⌥H/M/L/A nav, ⌘⌥B/N/E Fluid Thread actions).
   for (const command of studioShortcutCommands()) app.commands.register(command);
   app.slots.experimental_appOverlay({ id: "shortcuts-hud", component: ShortcutsOverlay });
-  // Ask (src/ask/ui): Hand off to thread, /btw in a thread's composer and its tab, ```ask cards.
-  registerAsk(app, { page: hasGlobalWorkbench, post });
+  // Inline Bot destination picker on the New page's composer.
+  app.composer.customize({ id: "new-bot", scopes: ["new-thread"], actions: [{ id: "bot", component: NewBotPicker }] });
 });

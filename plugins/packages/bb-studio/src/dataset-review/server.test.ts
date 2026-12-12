@@ -3,7 +3,6 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { InstantChatLockedError } from "../ask/lock";
 import { MIGRATIONS } from "../migrations";
 import { MAX_HTML_ASSET_BYTES, setupDatasetReview } from "./server";
 
@@ -38,7 +37,6 @@ function createHarness(options: {
   const threadMap = options.threads ?? new Map<string, FakeThread>(
     [...(options.existingThreads ?? new Set(["thr_origin"]))].map((id) => [id, { id }]),
   );
-  const askThreads = options.askThreads ?? new Set<string>();
 
   const host = createFakePluginHost({
     pluginId: "studio",
@@ -56,13 +54,7 @@ function createHarness(options: {
   const db = host.bb.storage.database();
   host.bb.storage.migrate(db, MIGRATIONS);
 
-  const refuseAsk = vi.fn(async (threadId: string, reason: string) => {
-    if (askThreads.has(threadId)) {
-      throw new InstantChatLockedError(`Locked Instant chat: ${reason}`);
-    }
-  });
-
-  const api = setupDatasetReview({ bb: host.bb, db, refuseAsk });
+  const api = setupDatasetReview({ bb: host.bb, db });
   const tools = (host.harness.registrations as unknown as {
     agentTools: Array<{ name: string; execute: (input: unknown, ctx: { threadId?: string }) => Promise<string> }>;
   }).agentTools;
@@ -73,7 +65,7 @@ function createHarness(options: {
   }).httpRoutes;
   const assetRoute = routes.find((r) => r.method === "GET" && r.path === "/dataset-review/asset")!;
 
-  return { host, db, api, tool, assetRoute, sendMock, refuseAsk };
+  return { host, db, api, tool, assetRoute, sendMock };
 }
 
 describe("dataset-review server", () => {
@@ -192,11 +184,6 @@ describe("dataset-review server", () => {
       comment: "Wrong tool output",
       stepComments: [{ stepIndex: 0, text: "Ignored exit code", createdAt: 2000 }],
     });
-
-    // Refuses locked Ask thread
-    await expect(
-      api.rpc["datasetReview.sendFeedback"]({ reviewId: created.reviewId, threadId: "thr_ask" }),
-    ).rejects.toBeInstanceOf(InstantChatLockedError);
 
     // Refuses missing thread
     await expect(

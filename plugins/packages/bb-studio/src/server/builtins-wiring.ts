@@ -1,6 +1,5 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { registerArtifacts } from "../artifacts/server";
-import { displayTitle as artifactTitle, versionType as artifactVersionType } from "../artifacts/server/store";
 import type { Bots } from "../bot/bot";
 import type { ChangeLog } from "../changes";
 import { registerCode } from "../code/server";
@@ -16,7 +15,6 @@ import { STUDIO_PLUGIN_ID } from "../kit/contract";
 import { hostApproval } from "../kit/host-approval";
 import { indexItem } from "../kit/server/studio-index";
 import { MIGRATIONS } from "../migrations";
-import { registerMinis } from "../minis/server";
 import { registerPages } from "../pages/server";
 import { refreshProviderFamilies } from "../provider-family";
 import { importReactionsSettings } from "../reactions/server";
@@ -77,28 +75,6 @@ export async function setupBuiltins({
   bb.onDispose(() => drawings.dispose());
   const designs = registerDesign(bb, db, services, notifyBuiltin);
   bb.onDispose(() => designs.dispose());
-  // Mini apps' `playground.bb.studio.list` reads the collection through the hub, made below.
-  const minis = registerMinis(bb, db, services, notifyBuiltin, {
-    appCards: () => appCards,
-    artifactSource: (id) => {
-      const artifact = artifacts.store.get(id);
-      if (!artifact) return null;
-      if (artifactVersionType(artifact.version) !== "html") throw new Error("Only an HTML artifact can become a mini app.");
-      const bytes = artifacts.store.bytes(artifact.version.sha256);
-      if (!bytes) return null;
-      return { title: artifactTitle(artifact), html: bytes.toString("utf8"), state: artifacts.liveState(id), projectId: artifact.project_id };
-    },
-    studioList: async ({ query, kind, limit }) => {
-      const { items } = await hub.overview();
-      const needle = query?.trim().toLowerCase() ?? "";
-      return items
-        .filter((item) => !item.archived && (!kind || item.kind === kind) && (!needle || item.title.toLowerCase().includes(needle)))
-        .sort((a, b) => b.updatedAt - a.updatedAt)
-        .slice(0, limit)
-        .map((item) => ({ id: `${item.pluginId}:${item.id}`, kind: item.kind, title: item.title, href: item.href ?? null, updatedAt: item.updatedAt ?? null }));
-    },
-  });
-  bb.onDispose(() => minis.dispose());
   // Studio's settings (src/settings): BB draws only the API keys; everything
   // else is in Studio's own storage, shown in Studio's grouped sections. On the
   // first load after the move, the old values migrate once. `settings` merges
@@ -199,7 +175,6 @@ export async function setupBuiltins({
     { pluginId: "excalidraw", name: "Whiteboards", handlers: drawings.provider },
     { pluginId: "design", name: "Designs", handlers: designs.provider },
     { pluginId: "talk", name: "Recordings", handlers: recordings.provider },
-    { pluginId: "minis", name: "Mini apps", handlers: minis.provider },
   ], {
     builtinOn: (pluginId) => builtinOn(kindSettings.current, pluginId),
     route: (providers) => routeProviders(providers, kindSettings.current),
@@ -221,7 +196,6 @@ export async function setupBuiltins({
     artifacts,
     drawings,
     designs,
-    minis,
     settings,
     studioSettings,
     getSettingValues: () => settingValues,

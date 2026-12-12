@@ -13,11 +13,7 @@
 // - Studio keeps the sidebar's tabs, one per opened item (src/tabs.ts).
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { registerGroupTool } from "./src/bot/page-state";
-import type { SearchHit } from "./src/search-index";
 import { installToolBook, setupAgentConfig } from "./src/server/agent-config";
-import { AskStore } from "./src/ask/store";
-import { askLock } from "./src/ask/lock";
-import { isAskSession, setupAsk } from "./src/server/ask-wiring";
 import { setupBotCare } from "./src/server/bot-care";
 import { setupBotThreadExtras, setupBotThreads } from "./src/server/bot-threads-wiring";
 import { registerBotTools } from "./src/server/bot-tools";
@@ -39,13 +35,11 @@ import { bootstrapStorage } from "./src/server/storage-bootstrap";
 import { setupMainPush } from "./src/server/main-push-wiring";
 import { setupAreas, setupTasks } from "./src/server/tasks-areas";
 import { createViewHelpers } from "./src/server/view-helpers";
-import { setupVoiceLive } from "./src/server/voice-live";
 import { setupMessageReactions } from "./src/reactions/badges-server";
 import { registerImageGenTool } from "./src/image-gen";
 import { registerBotTellTools } from "./src/bot/tell-tools";
 import { setupDatasetReview } from "./src/dataset-review/server";
 import { registerWindowRelay } from "./src/windows/server";
-import type { ModelRouterService } from "./src/router/service";
 
 export default async function plugin(bb: BbPluginApi) {
   // 1. Storage, migrations, indexes, trigger engine, scheduler, and services --
@@ -53,19 +47,11 @@ export default async function plugin(bb: BbPluginApi) {
     db, changes, notifyBuiltin, onStudioChangedReady, itemIndex,
     triggers, scheduler, services, recordActivity, isDisposed, markDisposed,
   } = await bootstrapStorage(bb);
-  // Ask v1 (src/ask/): quick questions in hidden threads. Made first so every list below leaves asks out from the first event.
-  const asks = new AskStore(db);
-  // Studio's paths that change a thread they're given refuse an Instant chat (src/ask/lock.ts); only Ask's Hand off acts on one.
-  const askGuard = askLock(asks, () => bb.sdk as never);
-  const refuseAsk = askGuard.refuse;
 
   // 2. ToolBook wrapper, built-in kinds, and agent configuration --------------
   const { toolBook, familyDeps, setTypeIsOn, setMergedRegistration } = installToolBook(bb, db);
 
   let runnerDispatch: (context: { thread: { id: string } }) => Promise<{ action: "reject"; message: string } | null> = async () => null;
-  let voiceSearch: ((query: string, limit: number) => SearchHit[]) | null = null;
-  let routerService: ModelRouterService | null = null;
-  let askWiring: ReturnType<typeof setupAsk> | null = null;
   let recentReactionsContext: ((threadId: string) => string | null) | null = null;
 
   const builtins = await setupBuiltins({
@@ -92,7 +78,6 @@ export default async function plugin(bb: BbPluginApi) {
     getBots: () => botsCore.bots,
     getRunners: () => runnersWiring.runners,
     getMemoryService: () => botCare.memoryService,
-    isAskSession: (threadId, pluginMetadata, thread) => isAskSession(asks, threadId, pluginMetadata, thread),
   });
 
   // 3. Hub wiring (tags, stars, tabs, search index, thread links) -------------
@@ -102,7 +87,6 @@ export default async function plugin(bb: BbPluginApi) {
 
   // 4. Bots, tasks, runners, automations, areas, recovery & care --------------
   const botsCore = setupBotsCore({
-    refuseAsk,
     bb, db, scheduler, pages: builtins.pages, tagsChanged: hubWiring.tagsChanged,
     getLearning: () => botCare.learning,
     getSideThreads: () => botCare.sideThreads,
@@ -110,7 +94,6 @@ export default async function plugin(bb: BbPluginApi) {
     getBotThreads: () => botThreadsWiring.botThreads,
     getRunners: () => runnersWiring.runners,
     getAutomations: () => runnersWiring.automations,
-    getAskProfiles: () => askWiring?.profiles ?? null,
   });
 
   const tasksWiring = setupTasks({
@@ -121,7 +104,6 @@ export default async function plugin(bb: BbPluginApi) {
   });
 
   const runnersWiring = setupRunnersAndAutomations({
-    refuseAsk,
     bb, db, bots: botsCore.bots, projectLeads: botsCore.projectLeads,
     scheduler, triggers, hostEvents: hubWiring.hostEvents, importedAt: botsCore.importedAt,
     tagsChanged: hubWiring.tagsChanged, automationsChanged: tasksWiring.automationsChanged,
@@ -131,14 +113,9 @@ export default async function plugin(bb: BbPluginApi) {
     getResumeSweep: () => botCare.resumeSweep,
     getThreadResumeSweep: () => botCare.threadResumeSweep,
     getMaintenance: () => botCare.maintenance,
-    getRouter: () => routerService,
   });
 
-  // An ask (src/ask/) is the user's quick question to their Bot: for the Bot's
-  // own tools (schedules, skills, history, profile, feed, areas) it counts as
-  // one of the Bot's conversations, as a normal conversation would.
-  const askBot = (threadId: string | null | undefined): string | null => (threadId && asks.hidden(threadId) ? botThreadsWiring.botThreads.botOrCurrent(undefined) : null);
-  const conversationBot = (threadId: string | null | undefined): string | null => botThreadsWiring.botThreads.store.conversationBot(threadId) ?? askBot(threadId);
+  const conversationBot = (threadId: string | null | undefined): string | null => botThreadsWiring.botThreads.store.conversationBot(threadId);
 
   const areasWiring = setupAreas({
     bb, db, bots: botsCore.bots, runners: runnersWiring.runners, automations: runnersWiring.automations,
@@ -151,7 +128,6 @@ export default async function plugin(bb: BbPluginApi) {
   });
 
   const botCare = setupBotCare({
-    refuseAsk,
     bb, db, bots: botsCore.bots, projectLeads: botsCore.projectLeads,
     runners: runnersWiring.runners, automations: runnersWiring.automations, ownedThreads: runnersWiring.ownedThreads,
     scheduler, triggers, hostEvents: hubWiring.hostEvents, tagsChanged: hubWiring.tagsChanged, isDisposed,
@@ -160,17 +136,14 @@ export default async function plugin(bb: BbPluginApi) {
     getMoveHandoffs: () => botThreadsWiring.moveHandoffs,
   });
 
-  // 5. Bot threads, push notifications, finish & trash ------------------------
+  // 5. Bot threads, push notifications & finish -------------------------------
   const botThreadsWiring = setupBotThreads({
-    refuseAsk,
     bb, db, bots: botsCore.bots, botSignal: botsCore.botSignal, projectLeads: botsCore.projectLeads,
     runners: runnersWiring.runners, sideThreads: botCare.sideThreads, ownedThreads: runnersWiring.ownedThreads,
     learning: botCare.learning, scheduler, settings: builtins.settings,
     threadWorkspace: builtins.threadWorkspace, itemIndex, kindSettings: builtins.kindSettings,
     recordings: builtins.recordings, services, stars: hubWiring.stars, artifacts: builtins.artifacts,
     isDisposed, getActing: () => acting,
-    asks,
-    getRouter: () => routerService,
   });
 
   // When Needs you last pushed about each conversation: its reply push stays quiet for a few minutes after it.
@@ -190,32 +163,31 @@ export default async function plugin(bb: BbPluginApi) {
     runners: runnersWiring.runners, automations: runnersWiring.automations,
     maintenance: botCare.maintenance, learning: botCare.learning, warmer: botCare.warmer,
     triggers, hostEvents: hubWiring.hostEvents, isDisposed, getActing: () => acting,
-    asks,
   });
 
   // 6. Collection, sidebar, and New Tab view helpers --------------------------
   const views = createViewHelpers({
     bb, db, hub: builtins.hub, tabs: hubWiring.tabs, stars: hubWiring.stars,
     bots: botsCore.bots, botThreads: botThreadsWiring.botThreads, automations: runnersWiring.automations,
-    scheduler, loops: tasksWiring.loops, artifacts: builtins.artifacts,
+    scheduler, artifacts: builtins.artifacts,
     searchIndex: hubWiring.searchIndex, threadTitles: hubWiring.threadTitles,
     importedAt: botsCore.importedAt, tagsChanged: hubWiring.tagsChanged,
   });
 
   // 7. Studio RPCs ------------------------------------------------------------
-  const datasetReview = setupDatasetReview({ bb, db, refuseAsk, deferTool: true });
+  const datasetReview = setupDatasetReview({ bb, db, deferTool: true });
   registerStudioRpc({
     bb, hub: builtins.hub, searchIndex: hubWiring.searchIndex, tags: hubWiring.tags,
     stars: hubWiring.stars, tabs: hubWiring.tabs, changes, itemIndex, workspace: hubWiring.workspace,
     services, providerComments: hubWiring.providerComments, projectLeads: botsCore.projectLeads,
     bots: botsCore.bots, botThreads: botThreadsWiring.botThreads, mainMoves: botThreadsWiring.mainMoves, botFinish: botThreadExtras.botFinish,
-    botTrash: botThreadExtras.botTrash, nudges: botCare.nudges, ownedThreads: runnersWiring.ownedThreads,
+    nudges: botCare.nudges, ownedThreads: runnersWiring.ownedThreads,
     sideThreads: botCare.sideThreads, themes: botsCore.themes, themeService: botsCore.themeService,
     themeGpu: botsCore.themeGpu, presenceService: botsCore.presenceService, presenceChecks: botsCore.presenceChecks,
     maintenance: botCare.maintenance, pageState: botThreadExtras.pageState, warmer: botCare.warmer,
     onboarding: botThreadExtras.onboarding, learning: botCare.learning, automations: runnersWiring.automations,
     runners: runnersWiring.runners, newTabSources: views.newTabSources, newTabSearchSources: views.newTabSearchSources,
-    getVoiceSearch: () => voiceSearch, overview: hubWiring.overview, contentSearch: hubWiring.contentSearch,
+    overview: hubWiring.overview, contentSearch: hubWiring.contentSearch,
     deleteItems: hubWiring.deleteItems, tagsChanged: hubWiring.tagsChanged, tabsChanged: hubWiring.tabsChanged,
     starredItems: views.starredItems, automationTableFor: views.automationTableFor,
     learnerId: botThreadExtras.learnerId, pageBotId: botThreadExtras.pageBotId, pageStateView: botThreadExtras.pageStateView,
@@ -226,7 +198,7 @@ export default async function plugin(bb: BbPluginApi) {
     datasetReview: datasetReview.rpc,
   });
 
-  // 8. Agent tools & hands-free voice -----------------------------------------
+  // 8. Agent tools ------------------------------------------------------------
   const { listItems, formatList } = registerListTools({
     bb, bots: botsCore.bots, projectLeads: botsCore.projectLeads,
     conversationBot,
@@ -237,16 +209,9 @@ export default async function plugin(bb: BbPluginApi) {
     bb, bots: botsCore.bots, runners: runnersWiring.runners,
     themeService: botsCore.themeService, presenceService: botsCore.presenceService,
     getThreadRecord: (threadId) => botThreadsWiring.botThreads.store.get(threadId),
-    themeBot: botsCore.themeBot, askBot,
+    themeBot: botsCore.themeBot,
   });
 
-  ({ voiceSearch } = setupVoiceLive({
-    bb, db, bots: botsCore.bots, pages: builtins.pages, projectLeads: botsCore.projectLeads,
-    runners: runnersWiring.runners, automations: runnersWiring.automations, ownedThreads: runnersWiring.ownedThreads,
-    getSettingValues: builtins.getSettingValues,
-    saveSettings: async (values) => { builtins.setSettingValues(await builtins.settings.experimental_set(values)); },
-    botPushIds: botCare.botPushIds,
-  }));
   registerWindowRelay(bb);
   registerGroupTool(bb, {
     state: botThreadExtras.pageState,
@@ -278,23 +243,22 @@ export default async function plugin(bb: BbPluginApi) {
   });
 
   // 9. Health, auth, accounts, platform RPCs, scheduler startup, CLI & merge --
-  const { health, auth, accounts, router, forestWeather, setup, backups, moveProvider } = setupPlatformLifecycle({
+  const { health, auth, accounts, forestWeather, setup, backups, moveProvider } = setupPlatformLifecycle({
     bb, db, changes, itemIndex, searchIndex: hubWiring.searchIndex, kindSettings: builtins.kindSettings,
     refreshRoutes: builtins.refreshRoutes, reactionsImport: builtins.reactionsImport,
     pages: builtins.pages, artifacts: builtins.artifacts, drawings: builtins.drawings, designs: builtins.designs,
-    recordings: builtins.recordings, minis: builtins.minis, decisions: builtins.decisions,
+    recordings: builtins.recordings, decisions: builtins.decisions,
     triggers, scheduler, bots: botsCore.bots, projectLeads: botsCore.projectLeads,
     automations: runnersWiring.automations, learning: botCare.learning,
-    moveHandoffs: botThreadsWiring.moveHandoffs, isClassifier: agentConfig.isClassifier, isAsk: (threadId) => asks.hidden(threadId), lockedAsks: (threadIds) => askGuard.lockedOf(threadIds),
+    moveHandoffs: botThreadsWiring.moveHandoffs, isClassifier: agentConfig.isClassifier,
     tagsChanged: hubWiring.tagsChanged, leadsReady: botThreadExtras.leadsReady, isDisposed,
   });
-  routerService = router.service;
 
   registerStudioCli({
     bb, hub: builtins.hub, moveProvider, toolDelivery: agentConfig.toolDelivery,
-    studioSettings: builtins.studioSettings, decisions: builtins.decisions, auth, accounts, router,
+    studioSettings: builtins.studioSettings, decisions: builtins.decisions, auth, accounts,
     artifacts: builtins.artifacts, drawings: builtins.drawings, designs: builtins.designs,
-    minis: builtins.minis, recordings: builtins.recordings, presenceService: botsCore.presenceService,
+    recordings: builtins.recordings, presenceService: botsCore.presenceService,
     themeService: botsCore.themeService, forestWeather,
     explore: builtins.explore, pages: builtins.pages, health, setup, backups,
     searchIndex: hubWiring.searchIndex, selfBot, themeBot: botsCore.themeBot,
@@ -332,7 +296,6 @@ export default async function plugin(bb: BbPluginApi) {
   });
   botThreadsWiring.attachSignals(signalsWiring.signals);
 
-  askWiring = setupAsk({ bb, asks, bots: botsCore.bots, getBotThreads: () => botThreadsWiring.botThreads, moveHandoffs: botThreadsWiring.moveHandoffs, router: router.service });
   ({ recentReactionsContext } = setupMessageReactions({
     bb,
     db,
@@ -342,14 +305,11 @@ export default async function plugin(bb: BbPluginApi) {
   registerImageGenTool(bb, {
     artifacts: builtins.artifacts,
     getSettings: builtins.getSettingValues,
-    isAskThread: (threadId) => asks.hidden(threadId),
   });
   registerBotTellTools({
     bb,
     bots: botsCore.bots,
     callerBotId: selfBot,
-    isAskCaller: (threadId) => askGuard.locked(threadId),
-    refuseAsk,
   });
   datasetReview.registerTool();
 

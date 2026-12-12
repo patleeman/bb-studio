@@ -70,8 +70,7 @@ export function setupNeedsYou({ bb, db, bots, botThreads, feed, onNeedsYouChange
   const needsYou = new NeedsYouMarks({
     asks: () => readAsks({
       bots: () => bots.list().map((bot) => ({ id: bot.id, mainThreadId: bot.threadId ?? null })),
-      // An ask (src/ask/) never raises needs-you: it is answered in its own view.
-      threadsOf: (botId) => store.listed(botId).filter((rec) => !botThreads.isAsk(rec.threadId)),
+      threadsOf: (botId) => store.listed(botId),
       record: (threadId) => store.get(threadId),
       marks: () => store.needsYouFlags(),
       facts: (threadIds) => store.facts(threadIds, { strict: true }),

@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { trigger } from "../loops/contract";
+import { trigger } from "./loop-compat";
 import { WORK_KINDS } from "../work/shared";
 
 export const TASK_STATES = ["todo", "in_progress", "waiting", "done", "dropped", "failed"] as const;

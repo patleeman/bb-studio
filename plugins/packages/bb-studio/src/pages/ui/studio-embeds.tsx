@@ -2,7 +2,7 @@
 // artifact its content, a recording its player and
 // transcript, and the rest a card. Each opens the
 // item in its own add-on.
-import { lazy, Suspense, useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { studioItemProps, wantsAlternate } from "../../kit/app/index";
 import { Icon } from "../../kit/ui/index";
 import { cn } from "../../kit/ui/index";
@@ -13,9 +13,6 @@ import { usePagesUi, type ArtifactView } from "./context";
 import { RecordingBody } from "./live-embeds";
 import { Whiteboard } from "./whiteboard";
 import { useExpandWhiteboard } from "./whiteboard-expand";
-
-// A mini app brings its own frame host; it loads when a page first shows one.
-const MiniEmbed = lazy(() => import("../../minis/ui/mini-view").then((module) => ({ default: module.MiniEmbed })));
 
 export function useStudioItems(enabled = true): StudioEmbedItem[] | null {
   const ui = usePagesUi();
@@ -133,14 +130,6 @@ function ItemBody({ item, height, onResize, onOpen }: { item: StudioEmbedItem; o
   if (item.pluginId === STUDIO_EMBEDS.recording.pluginId) return <RecordingBody id={item.id} />;
   // A whiteboard: its picture, a pen to add to it, and a handle to resize it in this page.
   if (item.pluginId === STUDIO_EMBEDS.drawing.pluginId) return <Whiteboard id={item.id} height={height} onResize={onResize} onOpen={onOpen ?? (() => ui.openPath(item.href))} />;
-  // A mini app runs in place, sharing its data with every other place it shows.
-  if (item.pluginId === STUDIO_EMBEDS.mini.pluginId) {
-    return (
-      <div className="border-t border-border">
-        <Suspense fallback={<div className="h-24" />}><MiniEmbed miniId={item.id} threadId={null} chrome={false} /></Suspense>
-      </div>
-    );
-  }
   if (item.thumbnailUrl && !failed) {
     return (
       <button type="button" className="block w-full cursor-pointer border-t border-border bg-background" onClick={(event) => ui.openPath(item.href, { alternate: wantsAlternate(event) })}>

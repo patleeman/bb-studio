@@ -17,7 +17,7 @@ vi.mock("../live", () => ({
 }));
 vi.mock("../thread-header", () => ({ useThreadLookup: () => new Map() }));
 vi.mock("../../kit/app/index", () => ({ Icon: () => null }));
-vi.mock("../../kit/ui/index", async () => (await import("../../loops/ui/test-kit")).kitUi);
+vi.mock("../../kit/ui/index", async () => (await import("../../test/ui-test-kit")).kitUi);
 
 import { FinishedCard, isFinished } from "./finish";
 

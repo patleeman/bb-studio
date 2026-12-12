@@ -1,6 +1,5 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
-import { InstantChatLockedError, type RefuseAsk } from "../ask/lock";
 import type { BotView } from "../contract";
 import { errorMessage } from "../kit/format";
 import type { Bots } from "./bot";
@@ -33,10 +32,6 @@ export interface BotTellToolsDeps {
   bots: Pick<Bots, "list">;
   /** Resolves the caller's own Bot ID (used to mark the caller in `bots_list`). */
   callerBotId: (threadId: string | undefined) => Promise<string | undefined> | string | undefined;
-  /** Returns true when the caller thread is a read-only Ask/Instant chat. */
-  isAskCaller: (threadId: string) => Promise<boolean> | boolean;
-  /** Throws InstantChatLockedError when the target thread is a locked Instant chat. */
-  refuseAsk: RefuseAsk;
 }
 
 function formatRole(role: string | null | undefined): string {
@@ -124,8 +119,6 @@ export function registerBotTellTools({
   bb,
   bots,
   callerBotId,
-  isAskCaller,
-  refuseAsk,
 }: BotTellToolsDeps) {
   bb.agents.registerTool({
     name: "bots_list",
@@ -150,10 +143,6 @@ export function registerBotTellTools({
         return "Refused: missing caller thread context.";
       }
 
-      if (await isAskCaller(ctx.threadId)) {
-        return "Refused: read-only Instant chats cannot send messages to other Bots.";
-      }
-
       const resolved = resolveTarget(to, bots.list({ includeArchived: true }));
       if (!resolved.ok) return resolved.error;
 
@@ -169,12 +158,6 @@ export function registerBotTellTools({
         return "Refused: cannot send a message to your own thread.";
       }
 
-      try {
-        await refuseAsk(resolved.threadId, "it cannot receive bot messages");
-      } catch (error) {
-        if (error instanceof InstantChatLockedError) return error.message;
-        throw error;
-      }
 
       try {
         await bb.sdk.threads.send({

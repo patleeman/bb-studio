@@ -61,7 +61,7 @@ vi.mock("../bot/BotAvatar", () => ({ ProviderLogo: ({ provider }: { provider: { 
 
 import { BOT_REORDER_DRAG_TYPE, BotSidebarPanel, shortMachineName } from "./BotSidebarPanel";
 import { toast } from "sonner";
-import { newRequest } from "../../ask/ui/new-page";
+import { newRequest } from "./new-page";
 import { defaultAppearance } from "../../theme/appearance";
 import { NORD } from "../../theme/builtin/classic";
 import { GRID } from "../../theme/builtin/grid";
@@ -203,7 +203,7 @@ it("opens a row in the main view, and the New row opens New for this Bot in its 
   const before = newRequest();
   await act(async () => { $('[data-testid="space-page-new"]')!.click(); });
   // A fresh request for the default profile: New resets to it even when it's already open.
-  expect(newRequest()).toEqual({ profileId: null, botId: null, n: before.n + 1 });
+  expect(newRequest()).toEqual({ botId: null, n: before.n + 1 });
   expect(state.call).toHaveBeenCalledWith("bot_focus", { botId: "cos" });
   expect(state.navigate.toPluginPanel).toHaveBeenCalledWith("studio", { subPath: "new-conversation/cos/proj_personal" });
   expect(state.navigate.toCompose).not.toHaveBeenCalled();
@@ -929,7 +929,7 @@ describe("Unified All-Bots Sidebar", () => {
 
     const before = newRequest();
     await act(async () => { $('[data-testid="bot-group"][data-bot-id="cos"] [data-testid="bot-group-new"]')!.click(); });
-    expect(newRequest()).toEqual({ profileId: null, botId: "cos", n: before.n + 1 });
+    expect(newRequest()).toEqual({ botId: "cos", n: before.n + 1 });
     expect(state.navigate.toPluginPanel).toHaveBeenLastCalledWith("studio", { subPath: "new-conversation/cos/proj_personal" });
   });
 

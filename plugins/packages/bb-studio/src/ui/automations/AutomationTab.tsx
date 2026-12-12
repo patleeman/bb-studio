@@ -5,7 +5,7 @@ import { parseAutomationRefId, type AutomationTableRow } from "../../automation-
 import { NotFoundTab } from "../../links/NotFoundTab";
 import { linkFor } from "../../links/router";
 import type { BotAutomationView } from "../../contract";
-import { CARD_GHOST } from "../../loops/ui/LoopMenus";
+import { CARD_GHOST } from "../../tasks/ui/LoopMenus";
 import { AutomationActions, instructionLabel, RecentRuns, useAutomationEditor, useAutomations } from "../bot/Automations";
 import { useOpenThread } from "../bot/workspace";
 import { BotItemDetail, BotItemError, type BotPageFact } from "../bot-page/BotItemDetail";

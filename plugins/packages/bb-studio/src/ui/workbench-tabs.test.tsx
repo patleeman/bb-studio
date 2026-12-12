@@ -61,24 +61,13 @@ it("lists Bots in their own section as cards, apart from threads and items", asy
   expect(picked).toEqual([{ tabId: "bot", params: { botId: "bot_main" }, title: "Chief of Staff" }]);
 });
 
-it("registers the new-thread-about-an-item tab for a thread's workbench, and for the Studio page's where it has one", () => {
-  const tabs = (page: boolean) => {
-    const registered: string[] = [];
-    registerWorkbenchTabs({ slots: { experimental_tab: (tab) => { if (tab.id === "item-thread") registered.push(tab.context.kind); } } }, { page });
-    return registered;
-  };
-  expect(tabs(false)).toEqual(["thread"]);
-  expect(tabs(true)).toEqual(["thread", "nav-panel"]);
-});
-
 it("leaves the workbench's + to BB: no tab takes over the new tab page, and only Thread is listed on it", () => {
   const registered: { id: string; kind: string; newTab: boolean; listed: unknown }[] = [];
   registerWorkbenchTabs({ slots: { experimental_tab: (tab) => { registered.push({ id: tab.id, kind: tab.context.kind, newTab: "experimental_newTab" in tab, listed: (tab as { experimental_showInNewTab?: unknown }).experimental_showInNewTab }); } } }, { page: true });
-  expect([...new Set(registered.map((tab) => tab.id))]).toEqual(["thread", "bot", "item-thread"]);
+  expect([...new Set(registered.map((tab) => tab.id))]).toEqual(["thread", "bot"]);
   expect(registered.some((tab) => tab.newTab)).toBe(false);
   expect(registered.map(({ id, kind, listed }) => [id, kind, listed])).toEqual([
     ["thread", "thread", undefined], ["thread", "nav-panel", undefined],
     ["bot", "thread", false], ["bot", "nav-panel", false],
-    ["item-thread", "thread", false], ["item-thread", "nav-panel", false],
   ]);
 });

@@ -38,8 +38,8 @@ vi.mock("./task-views", () => ({
     return { data: missing ? null : state.views[id] ?? null, missing, error: missing ? null : error, loading: false, refresh: () => {} };
   },
 }));
-vi.mock("../../kit/ui/index", async () => (await import("../../loops/ui/test-kit")).kitUi);
-vi.mock("../../kit/app/index", async () => ({ ...(await import("../../loops/ui/test-kit")).kitUi, remember: (_key: string, value: unknown) => value, openAppPath: vi.fn() }));
+vi.mock("../../kit/ui/index", async () => (await import("../../test/ui-test-kit")).kitUi);
+vi.mock("../../kit/app/index", async () => ({ ...(await import("../../test/ui-test-kit")).kitUi, remember: (_key: string, value: unknown) => value, openAppPath: vi.fn() }));
 vi.mock("../../kit/app/directive-card", () => ({ remember: (_key: string, value: unknown) => value }));
 
 const { TaskDirective } = await import("./TaskCard");

@@ -6,15 +6,14 @@
 // Bot are ordinary entries there, and opened from it (no params yet) they
 // show the picker.
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { experimental_useAppPanel, experimental_useSidebarThreads, ThreadChat, useBbNavigate, useRpc, type ExperimentalPanelController, type ExperimentalTabRegistration, type JsonValue } from "@get-bb/plugin-sdk/app";
+import { experimental_useAppPanel, experimental_useSidebarThreads, ThreadChat, useRpc, type ExperimentalPanelController, type ExperimentalTabRegistration, type JsonValue } from "@get-bb/plugin-sdk/app";
 import type { rpcContract } from "../contract";
 import { noteOpened } from "./opened-items";
 import { searchEscape } from "../kit/ui/search-escape";
 import { ItemRow, RowNote } from "./item-row";
 import { compactAge } from "./bot/ThreadsSection";
 import { OFF_NEW_TAB, openThreadTab, threadTab } from "../kit/app/thread-panel";
-import { ITEM_THREAD_TAB, openPageTab, pageTab, THREAD_TAB } from "../kit/app/workbench";
-import { ItemThreadTab } from "../chat/ui/ConversationComposer";
+import { openPageTab, pageTab, THREAD_TAB } from "../kit/app/workbench";
 import { BotFace } from "../presence/ui/BotFace";
 import { botProvider } from "./bot/BotAvatar";
 import { useLive } from "./live";
@@ -23,7 +22,7 @@ import { itemParams, STUDIO_TAB, tabKind } from "./studio-tab/model";
 import { BOT_TAB_ICON } from "./bot/bot-tab-icon";
 import { newTabFields, newTabTitle } from "../tab-kinds";
 
-export { ITEM_THREAD_TAB, THREAD_TAB };
+export { THREAD_TAB };
 export const BOT_TAB = "bot";
 
 interface Hit { ref: { pluginId: string; id: string }; kind: string; title: string; href: string; projectId?: string | null; updatedAt?: number }
@@ -173,23 +172,6 @@ function PagePicker() {
 }
 
 /**
- * A new thread about an item (the item header's new-thread button): its
- * composer, then the thread itself in the same place once the first message
- * is sent. If the workbench declines the thread's tab, it opens in the main view.
- */
-function itemThreadTab(open: (panel: ExperimentalPanelController, target: WorkbenchTarget) => boolean) {
-  return function ItemThreadWorkbenchTab({ params }: { params: JsonValue | null }) {
-    const panel = experimental_useAppPanel();
-    const navigate = useBbNavigate();
-    return <ItemThreadTab params={params} onStarted={(threadId, title) => {
-      const own = panel.getTabs().selectedKey;
-      if (!open(panel, { tabId: THREAD_TAB, params: { threadId }, title })) { navigate.toThread(threadId); return; }
-      if (own) panel.closeTab(own);
-    }} />;
-  };
-}
-
-/**
  * Registers the thread tab, the Bot tab and the picker for a thread's
  * workbench, and for the Studio page's too where the workbench has a Global
  * section (`page`).
@@ -211,7 +193,4 @@ export function registerWorkbenchTabs(app: { slots: { experimental_tab(registrat
     app.slots.experimental_tab({ ...threadTab(tab.id), ...common, component: orPicker(tab.view, ThreadPicker) });
     if (options.page) app.slots.experimental_tab({ ...pageTab(tab.id), ...common, component: orPicker(tab.view, PagePicker) });
   }
-  const itemThread = { title: "New thread", icon: "MessageSquarePlus", layout: "flush" as const, ...OFF_NEW_TAB };
-  app.slots.experimental_tab({ ...threadTab(ITEM_THREAD_TAB), ...itemThread, component: itemThreadTab((panel, target) => openThreadTab(panel, { actionId: target.tabId, params: target.params, title: target.title })) });
-  if (options.page) app.slots.experimental_tab({ ...pageTab(ITEM_THREAD_TAB), ...itemThread, component: itemThreadTab(openPageTab) });
 }

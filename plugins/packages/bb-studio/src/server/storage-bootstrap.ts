@@ -1,6 +1,5 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { ChangeLog } from "../changes";
-import { registerChat } from "../chat/server";
 import { errorText } from "../hub";
 import { ItemIndex } from "../item-index";
 import { STUDIO_REALTIME_CHANNEL } from "../kit/contract";
@@ -36,7 +35,6 @@ export async function bootstrapStorage(bb: BbPluginApi) {
   }).catch((error) => bb.log.warn(`BB Studio data from bb could not be applied; this install's data is unchanged: ${errorText(error)}`));
 
   registerQuietTurnClassifier(bb);
-  await registerChat(bb);
 
   const changes = new ChangeLog();
   // Built-ins can publish while registration awaits settings. Flush once the hub is ready.

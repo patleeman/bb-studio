@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { defineRpcContract } from "@get-bb/plugin-sdk";
-import { hold, ownerInfo } from "../loops/contract";
+import { hold, ownerInfo } from "./loop-compat";
 import { task, taskEvent } from "./contract";
 import { TASKS_GET_MANY_MAX } from "./limits";
 

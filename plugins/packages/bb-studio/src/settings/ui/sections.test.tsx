@@ -67,12 +67,11 @@ beforeEach(() => {
 afterEach(() => { act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 describe("Studio's settings sections", () => {
-  it("registers Voice, Recordings, Agent replies, Threads, Profiles, Smart Queue model and Advanced in order, then Skill registry, Phone notifications, API keys, Agent context and Bring things over from bb last", () => {
-    expect(order).toEqual(["settings-voice", "settings-recordings", "settings-replies", "settings-threads", "settings-profiles", "settings-model-router", "settings-jev", "settings-images", "settings-advanced", "skills-registry", "mobile-push", "api-keys", "agent-context", "bring-over"]);
+  it("registers Voice, Recordings, Agent replies, Threads, Smart Queue model, Images and Advanced in order, then Skill registry, Phone notifications, API keys and Agent context last", () => {
+    expect(order).toEqual(["settings-voice", "settings-recordings", "settings-replies", "settings-threads", "settings-jev", "settings-images", "settings-advanced", "skills-registry", "mobile-push", "api-keys", "agent-context"]);
     expect(sections.get("api-keys")).toMatchObject({ title: "API keys" });
     expect(sections.get("agent-context")).toMatchObject({ title: "Agent context" });
-    expect(sections.get("bring-over")).toMatchObject({ title: "Bring things over from bb" });
-    expect([...sections.values()].slice(0, 9).map((section) => section.title)).toEqual(["Voice", "Recordings", "Agent replies", "Threads", "Profiles", "Model Router", "Smart Queue model", "Images", "Advanced"]);
+    expect([...sections.values()].slice(0, 7).map((section) => section.title)).toEqual(["Voice", "Recordings", "Agent replies", "Threads", "Smart Queue model", "Images", "Advanced"]);
     // Stable BB draws experimental_page "mobile" sections only for the machine-access plugin, so it's on Studio's page.
     expect(sections.get("mobile-push")).toMatchObject({ title: "Phone notifications" });
     expect(sections.get("mobile-push")!.experimental_page).toBeUndefined();
@@ -82,7 +81,7 @@ describe("Studio's settings sections", () => {
     expect(order).not.toContain("settings-windows");
     const withWindows: string[] = [];
     registerSettingsApp({ slots: { settingsSection: (section: { id: string; component: ComponentType }) => { withWindows.push(section.id); sections.set(section.id, section); } } } as unknown as PluginAppBuilder, true);
-    expect(withWindows.slice(3, 7)).toEqual(["settings-threads", "settings-profiles", "settings-model-router", "settings-windows"]);
+    expect(withWindows.slice(3, 5)).toEqual(["settings-threads", "settings-windows"]);
     expect(values().launcherHotkey).toBe("Alt+Space");
     expect(values()).not.toHaveProperty("hudHotkey");
     expect(values()).not.toHaveProperty("hudEnabled");
@@ -121,19 +120,11 @@ describe("Studio's settings sections", () => {
     }
   });
 
-  it("Voice: dictation and the hands-free settings, with this month's spend; switches save", async () => {
+  it("Voice: dictation settings; switches save", async () => {
     await render("settings-voice");
-    for (const key of ["holdToTalkKey", "replaceBuiltInDictation", "voiceLiveModel", "voiceLiveVoice", "voiceLiveBackendModel", "voiceLiveMonthlyCapUsd"]) expect($(`setting-${key}`)).not.toBeNull();
-    expect($("setting-voiceLiveMonthlyCapUsd")!.textContent).toContain("$4.10 used in");
+    for (const key of ["holdToTalkKey", "replaceBuiltInDictation"]) expect($(`setting-${key}`)).not.toBeNull();
     await click($("setting-replaceBuiltInDictation")!.querySelector('[role="switch"]'));
     expect(state.set).toHaveBeenCalledWith({ replaceBuiltInDictation: false });
-  });
-
-  it("Voice: gpt-realtime-2.1 has no backend model", async () => {
-    state.values = values({ voiceLiveModel: "gpt-realtime-2.1" });
-    await render("settings-voice");
-    expect($("setting-voiceLiveBackendModel")!.textContent).toContain("Only gpt-live-1 uses a backend model.");
-    expect($("setting-voiceLiveBackendModel")!.querySelector("button[disabled]")).not.toBeNull();
   });
 
   it("Voice: “Voice settings…” scrolls the section into view, once", async () => {

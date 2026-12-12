@@ -19,8 +19,6 @@ import { SAFE_HREF } from "../validate";
 import { outcomeWords } from "../actions";
 import { ALL_BOTS_ID, FEED_CHANGED_CHANNEL, type FeedActionInput, type FeedChanged, type FeedHandledRow, type FeedHomeRow, type FeedItem, type FeedItemAction } from "../contract";
 import { AskChat } from "./AskChat";
-import { AskView } from "../../ask/ui/AskView";
-import { closeHomeAsk, useHomeAsk } from "../../ask/ui/state";
 import { FeedCard, type DownReason, type FeedCardControl } from "./FeedCard";
 import { hasMoreMenu, hasSnoozeAction } from "./actions";
 import { HomeList, Kbd } from "./HomeList";
@@ -149,12 +147,8 @@ export default function FeedPage({ botId }: { botId?: string }) {
     refresh();
   }, [refresh]);
 
-  // An Instant chat started from an item's "Ask … about this" (AskChat) shows in the pane until a row is picked or it is closed.
-  const homeAsk = useHomeAsk();
-  useEffect(() => () => closeHomeAsk(), []);
-  const select = useCallback((id: string | null) => { closeHomeAsk(); setFocus(id); }, []);
+  const select = useCallback((id: string | null) => { setFocus(id); }, []);
   const expand = useCallback((id: string) => {
-    closeHomeAsk();
     setFocus(id);
     setDetailOpen(true);
     const row = rows.find((each) => each.item.id === id);
@@ -249,8 +243,8 @@ export default function FeedPage({ botId }: { botId?: string }) {
   const openSearch = () => { setQuery((current) => current ?? ""); setTimeout(() => searchRef.current?.focus(), 0); };
 
   // One listener for the page's life; it reads the latest render through a ref.
-  const latest = useRef({ focused, focusedHandled, ids, current, detailOpen, pickingItem, snoozeOpen, moreOpen, help, query, rows, canClear, homeAsk });
-  latest.current = { focused, focusedHandled, ids, current, detailOpen, pickingItem, snoozeOpen, moreOpen, help, query, rows, canClear, homeAsk };
+  const latest = useRef({ focused, focusedHandled, ids, current, detailOpen, pickingItem, snoozeOpen, moreOpen, help, query, rows, canClear });
+  latest.current = { focused, focusedHandled, ids, current, detailOpen, pickingItem, snoozeOpen, moreOpen, help, query, rows, canClear };
   const actions = useRef({ select, expand, openSearch, clearHandled, markRead, openLink });
   actions.current = { select, expand, openSearch, clearHandled, markRead, openLink };
   useEffect(() => {
@@ -260,11 +254,6 @@ export default function FeedPage({ botId }: { botId?: string }) {
       const doing = actions.current;
       const key = homeKey(event);
       if (!key || !keyInScope(event.target, scopeRef.current)) return;
-      // An open ask has the pane's keys (⌘↵, C, Esc: src/ask/ui/AskView.tsx). With focus inside it they're its only keys:
-      // none of the list's (J/K, arrows, /, ?, N). Focus elsewhere, the list's keys still work, and its arrows close the ask.
-      const askOpen = !!state.homeAsk;
-      if (key === "escape" && askOpen) return;
-      if (askOpen && event.target instanceof Element && event.target.closest("[data-ask-id]")) return;
       if (key === "escape") {
         if (state.help) { event.preventDefault(); setHelp(false); }
         else if (askRef.current && document.activeElement === askRef.current) askRef.current.blur();
@@ -286,11 +275,10 @@ export default function FeedPage({ botId }: { botId?: string }) {
         if (first) doing.select(first.item.id);
         return;
       }
-      if (key === "next" || key === "previous") { event.preventDefault(); doing.select(askOpen ? state.current : moveFocus(state.ids, state.current, key)); return; }
+      if (key === "next" || key === "previous") { event.preventDefault(); doing.select(moveFocus(state.ids, state.current, key)); return; }
       if (key === "search") { event.preventDefault(); doing.openSearch(); return; }
       if (key === "help") { event.preventDefault(); setHelp(true); return; }
       if (key === "clearHandled") { if (state.canClear) { event.preventDefault(); void doing.clearHandled(); } return; }
-      if (askOpen) return;
       // ↵ expands the card that has the focus; on anything else (a button, a link) it does what that does.
       const onRow = event.target instanceof Element && event.target.getAttribute("data-row") === state.current;
       if (key === "open" && !onRow) return;
@@ -345,7 +333,7 @@ export default function FeedPage({ botId }: { botId?: string }) {
     .filter((row) => row.item.kind === "event" || row.item.kind === "invite")
     .map((row) => { const payload = row.item.payload as { start: number; end: number }; return { id: row.item.id, title: row.item.title, start: payload.start, end: payload.end }; }), [data]);
   const meeting = focused && (focused.kind === "event" || focused.kind === "invite");
-  const paneOpen = detailOpen || !!homeAsk;
+  const paneOpen = detailOpen;
 
   return (
     <BotPageLayout title="Home" testId="feed-page" fill
@@ -381,10 +369,7 @@ export default function FeedPage({ botId }: { botId?: string }) {
           {paneOpen ? (
             <section aria-label="Reading pane" data-testid="home-pane" className="flex min-w-0 flex-1 flex-col overflow-hidden rounded-lg border border-border bg-card">
               {error ? <p role="alert" className="mx-5 mt-3 rounded-md bg-destructive/10 px-3 py-2 text-[12.5px] text-destructive">{error}</p> : null}
-              {homeAsk ? (
-                <AskView key={homeAsk} id={homeAsk} layout="pane" onClose={closeHomeAsk}
-                  onOpenThread={(threadId, title) => openLink(`/threads/${encodeURIComponent(threadId)}`, title)} />
-              ) : focused ? (
+              {focused ? (
                 <FeedCard key={focused.id} item={focused} now={now} controlRef={controlRef} variant="pane"
                   onClose={closeDetail}
                   body={meeting ? <MeetingBody item={focused} others={meetings} timeZone={day.timeZone} /> : undefined}
@@ -408,7 +393,7 @@ export default function FeedPage({ botId }: { botId?: string }) {
             </section>
           ) : null}
         </div>
-        {pickingItem && (!paneOpen || !!homeAsk || pickingItem.id !== focused?.id) ? (
+        {pickingItem && (!paneOpen || pickingItem.id !== focused?.id) ? (
           <div className="fixed inset-0 z-50 grid place-items-center bg-black/40" onClick={() => setPickingItem(null)}>
             <div className="w-[380px] max-w-[92vw]" onClick={(event) => event.stopPropagation()}>
               <PickTime now={now} onCancel={() => setPickingItem(null)} onPick={(until) => { const item = pickingItem; setPickingItem(null); void snooze(item, until); }} />

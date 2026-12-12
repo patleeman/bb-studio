@@ -1,4 +1,3 @@
-import { LoopStore } from '../loops/store';
 // The user's Bot: an always-on agent with a name, an avatar and a state
 // (active, paused, stopped), modelled on ChatGPT's dots. It replaces the
 // Chief of Staff. Its thread is an implementation detail: it is the personal
@@ -26,7 +25,6 @@ import { LoopStore } from '../loops/store';
 import { errorMessage } from "../kit/format";
 import { parseAppearance, type Appearance } from "../theme/appearance";
 import { parsePresence, type Presence } from "../presence/schema";
-import { isRouterRole, type RouterRole } from "../router/shared";
 import { ModelNames } from "../model-names";
 import { z } from "zod";
 import type { BotActivityView, BotProfileChangeView, BotScheduledView, BotSkillView, BotView, HeartbeatRun } from "../contract";
@@ -329,19 +327,9 @@ export class Bots {
     return row ? storedDefault(row) : null;
   }
 
-  /** A Bot's Model Router role when no explicit model is pinned (defaults to "primary"). */
-  routerRole(botId?: string | null): RouterRole {
-    const raw = this.row(botId)?.router_role;
-    return raw && isRouterRole(raw) ? raw : "primary";
-  }
-
-  /** Stores or clears a Bot's Model Router role. */
-  setRouterRole(botId: string, role: RouterRole | null): RouterRole {
-    const row = this.need(botId);
-    const next = role && isRouterRole(role) ? role : null;
-    this.deps.db.prepare("UPDATE bots SET router_role = ?, updated_at = ? WHERE id = ?").run(next, Date.now(), row.id);
-    this.deps.changed();
-    return next ?? "primary";
+  /** A Bot's Model Router role (removed; kept only for legacy schema compatibility). */
+  routerRole(_botId?: string | null): string {
+    return "primary";
   }
 
   private defaultModelView(row: BotRow): NonNullable<BotView["bot"]>["defaultModel"] {
@@ -437,7 +425,6 @@ export class Bots {
    * A bot's thread hands off along its chain (check-in and runners follow).
    */
   async switchModel(threadId: string, input: { providerId: string; model: string; reasoning?: ReasoningLevel }): Promise<{ change: "unchanged" | "in-place" | "handoff"; threadId: string }> {
-    await this.deps.refuseAsk?.(threadId, "its model stays");
     const [thread, options] = await Promise.all([
       this.deps.sdk.threads.get({ threadId }).catch((error) => { if (rpcErrorStatus(error) === 404) throw new Error("That conversation no longer exists."); throw error; }),
       this.deps.sdk.threads.defaultExecutionOptions({ threadId }).catch(() => null),
@@ -491,7 +478,6 @@ export class Bots {
    * additional Bots with their own thread.
    */
   async create(input: { name: string; avatar: string; shape?: string; color?: string; threadId?: string; prompt?: string; setup?: string; external?: { providerId: string; model: string; permissionMode?: PermissionMode }; providerId?: string; model?: string; reasoning?: ReasoningLevel }): Promise<BotView> {
-    if (input.threadId) await this.deps.refuseAsk?.(input.threadId, "it can't be a Bot's thread");
     let external = input.external;
     if (external && !EXTERNAL_PROVIDERS.some((each) => each.id === external!.providerId)) throw new Error(`${external.providerId} isn't an external agent provider.`);
     // Accept edits unless asked otherwise, where the provider supports it.
@@ -814,7 +800,6 @@ export class Bots {
    * check-ins, reminders and runner reports move to the new one at once.
    */
   async makeMain(threadId: string, botId?: string): Promise<BotView> {
-    await this.deps.refuseAsk?.(threadId, "it can't be a Bot's Main");
     const row = this.need(botId ?? this.deps.conversationBot?.(threadId) ?? undefined);
     const current = this.view(row).threadId;
     if (current === threadId) return this.get(row.id);
@@ -1021,7 +1006,6 @@ export class Bots {
 
   /** Makes a thread the primary Bot's ("Make this my Bot"), making the Bot if there is none. */
   async setThread(threadId: string): Promise<BotView> {
-    await this.deps.refuseAsk?.(threadId, "it can't be a Bot's thread");
     const other = this.forThread(threadId);
     if (other && !other.primary) throw new Error(`That thread is ${other.name}'s.`);
     await this.deps.leads.setLead(PERSONAL_PROJECT_ID, threadId);
@@ -1734,7 +1718,7 @@ export class Bots {
       Promise.resolve().then(() => this.deps.sdk.threads.events.list({ threadId, order: "desc", limit: "40", types: ["item/completed"] })).catch(() => []) as Promise<{ createdAt?: number; data?: { item?: { type?: string; text?: string } } }[]>,
     ]);
     const replies = events.flatMap((event) => event.data?.item?.type === "agentMessage" && typeof event.data.item.text === "string" && event.createdAt ? [{ createdAt: event.createdAt, text: event.data.item.text }] : []);
-    return botAttention({ loopsEnabled: this.deps.loopsEnabled?.() ?? false, loops: this.deps.loopsEnabled?.() && this.stored()?.threadId === threadId ? new LoopStore(this.deps.db).all().filter(l=>l.status==='surfaced'&&l.owner==='patrick'&&l.kind!=='waiting') : [], lastReadAt: thread?.lastReadAt ?? null, interactions: pendingInteractions(interactions), replies });
+    return botAttention({ loopsEnabled: false, loops: [], lastReadAt: thread?.lastReadAt ?? null, interactions: pendingInteractions(interactions), replies });
   }
 
   /** A Bot's attention alone (bot_attention): its chat, nothing else. */

@@ -64,8 +64,6 @@ describe("the settings schema", () => {
       expect(groups.has(STUDIO_SETTINGS[key].group)).toBe(true);
       expect(STUDIO_SETTINGS[key].label).not.toMatch(/^(Explore|Speech|Call transcription|Hands-free voice|Smart Queue):/);
     }
-    // The new hands-free settings are in Voice; batch confidence stays a field, in Advanced.
-    for (const key of ["voiceLiveModel", "voiceLiveVoice", "voiceLiveBackendModel", "voiceLiveMonthlyCapUsd"] as const) expect(STUDIO_SETTINGS[key].group).toBe("voice");
     expect(STUDIO_SETTINGS.decisions_batchConfidence).toMatchObject({ group: "advanced", type: "number" });
     // To-do reminders went with to-dos: no switch, budget or quiet hours.
     for (const key of ["loopsEnabled", "loopDailyBudget", "loopQuietStart", "loopQuietEnd"]) expect(STUDIO_SETTINGS).not.toHaveProperty(key);
@@ -125,12 +123,12 @@ describe("the combined handle Studio's server code reads", () => {
     const settings = await combineSettings(host, store);
     const seen: Record<string, unknown>[] = [];
     settings.onChange((next) => seen.push(next));
-    expect(await settings.get()).toMatchObject({ openaiApiKey: "sk-live", autoTitle: true, voiceLiveMonthlyCapUsd: 20 });
-    await settings.experimental_set({ voiceLiveModel: "gpt-realtime-2.1", openaiApiKey: "sk-next" });
+    expect(await settings.get()).toMatchObject({ openaiApiKey: "sk-live", autoTitle: true, dictationAudioDays: 1 });
+    await settings.experimental_set({ autoTitle: false, openaiApiKey: "sk-next" });
     expect(host.experimental_set).toHaveBeenCalledWith({ openaiApiKey: "sk-next" });
-    expect(store.explicit()).toEqual({ voiceLiveModel: "gpt-realtime-2.1" });
-    expect(settings.current()).toMatchObject({ openaiApiKey: "sk-next", voiceLiveModel: "gpt-realtime-2.1" });
-    expect(seen.at(-1)).toMatchObject({ voiceLiveModel: "gpt-realtime-2.1", openaiApiKey: "sk-next" });
+    expect(store.explicit()).toEqual({ autoTitle: false });
+    expect(settings.current()).toMatchObject({ openaiApiKey: "sk-next", autoTitle: false });
+    expect(seen.at(-1)).toMatchObject({ autoTitle: false, openaiApiKey: "sk-next" });
   });
 
   it("gives every moved setting's consumer the value set in Studio's store", async () => {
@@ -186,11 +184,11 @@ describe("the one-time migration", () => {
   }
 
   it("carries every changed value over under the same key, keeps defaults unset, and runs once", async () => {
-    const d = deps({ autoTitle: false, dictationAudioDays: 3, explore_replyItems: "👍 Yes", voiceLiveMonthlyCapUsd: 35, voiceLiveVoice: "cedar", decisions_batchConfidence: 1, snapshotsPerPage: 50 });
+    const d = deps({ autoTitle: false, dictationAudioDays: 3, explore_replyItems: "👍 Yes", decisions_batchConfidence: 1, snapshotsPerPage: 50 });
     await d.store.load();
     const report = await migrateSettings(d);
-    expect(report?.copied.sort()).toEqual(["autoTitle", "decisions_batchConfidence", "explore_replyItems", "dictationAudioDays", "voiceLiveMonthlyCapUsd", "voiceLiveVoice"].sort());
-    expect(d.store.current()).toMatchObject({ autoTitle: false, dictationAudioDays: 3, explore_replyItems: "👍 Yes", voiceLiveMonthlyCapUsd: 35, decisions_batchConfidence: 1, snapshotsPerPage: 50 });
+    expect(report?.copied.sort()).toEqual(["autoTitle", "decisions_batchConfidence", "explore_replyItems", "dictationAudioDays"].sort());
+    expect(d.store.current()).toMatchObject({ autoTitle: false, dictationAudioDays: 3, explore_replyItems: "👍 Yes", decisions_batchConfidence: 1, snapshotsPerPage: 50 });
     // snapshotsPerPage was at its default, so it follows the default.
     expect(d.store.explicit()).not.toHaveProperty("snapshotsPerPage");
     expect(d.kv.rows.get(SETTINGS_MIGRATED_KEY)).toMatchObject({ copied: report!.copied });

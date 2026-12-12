@@ -5,9 +5,9 @@
 import { useOpenThreadTab, type ThreadTabProps } from "../../kit/app/thread-panel";
 import { cn, Icon } from "../../kit/ui/index";
 import { openLinkFromAnywhere } from "../../links/open";
-import type { ScheduledItem } from "../../loops/scheduled";
-import { SCHEDULED_ICON, scheduledMeta } from "../../loops/ui/scheduled-model";
-import { useTodosZone } from "../../loops/ui/hooks";
+import type { ScheduledItem } from "../../tasks/scheduled";
+import { SCHEDULED_ICON, scheduledMeta } from "../../tasks/ui/scheduled-model";
+import { useTodosZone } from "../../tasks/ui/hooks";
 import { useLive } from "../live";
 import { AUTOMATIONS_TAB, KIND_LABEL, wakeLabel } from "./model";
 

@@ -12,7 +12,6 @@ import { ItemIndex } from "./item-index";
 import { runBackup, runRestore } from "./kit/server/index";
 import type { StudioItem } from "./kit/contract";
 import { MIGRATIONS } from "./migrations";
-import { MiniStore } from "./minis/server/store";
 import { PageStore } from "./pages/store";
 
 const ITEMS_MIGRATION = MIGRATIONS.findIndex((sql) => sql.includes("CREATE TABLE items ("));
@@ -39,7 +38,8 @@ function seed(db: Database.Database) {
   const drawing = new DrawingStore(db).create({ name: "Sketch", by: "app" });
   const designs = new DesignStore(db);
   const design = designs.create({ name: "Onboarding deck", projectId: "proj_a", by: "app" });
-  const mini = new MiniStore(db).create({ name: "Tracker", projectId: null, by: "user" });
+  const mini = { id: "mini_0123456789abcdef" };
+  db.prepare("INSERT INTO minis (id, name, project_id, created_at, updated_at, updated_by) VALUES (?, 'Tracker', NULL, 1, 1, 'user')").run(mini.id);
   const { artifact } = new ArtifactStore(db).save({ title: "Report", name: "report.md", mime: "text/markdown", bytes: new Uint8Array(Buffer.from("# Report")), projectId: null, by: "agent" });
   return { page, drawing, design, mini, artifact, designs };
 }

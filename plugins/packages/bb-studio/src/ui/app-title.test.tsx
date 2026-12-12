@@ -20,8 +20,7 @@ it("titles both app views alike: the name, then a Saved or Interactive badge", (
   act(() => root.unmount());
 });
 
-it("is the header title of the artifact viewer and of the mini app's page and tab", () => {
+it("is the header title of the artifact viewer", () => {
   const source = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
   expect(source("../artifacts/ui/artifact-viewer.tsx")).toContain('<AppTitle type="saved"');
-  expect(source("../minis/ui/mini-view.tsx").match(/<AppTitle [^>]*type="interactive"/g)).toHaveLength(2);
 });

@@ -1,8 +1,6 @@
 import Database from "better-sqlite3";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { MIGRATIONS } from "../migrations";
-import { registerLoops } from "../loops/register";
-import { rpcContract as loopsContract } from "../loops/contract";
 import { registerWorkCards } from "../work/register";
 import { registerTasks } from "./register";
 import { addTodo, withTaskTools, withWorkTools } from "./test/tools";
@@ -38,7 +36,6 @@ function setup() {
     sdk: { threads: { get: async () => null, update: vi.fn(async () => ({})), timeline: vi.fn(async () => ({ rows: [] })) } },
   };
   const post = async () => {};
-  registerLoops(bb as never, db);
   withWorkTools(tools, db, registerWorkCards(bb as never, db, { read: async () => ({ rows: [] }), thread: async () => ({ status: "active" }) }));
   withTaskTools(tools, db, registerTasks(bb as never, db, post));
   const titles: Record<string, string> = { thr_worker: "Fix the flaky test", thr_lead: "Larkspur lead", thr_main: "Main", thr_old: "Old worker" };
@@ -54,7 +51,6 @@ it("registers get, getMany and list, and none of them is in the loops contract",
   const { handlers } = setup();
   expect(Object.keys(tasksContract).sort()).toEqual(["tasks.get", "tasks.getMany", "tasks.list"]);
   for (const method of Object.keys(tasksContract)) expect(handlers[method]).toBeTypeOf("function");
-  for (const method of Object.keys(tasksContract)) expect(Object.keys(loopsContract)).not.toContain(method);
 });
 
 it("lists open tasks of every origin and the last week's done ones, with thread names and holds", async () => {

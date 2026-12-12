@@ -57,9 +57,6 @@ import { rpcErrorStatus } from "./kit/server/index";
 import { mapPool } from "./kit/pool";
 import { errorMessage } from "./kit/format";
 import { threadHolds } from "./thread-holds";
-import type { RefuseAsk } from "./ask/lock";
-import type { RouterRequirements } from "./router/contract";
-import { isRouterRole, type RouterRole } from "./router/shared";
 
 type Sdk = BbPluginApi["sdk"];
 /** SDK 0.6.104 overloads timeline (a delta read too); a full read has `rows`. */
@@ -131,10 +128,6 @@ export interface RunnerDeps {
   reported?(runnerId: string, threadId: string, level: RunnerLevel, summary: string): string | null;
   /** Studio's log, for what went wrong where nobody is waiting on an answer. */
   warn?(message: string): void;
-  /** Refuses an Instant chat (src/ask/lock.ts): it never becomes a runner. */
-  refuseAsk?: RefuseAsk;
-  /** Capability & Usage Model Router resolver (src/router/). */
-  resolveRole?(input: { role: RouterRole; caller: string; requires?: RouterRequirements }): Promise<{ providerId: string; model: string } | null>;
 }
 
 /**
@@ -504,33 +497,27 @@ export class Runners {
   }
 
   /** Makes the runner's thread (its first message is its first run) and its schedule. */
-  async create(input: { name: string; job: string; schedule: RunnerSchedule; machine?: string | null; confirm?: boolean; role?: RouterRole }, botId?: string): Promise<RunnerView> {
+  async create(input: { name: string; job: string; schedule: RunnerSchedule; machine?: string | null; confirm?: boolean }, botId?: string): Promise<RunnerView> {
     const bot = this.bot(botId);
     const check = await this.preflight(input, botId);
     if (check.blocked || (check.warnings.length && !input.confirm)) throw new RunnerPreflightError(check.warnings, check.blocked);
     const environment = await runnerEnvironment(this.deps.sdk, check.machine);
     const schedule = parseSchedule(input.schedule);
     const name = input.name.trim();
-    const routerRole = input.role && isRouterRole(input.role) ? input.role : null;
     automationName(this.deps.db, bot.id, name);
     const id = `run_${Math.random().toString(36).slice(2, 12)}`;
     const now = Date.now();
     // The row comes first, so the thread's first turn gets runner instructions (forThread by metadata).
     this.deps.db.prepare(`INSERT INTO bot_runners (id, bot_id, name, job, thread_id, project_id, state, cadence, time, cron, created_at, updated_at)
       VALUES (?, ?, ?, ?, NULL, ?, 'active', ?, ?, ?, ?, ?)`).run(id, bot.id, name, input.job.trim(), PERSONAL_PROJECT_ID, schedule.cadence, schedule.time, schedule.cron ?? null, now, now);
-    if (routerRole) this.changedRow(id, { router_role: routerRole });
     this.changedRow(id, { machine: check.machine, machine_name: check.machineName });
     try {
-      // Explicit runner role routes through the Model Router; otherwise use Main's model, falling back to the router.
       const [botThread, defaults] = await Promise.all([
         this.deps.sdk.threads.get({ threadId: bot.threadId }).catch((error) => { if (rpcErrorStatus(error) === 404) throw new Error(`${bot.name}'s Main conversation is gone. Pick a Main in Bot settings (or start a new one), then make the runner.`); throw error; }),
         threadModel(this.deps.sdk, bot.threadId, this.deps.scheduler.preferredModel?.(bot.threadId)).catch(() => null),
       ]);
-      const routed = (routerRole || !defaults?.model) && this.deps.resolveRole
-        ? await this.deps.resolveRole({ role: routerRole ?? "cheap-fast", caller: `runner:${id}`, requires: { permissionMode: "auto" } }).catch(() => null)
-        : null;
-      const providerId = routed?.providerId ?? botThread.providerId ?? undefined;
-      const model = routed?.model ?? defaults?.model ?? undefined;
+      const providerId = botThread.providerId ?? undefined;
+      const model = defaults?.model ?? undefined;
       if (!model) throw new Error(`${bot.name}'s Main conversation has no model yet. Choose one in it (or set the Bot's default model in Bot settings), then make the runner.`);
       // No parentThreadId and no lifecycle owner: BB posts nothing to the Bot.
       // Hidden: it lives under the Bot, not in BB's thread list (see the top of this file).
@@ -886,7 +873,6 @@ Your previous thread was deleted or archived, so this is your new one. Reply exa
    * under the Bot now, until it's let go (delete).
    */
   async adopt(input: { threadId: string; automationId: string; name?: string; job?: string }, botId?: string): Promise<RunnerView> {
-    await this.deps.refuseAsk?.(input.threadId, "it can't be a runner");
     const bot = this.bot(botId);
     if (this.threadIds().has(input.threadId)) throw new Error("That thread is already a runner.");
     const candidate = (await this.adoptable(bot.id)).find((each) => each.threadId === input.threadId && each.automationId === input.automationId);

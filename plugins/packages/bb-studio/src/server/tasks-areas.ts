@@ -10,8 +10,7 @@ import { errorText } from "../hub";
 import type { AreaAsk } from "../needs-you/asks";
 import { STUDIO_REALTIME_CHANNEL } from "../kit/contract";
 import { rpcErrorStatus } from "../kit/server/index";
-import { registerLoops } from "../loops/register";
-import { scheduledContract, scheduledItems } from "../loops/scheduled";
+import { scheduledContract, scheduledItems } from "../tasks/scheduled";
 import { PERSONAL_PROJECT_ID } from "../project-lead";
 import type { Runners } from "../runners";
 import { loopTimeZone } from "../settings/constants";
@@ -53,7 +52,6 @@ export function setupTasks({
   getRunners,
   onAreaRunEnd,
 }: TasksDeps) {
-  const loops = registerLoops(bb, db);
   // Old work cards' RPCs, for older phones. A task handed to the user doesn't push: what needs the user goes to the Feed (src/needs-you).
   registerWorkCards(bb, db);
   const taskThreads = new ThreadDirectory(db);
@@ -99,7 +97,6 @@ export function setupTasks({
   });
 
   return {
-    loops,
     taskThreads,
     linkStore,
     threadFacts,

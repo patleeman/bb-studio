@@ -37,7 +37,7 @@ export const MERGES: readonly Merge[] = [
   { name: "design_review", field: "op", summary: "Questions, review and comments on a design", ops: { ask: "design_ask", ready: "design_ready", comments: "design_comments", resolve: "design_resolve_comments", reply: "design_reply_comment" } },
   { name: "design_style", field: "op", summary: "Saved design styles", ops: { save: "design_save_style", list: "design_styles" } },
   { name: "workbench", field: "op", summary: "The user's workbench: tabs and panes beside the chat", ops: { list: "workbench_list", open: "workbench_open", tab: "workbench_tab", arrange: "workbench_arrange" } },
-  { name: "apps", field: "op", summary: "Apps: saved outputs and interactive mini apps", ops: { list: "apps_list", read: "apps_read", create: "apps_create", live: "apps_live", update: "minis_update" }, rename: { live: { op: "liveOp" } } },
+  { name: "apps", field: "op", summary: "Apps: saved outputs and live HTML artifacts", ops: { list: "apps_list", read: "apps_read", create: "apps_create", live: "apps_live" }, rename: { live: { op: "liveOp" } } },
 ];
 
 /** Merges that keep an existing tool's name: their old handler's internal name, and op → old tool. */

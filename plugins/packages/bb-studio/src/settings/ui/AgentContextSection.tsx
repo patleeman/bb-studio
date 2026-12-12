@@ -7,8 +7,7 @@ import { useRpc } from "@get-bb/plugin-sdk/app";
 import { useCallback, useEffect, useState } from "react";
 import { errorMessage } from "../../kit/format";
 import type { ContextLeanProvider, contextLeanContract } from "../../context-lean-contract";
-import { uiToken } from "../../bring-over/api";
-import { canChange, READ_ONLY_NOTE } from "./app-window";
+import { canChange, READ_ONLY_NOTE, uiToken } from "./app-window";
 import { Card, Row, Segmented, SubHeading } from "./controls";
 
 async function setMode(input: { providerId: string; mode: Mode }, load: typeof fetch = fetch): Promise<ContextLeanProvider[]> {

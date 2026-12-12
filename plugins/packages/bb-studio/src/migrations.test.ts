@@ -177,7 +177,8 @@ describe("the empty-table cleanup", () => {
 describe("reminders become todos", () => {
   it("copies each reminder into the todos once, keeps the old rows, and runs again safely", async () => {
     const { default: Database } = await import("better-sqlite3");
-    const { LoopStore } = await import("./loops/store");
+    const { TaskStore } = await import("./tasks/store");
+    const { inLoopView, toLoop } = await import("./tasks/views");
     const db = new Database(":memory:");
     const copy = MIGRATIONS.findIndex((sql) => sql.includes("'loop_reminder_' || a.id"));
     expect(copy).toBeGreaterThan(0);
@@ -195,7 +196,7 @@ describe("reminders become todos", () => {
     for (const sql of MIGRATIONS.slice(copy + 1).filter(Boolean)) db.exec(sql);
     const { migrateToTasks } = await import("./tasks/migrate");
     expect(migrateToTasks(db).adopted.loops).toBe(4);
-    const todos = new LoopStore(db).all().sort((a, b) => a.id.localeCompare(b.id));
+    const todos = new TaskStore(db).all().filter(inLoopView).map(toLoop).sort((a, b) => a.id.localeCompare(b.id));
     expect(todos.map((todo) => [todo.id, todo.title, todo.owner, todo.status, todo.trigger, todo.closedAt, todo.source])).toEqual([
       ["loop_reminder_aut_done", "Ops check", "thread:thr_ops", "done", { type: "time", at: 7_000 }, 7_100, { kind: "automation", ref: "aut_done" }],
       ["loop_reminder_aut_live", "Deploy", "cos", "queued", { type: "time", at: 5_000 }, null, { kind: "automation", ref: "aut_live" }],

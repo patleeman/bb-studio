@@ -25,7 +25,6 @@ import { ThreadResume, type ThreadOwner } from "../thread-resume";
 import type { TriggerEngine } from "../triggers/engine";
 import type { EngineScheduler } from "../triggers/scheduler";
 import { STOPPED_NOTE } from "./bots-core";
-import type { RefuseAsk } from "../ask/lock";
 
 export interface BotCareDeps {
   bb: BbPluginApi;
@@ -43,8 +42,6 @@ export interface BotCareDeps {
   getSettingValues: () => Record<string, unknown>;
   getBotThreads: () => ReturnType<typeof registerBotThreads>;
   getMoveHandoffs: () => MoveHandoffs;
-  /** Refuses an Instant chat (src/ask/lock.ts) in every path here that changes a thread it is given. */
-  refuseAsk: RefuseAsk;
 }
 
 /**
@@ -68,7 +65,6 @@ export function setupBotCare({
   getSettingValues,
   getBotThreads,
   getMoveHandoffs,
-  refuseAsk,
 }: BotCareDeps) {
   // BB automations (watchers', adopted runners') BB turned off after a
   // transient failure come back on (src/auto-resume.ts; Studio's own schedules
@@ -141,8 +137,6 @@ export function setupBotCare({
   // (src/bot-threads.ts). A conversation's own question is its own mark.
   const conversationOwner = async (thread: { id: string }): Promise<NudgeOwner | null> => {
     const botThreads = getBotThreads();
-    // An ask (src/ask/) is the user's quick question, answered in its own view: no nudge, no mark.
-    if (botThreads.isAsk(thread.id)) return null;
     const rec = botThreads.store.get(thread.id);
     const bot = rec ? bots.stored(rec.botId) : null;
     if (rec && bot?.threadId) {
@@ -170,7 +164,6 @@ export function setupBotCare({
     db,
     sdk: bb.sdk,
     owner: threadOwner,
-    skip: (threadId) => getBotThreads().isAsk(threadId),
     log: (message) => bb.log.warn(message),
     enabled: () => getSettingValues().autoResumeThreads !== false,
     exhausted: async (thread, owner, line) => {
@@ -237,7 +230,6 @@ export function setupBotCare({
   const learning: SkillLearning = new SkillLearning({
     db,
     sdk: bb.sdk,
-    refuseAsk,
     changed: tagsChanged,
     bots: () => bots.list().map(learningBot),
     bot: (botId) => { const bot = bots.stored(botId); return bot ? learningBot(bot) : null; },

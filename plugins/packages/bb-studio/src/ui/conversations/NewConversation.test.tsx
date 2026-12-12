@@ -43,7 +43,7 @@ vi.mock("@get-bb/plugin-sdk/app", async () => {
   };
 });
 
-import { requestNew, resetNewPage, useNewPageBotPicker, type NewPageBotPicker } from "../../ask/ui/new-page";
+import { requestNew, resetNewPage, useNewPageBotPicker, type NewPageBotPicker } from "./new-page";
 import { NewConversationPage, REFOCUS_AFTER_MS, requestText, START_PAGE_CSS } from "./NewConversation";
 import { newConversationPath, newConversationRoute } from "./new-conversation";
 
@@ -93,7 +93,7 @@ it("defaults to an unencumbered thread in Threads with no Instant mode UI", asyn
 it("pre-selects a Bot when requested via requestNew and seeds its default model", async () => {
   state.spaces = { bots: [{ id: "home", name: "Home", avatar: "🏠", shape: null, color: null }] };
   state.bot = { bot: { id: "home", name: "Home", defaultModel: { providerId: "claude", model: "opus", reasoningLevel: "high", modelName: "Opus 5.5" } }, run: null };
-  requestNew(null, "home");
+  requestNew("home");
   await act(async () => { root.render(<NewConversationPage botId="home" projectId="proj_personal" />); });
   expect(state.composer!.props).toMatchObject({ defaultProviderId: "claude", defaultModel: "opus", defaultReasoningLevel: "high", defaultProjectId: "proj_personal" });
   expect(document.querySelector('[data-testid="page-bar-detail"]')?.textContent).toBe("Home");
@@ -105,7 +105,7 @@ it("pre-selects a Bot when requested via requestNew and seeds its default model"
 
 it("shows no composer for a requested Bot that does not exist", async () => {
   state.bot = { bot: null, run: null };
-  requestNew(null, "gone");
+  requestNew("gone");
   await act(async () => { root.render(<NewConversationPage botId="gone" projectId={null} />); });
   expect(host.querySelector('[data-testid="composer"]')).toBeNull();
   expect(host.textContent).toContain("No Bot");

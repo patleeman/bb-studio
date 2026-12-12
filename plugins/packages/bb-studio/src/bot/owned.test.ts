@@ -2,7 +2,6 @@ import { createFakePluginHost, makeThreadResponse } from "@get-bb/plugin-sdk/tes
 import { afterEach, expect, it, vi } from "vitest";
 import { automationMarker, BotOwnedThreads, ownedThreads } from "./owned";
 import { MIGRATIONS } from "../migrations";
-import { askGuard, INSTANT_CHAT } from "../test/ask-lock-fixture";
 
 const dispose: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const fn of dispose.splice(0)) await fn(); });
@@ -228,32 +227,6 @@ it("releases a thread the user takes back: shown again, no Bot's, and what it sp
   // The Bot's chat and threads no Bot owns don't release.
   await expect(x.owned.release("thr_demo000022")).rejects.toThrow(/own chat/);
   await expect(x.owned.release("thr_fork")).rejects.toThrow(/isn't a bot's/);
-});
-
-it("won't let a Bot take an Instant chat or show it again, until Ask hands it off", async () => {
-  const { asks, refuseAsk } = askGuard("thr_ask");
-  const x = await setup({ refuseAsk });
-  seedChief(x);
-  x.bots.push({ id: "bot_scout", chain: ["thr_scout"] });
-  x.add({ id: "thr_scout", title: "Scout" });
-  // The Bot's Main asked: its chat is a child of the Main, so the Bot owns it.
-  x.add({ id: "thr_ask", title: "Quick question", parentThreadId: "thr_demo000022", visibility: "hidden" });
-  await x.owned.sweep();
-  expect(x.owned.ownerOf("thr_ask")).toBe("bot_main");
-  x.update.mockClear();
-  await expect(x.owned.adopt("thr_ask", "bot_scout")).rejects.toThrow(INSTANT_CHAT);
-  await expect(x.owned.release("thr_ask")).rejects.toThrow(INSTANT_CHAT);
-  expect(x.update).not.toHaveBeenCalled();
-  expect(x.threads.get("thr_ask")?.visibility).toBe("hidden");
-  expect(x.owned.ownerOf("thr_ask")).toBe("bot_main");
-  expect(x.handed).not.toHaveBeenCalled();
-  // Other threads move as before.
-  await x.owned.adopt("thr_user", "bot_scout");
-  expect(x.owned.ownerOf("thr_user")).toBe("bot_scout");
-  // Handed off, it's an ordinary thread.
-  asks.delete("thr_ask");
-  await x.owned.release("thr_ask");
-  expect(x.threads.get("thr_ask")?.visibility).toBe("visible");
 });
 
 it("claims a hands-free voice thread for the Bot: hidden from BB's list, listed under the Bot, nothing posted in its chat, and it stays through sweeps", async () => {

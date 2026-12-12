@@ -5,8 +5,6 @@ import { join } from "node:path";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { MIGRATIONS } from "../migrations";
 import { migratedSqlDb } from "../test/migrated-db";
-import { registerLoops } from "../loops/register";
-import { LoopStore } from "../loops/store";
 import { registerWorkCards } from "../work/register";
 import { WORK_ID } from "../work/shared";
 import { WorkCardStore } from "../work/store";
@@ -15,7 +13,7 @@ import { adoptAtStart, backupPath, KEEP_BACKUPS, migrateToTasks, summarizeTaskMi
 import { registerTasks } from "./register";
 import { seedTodo, todoGroups, withTaskTools, withWorkTools } from "./test/tools";
 import { markTasksUnavailable, normalizeTask, TaskStore } from "./store";
-import { applyWork, taskFromLoop, taskFromWork, toLoop, toWork } from "./views";
+import { applyWork, inLoopView, taskFromLoop, taskFromWork, toLoop, toWork } from "./views";
 import { taskFromLoop as captureTaskFromLoop } from "../../../../scripts/capture/task-rows.mjs";
 
 const NOW = new Date("2026-11-13T15:00:00Z").getTime();
@@ -54,14 +52,13 @@ function setup() {
   const { bb, tools, handlers } = fakeBb();
   const posts: string[] = [];
   const post = async (text: string) => { posts.push(text); };
-  const loops = registerLoops(bb as never, db);
   const work = withWorkTools(tools, db, registerWorkCards(bb as never, db, { read: async () => ({ rows: [] }), thread: async () => ({ status: "active" }) }));
   const tasks = withTaskTools(tools, db, registerTasks(bb as never, db, post));
   const call = async (name: string, input: unknown, ctx: { threadId?: string | null } = { threadId: "thr_lead" }) => {
     const text = await tools[name]!.execute(input, ctx);
     return text.startsWith("Error: ") ? { error: text } : JSON.parse(text);
   };
-  return { posts, loops, work, tasks, tools, handlers, call };
+  return { posts, work, tasks, tools, handlers, call };
 }
 
 it("creates a task with defaults, the user alias stored as patrick, and reads it back with history", async () => {
@@ -114,18 +111,18 @@ it("reads a task's title for a sidebar line, and null for an unknown id", async 
 });
 
 it("keeps loop_, wc_ and task_ ids, and each resolves through task_get", async () => {
-  const { call, loops, work } = setup();
+  const { call, work } = setup();
   const loop = seedTodo(db, { title: "Call Sam" });
   const card = work.create({ title: "Build", threadId: "thr_lead" }).card;
   const { task } = await call("task_create", { title: "New", owner: "cos" });
   for (const id of [loop.id, card.id, task.id]) expect((await call("task_get", { id })).task.id).toBe(id);
   expect(loop.id).toMatch(/^loop_/);
   expect(card.id).toMatch(/^wc_/);
-  expect(loops.store.get(loop.id).id).toBe(loop.id);
-  expect(() => loops.store.get(card.id)).toThrow("Todo not found");
+  expect(inLoopView(new TaskStore(db).get(loop.id))).toBe(true);
+  expect(inLoopView(new TaskStore(db).get(card.id))).toBe(false);
   expect(() => work.store.get(loop.id)).toThrow(/not found/);
   expect(() => work.store.get(task.id)).toThrow(/not found/);
-  expect(loops.store.get(task.id).title).toBe("New");
+  expect(toLoop(new TaskStore(db).get(task.id)).title).toBe("New");
 });
 
 it("records progress and state in history, closes with who closed it, and reopens", async () => {
@@ -166,14 +163,14 @@ it("lists open tasks by default and filters by owner, state and conversation", a
 });
 
 it("hands a todo to the user: it comes up in Today with one card and keeps its history", async () => {
-  const { call, posts, handlers } = setup();
+  const { call, posts } = setup();
   const { task } = await call("task_create", { title: "Pick a venue", owner: "cos", state: "in_progress" });
   const out = await call("task_handoff", { id: task.id, to: "user", needs: "Choose one", options: ["Hall", "Park"] });
   expect(out.task).toMatchObject({ owner: "patrick", state: "waiting", needs: "Choose one", kind: "decide", options: ["Hall", "Park"], attention: { queue: "surfaced" } });
   expect(posts).toEqual([`Please post this card in your chat exactly once: ::loop{id="${task.id}"}`]);
   const list = todoGroups(db);
   expect(list.needsYouNow.map((l: { id: string }) => l.id)).toEqual([task.id]);
-  expect((await handlers["loops.get"]!({ id: task.id })).loop).toMatchObject({ status: "surfaced", owner: "patrick", kind: "decide" });
+  expect(toLoop(new TaskStore(db).get(task.id))).toMatchObject({ status: "surfaced", owner: "patrick", kind: "decide" });
   const back = await call("task_handoff", { id: task.id, to: "thread:thr_w" });
   expect(back.task).toMatchObject({ owner: "thread:thr_w", state: "in_progress", needs: null, attention: { queue: null } });
   expect(posts[1]).toContain("was handed to thread:thr_w");
@@ -305,10 +302,10 @@ it("backs up first, adopts every todo and card with its id and history, and read
   expect(report.skipped).toEqual([{ id: "loop_broken", source: "loop", reason: expect.stringContaining("") }]);
   expect(report.orphanEvents).toBe(1);
   expect(verifyTaskMigration(file).filter((p) => p.id !== "loop_broken")).toEqual([]);
-  const store = new LoopStore(file);
-  expect(store.get("loop_reminder_aut_1").trigger).toEqual(loops[0]!.trigger);
-  expect(store.get("loop_b")).toMatchObject({ status: "snoozed", trigger: { type: "time", at: NOW + 7200000 } });
-  expect(store.history("loop_a").map((e) => e.type)).toEqual(["surfaced", "notified"]);
+  const fileTasks = new TaskStore(file);
+  expect(toLoop(fileTasks.get("loop_reminder_aut_1")).trigger).toEqual(loops[0]!.trigger);
+  expect(toLoop(fileTasks.get("loop_b"))).toMatchObject({ status: "snoozed", trigger: { type: "time", at: NOW + 7200000 } });
+  expect(fileTasks.history("loop_a").map((e) => e.type)).toEqual(["surfaced", "notified"]);
   expect(new TaskStore(file).get("loop_a")).toMatchObject({ owner: "patrick", state: "todo", attention: { queue: "surfaced", push: true } });
   expect(new TaskStore(file).get("loop_d")).toMatchObject({ state: "waiting", kind: "waiting-outside" });
   expect(new TaskStore(file).get("wc_need")).toMatchObject({ owner: "patrick", state: "waiting", needs: "Approve" });
@@ -337,7 +334,7 @@ it("is idempotent: a second run adopts nothing, takes no backup and keeps tasks 
   const third = migrateToTasks(file);
   expect(third.adopted.loops).toBe(1);
   expect(third.backup).toBe(backupPath(join(dir, "data.db"), NOW + 60000));
-  expect(new LoopStore(file).get("loop_late")).toEqual(late);
+  expect(toLoop(new TaskStore(file).get("loop_late"))).toEqual(late);
   file.close();
 });
 
@@ -421,7 +418,6 @@ it("checks triggers like todos do: incomplete ones refused, place names lower-ca
 it("shows a clear error in Todos, In flight and the tools when adoption failed, instead of empty lists", async () => {
   const { call, handlers } = setup();
   markTasksUnavailable(db, "disk I/O error");
-  await expect(Promise.resolve().then(() => handlers["loops.get"]!({ id: "loop_x" }))).rejects.toThrow(/^Tasks could not be loaded\. Nothing was lost\. Restart BB Studio to try again\.$/);
   await expect(Promise.resolve().then(() => handlers["work.list"]!({ threadId: "thr_lead" }))).rejects.toThrow(/Tasks could not be loaded/);
   expect((await call("task_list", {})).error).toMatch(/Tasks could not be loaded/);
 });
@@ -484,9 +480,7 @@ it.each([
   expect(file.prepare("SELECT (SELECT count(*) FROM tasks) + (SELECT count(*) FROM task_legacy) + (SELECT count(*) FROM task_events) AS n").get()).toEqual({ n: 0 });
   expect(readdirSync(dir).filter((name) => name.includes("before-tasks"))).toEqual([]);
   const { bb, handlers } = fakeBb();
-  registerLoops(bb as never, file);
   registerWorkCards(bb as never, file, { read: async () => ({ rows: [] }) });
-  await expect(Promise.resolve().then(() => handlers["loops.get"]!({ id: "loop_x" }))).rejects.toThrow(/^Tasks could not be loaded\. Nothing was lost/);
   await expect(Promise.resolve().then(() => handlers["work.list"]!({ threadId: "thr_lead" }))).rejects.toThrow(/Tasks could not be loaded/);
   expect(adoptAtStart(file, log)).toBeNull();
   expect(readdirSync(dir).filter((name) => name.includes("before-tasks"))).toEqual([]);

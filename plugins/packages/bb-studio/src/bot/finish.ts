@@ -33,7 +33,6 @@ import type Database from "better-sqlite3";
 import { z } from "zod";
 import type { BotThreads, ThreadFacts } from "./threads";
 import type { BotChange } from "./signal";
-import { archivedByTrash } from "./trash";
 import { memoryPath } from "../memory/shared";
 
 type Sdk = BbPluginApi["sdk"];
@@ -208,7 +207,7 @@ export class BotFinish {
   }
 
   async archived(threadId: string): Promise<void> {
-    if (quietArchives.delete(threadId) || archivedByTrash(this.deps.db, threadId)) return;
+    if (quietArchives.delete(threadId)) return;
     const rec = this.deps.threads.get(threadId);
     if (!rec || rec.kind !== "conversation" || rec.isMain || this.deps.isBotThread?.(threadId)) return;
     const state = this.state(threadId);

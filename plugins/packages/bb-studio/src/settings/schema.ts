@@ -10,8 +10,7 @@ import { HOLD_KEY_OPTIONS } from "../kit/talk-contract";
 import { DEFAULT_REPLIES } from "../kit/pages-contract";
 import { DEFAULT_EMOJI_ITEMS } from "../reactions/emoji-items";
 import { jevProviderChoices, renamedJevProviders } from "../decisions/server/jev-providers";
-import { isTimeZone } from "../loops/clock";
-import { ALL_VOICES, BACKEND_MODELS, DEFAULT_BACKEND_MODEL, DEFAULT_CAP_USD, DEFAULT_VOICE, LIVE_MODELS } from "../voice/live/shared";
+import { isTimeZone } from "../tasks/clock";
 
 /** Studio publishes `{}` on this realtime channel after its settings change. */
 export const SETTINGS_CHANNEL = "studio-settings";
@@ -43,10 +42,6 @@ export const STUDIO_SETTINGS = {
   // Voice
   holdToTalkKey: { group: "voice", type: "select", label: "Hold-to-talk key", options: HOLD_KEY_OPTIONS, default: HOLD_KEY_OPTIONS[0] },
   replaceBuiltInDictation: { group: "voice", type: "boolean", label: "Microphone button starts Talk", description: "Off uses BB’s one-shot dictation.", default: true },
-  voiceLiveModel: { group: "voice", type: "select", label: "Hands-free model", description: "gpt-live-1 costs about 5¢ a minute plus a small backend model. gpt-realtime-2.1 is billed by token, about 7¢ a minute.", options: LIVE_MODELS, default: LIVE_MODELS[0] },
-  voiceLiveVoice: { group: "voice", type: "select", label: "Hands-free voice", description: "A voice the model doesn’t have uses marin.", options: ALL_VOICES, default: DEFAULT_VOICE },
-  voiceLiveBackendModel: { group: "voice", type: "select", label: "Backend model", description: "gpt-live-1 only. gpt-5.6-luna is the cheapest and fastest.", options: BACKEND_MODELS, default: DEFAULT_BACKEND_MODEL },
-  voiceLiveMonthlyCapUsd: { group: "voice", type: "number", label: "Monthly limit (USD)", description: "Estimated from OpenAI’s usage reports.", default: DEFAULT_CAP_USD, min: 0, max: 10_000 },
 
   // Recordings
   autoTitle: { group: "recordings", type: "boolean", label: "Name recordings", default: true },

@@ -7,62 +7,39 @@
 // "mobile"` sections only for the machine-access plugin picked under
 // "Accessing bb from your phone", so it stays here. API keys come last
 // (ApiKeysSection.tsx).
-import { useRpc, type PluginAppBuilder } from "@get-bb/plugin-sdk/app";
-import { useEffect, useRef, useState } from "react";
+import type { PluginAppBuilder } from "@get-bb/plugin-sdk/app";
+import { useEffect, useRef } from "react";
 import { Button } from "../../kit/ui/index";
 import { FallbackModel, JevConnection } from "../../decisions/ui/register";
 import { ModelSettings } from "../../talk/ui/model-settings";
 import { appliedMenuSettings, menuSettings, needsMenuReload } from "../../reactions/settings";
-import { loadVoiceState } from "../../voice/live/ui/QuickSettings";
-import type { VoiceLiveState, voiceLiveContract } from "../../voice/live/contract";
-import { LIVE_VOICES, usd } from "../../voice/live/shared";
 import { SETTINGS_GROUPS, STUDIO_SETTINGS } from "../schema";
 import { Card, Disclosure, Row, SectionState, Segmented, SettingControl, SettingRow, SubHeading } from "./controls";
 import { ApiKeysSection } from "./ApiKeysSection";
-import { BringOverSection } from "../../bring-over/ui/BringOverSection";
 import { AgentContextSection } from "./AgentContextSection";
 import { DeskPresenceOverlay } from "./DeskPresenceOverlay";
 import { PushSection } from "./PushSection";
 import { SkillsRegistrySection } from "./SkillsRegistrySection";
 import { useStudioSettings } from "./use-settings";
-import { ProfilesSection } from "../../ask/ui/ProfilesSection";
-import { ModelRouterSection } from "../../router/ui/ModelRouterSection";
 import { takeVoiceSectionRequest, VOICE_SECTION_ANCHOR } from "./voice-anchor";
 import { hasHostWindows, useHostWindows } from "../../kit/app/windows";
 import { HOTKEY_ALTERNATIVES, hotkeyHint, hotkeyWords, sameHotkey, useWindowHotkey } from "../../windows/hotkey";
 import { LAUNCHER_WINDOW_ID, launcherWindowOptions } from "../../launcher/shared";
 
-type Rpc = { call(method: string, input: unknown): Promise<unknown> };
-
 function VoiceSection() {
-  const { values } = useStudioSettings();
-  const rpc = useRpc<typeof voiceLiveContract>() as unknown as Rpc;
-  const [voice, setVoice] = useState<VoiceLiveState | null>(null);
   const ref = useRef<HTMLDivElement>(null);
-  useEffect(() => { void loadVoiceState(rpc).then(setVoice, () => {}); }, [rpc, values?.voiceLiveMonthlyCapUsd]);
-  // Asked for by "Voice settings…": sections above load after this mounts
-  // and push it down, so scroll again as the page settles.
   useEffect(() => {
     if (!takeVoiceSectionRequest()) return;
     const timers = [0, 300, 800, 1600].map((ms) => setTimeout(() => ref.current?.scrollIntoView({ block: "start" }), ms));
     return () => timers.forEach(clearTimeout);
   }, []);
-  const model = values?.voiceLiveModel === "gpt-realtime-2.1" ? "gpt-realtime-2.1" : "gpt-live-1";
-  const month = new Date().toLocaleString("en", { month: "long" });
   return (
     <div ref={ref} id={VOICE_SECTION_ANCHOR} data-testid="studio-settings-voice" className="scroll-mt-4">
       <SectionState>
         <Card>
           <SettingRow k="holdToTalkKey" />
           <SettingRow k="replaceBuiltInDictation" />
-          <SubHeading>Hands-free</SubHeading>
-          <SettingRow k="voiceLiveModel" />
-          <SettingRow k="voiceLiveVoice" options={LIVE_VOICES[model]} />
-          <SettingRow k="voiceLiveBackendModel" disabled={model === "gpt-realtime-2.1"} description={model === "gpt-realtime-2.1" ? "Only gpt-live-1 uses a backend model." : undefined} />
-          <SettingRow k="voiceLiveMonthlyCapUsd" prefix="$"
-            description={<>{voice ? `${usd(voice.monthUsd)} used in ${month}. ` : ""}{STUDIO_SETTINGS.voiceLiveMonthlyCapUsd.description}</>} />
         </Card>
-        <p className="mt-2 text-xs text-muted-foreground">Changes apply to the next session.</p>
       </SectionState>
     </div>
   );
@@ -222,11 +199,6 @@ export function registerSettingsApp(app: PluginAppBuilder, windows: boolean = ha
   for (const group of SETTINGS_GROUPS) {
     if (group.id === "windows" && !windows) continue;
     app.slots.settingsSection({ id: `settings-${group.id}`, title: group.title, component: SECTIONS[group.id] });
-    // Profiles (src/ask/profiles.ts): what a new chat starts with; not one of the flat settings.
-    if (group.id === "threads") {
-      app.slots.settingsSection({ id: "settings-profiles", title: "Profiles", component: ProfilesSection });
-      app.slots.settingsSection({ id: "settings-model-router", title: "Model Router", component: ModelRouterSection });
-    }
   }
   app.slots.settingsSection({ id: "skills-registry", title: "Skill registry", component: SkillsRegistrySection });
   app.slots.settingsSection({ id: "mobile-push", title: "Phone notifications", component: PushSection });
@@ -234,5 +206,4 @@ export function registerSettingsApp(app: PluginAppBuilder, windows: boolean = ha
   app.slots.experimental_appOverlay?.({ id: "desk-presence", component: DeskPresenceOverlay });
   app.slots.settingsSection({ id: "api-keys", title: "API keys", component: ApiKeysSection });
   app.slots.settingsSection({ id: "agent-context", title: "Agent context", component: AgentContextSection });
-  app.slots.settingsSection({ id: "bring-over", title: "Bring things over from bb", component: BringOverSection });
 }

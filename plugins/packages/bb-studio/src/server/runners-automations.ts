@@ -14,8 +14,6 @@ import { tasksUnavailable } from "../tasks/store";
 import type { TriggerEngine } from "../triggers/engine";
 import type { EngineScheduler } from "../triggers/scheduler";
 import { STUDIO_LINE_NOTE } from "./bots-core";
-import type { RefuseAsk } from "../ask/lock";
-import type { ModelRouterService } from "../router/service";
 
 export interface RunnersAutomationsDeps {
   bb: BbPluginApi;
@@ -35,10 +33,6 @@ export interface RunnersAutomationsDeps {
   getResumeSweep: () => () => void;
   getThreadResumeSweep: () => () => void;
   getMaintenance: () => BotMaintenance;
-  /** Refuses an Instant chat (src/ask/lock.ts) in every path here that changes a thread it is given. */
-  refuseAsk: RefuseAsk;
-  /** Capability & Usage Model Router (src/router/). */
-  getRouter?: () => ModelRouterService | null;
 }
 
 /**
@@ -62,20 +56,11 @@ export function setupRunnersAndAutomations({
   getResumeSweep,
   getThreadResumeSweep,
   getMaintenance,
-  refuseAsk,
-  getRouter,
 }: RunnersAutomationsDeps) {
-  const resolveRole = async (input: { role: import("../router/shared").RouterRole; caller: string; requires?: import("../router/contract").RouterRequirements }) => {
-    const router = getRouter?.();
-    if (!router) return null;
-    const res = await router.resolve(input);
-    return res.ok && res.candidate ? { providerId: res.candidate.providerId, model: res.candidate.model } : null;
-  };
   // The Bot's runners (src/runners.ts): long-lived threads on their own schedules, quiet unless they report.
   const runners: Runners = new Runners({
     db,
     sdk: bb.sdk,
-    refuseAsk,
     scheduler,
     changed: automationsChanged,
     reported: (runnerId, threadId, level, summary) => {
@@ -88,7 +73,6 @@ export function setupRunnersAndAutomations({
     chain: (botId) => bots.chain(botId),
     botThreads: () => new Set(bots.list().flatMap((bot) => bots.chain(bot.id))),
     warn: (message) => bb.log.warn(message),
-    resolveRole,
   });
   // Runner threads live under their Bot, out of BB's thread list: runners from
   // before (or a hide that failed) are hidden once; retried next startup.
@@ -99,7 +83,6 @@ export function setupRunnersAndAutomations({
   const ownedThreads = new BotOwnedThreads({
     db,
     sdk: bb.sdk,
-    refuseAsk,
     changed: tagsChanged,
     log: (message) => bb.log.warn(message),
     bots: () => bots.list().map((bot) => ({ id: bot.id, chain: bots.chain(bot.id) })),
@@ -168,7 +151,6 @@ export function setupRunnersAndAutomations({
       setPaused: async (botId, paused) => { await getMaintenance().set(botId, { enabled: !paused }); },
       run: async (botId) => { await getMaintenance().run(botId); },
     },
-    resolveRole,
   });
 
   return {

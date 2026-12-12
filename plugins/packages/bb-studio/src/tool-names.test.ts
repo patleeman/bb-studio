@@ -10,7 +10,6 @@ import ts from "typescript";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import plugin from "../server";
 import { rpcContract } from "./public-contract";
-import { VOICE_TOOLS } from "./voice/live/shared";
 import { ALIASED_NAMES, MERGES } from "./merged-tools";
 
 /**
@@ -126,7 +125,7 @@ describe("tool names agents read", () => {
   it("names no retired tool in a prompt, result, hint or error in Studio's code", () => {
     const sources = [join(root, "server.ts"), ...files(join(root, "src"), (path) => /\.tsx?$/.test(path) && !/\.test\.tsx?$/.test(path) && !/\/(test|fixtures)\//.test(path))];
     // Studio's realtime voice agent has its own tools, some named like the retired ones.
-    const voice = new Set<string>([...VOICE_TOOLS]);
+    const voice = new Set<string>();
     const bad = sources.flatMap((path) => {
       const inVoice = relative(root, path).startsWith("src/voice/");
       return literals(path, retired)
@@ -149,7 +148,7 @@ describe("tool names agents read", () => {
   });
 
   it("names no replaced tool (an alias of a merged one) where an agent reads it", () => {
-    const voice = new Set<string>([...VOICE_TOOLS]);
+    const voice = new Set<string>();
     const merged = new Set(MERGES.map((merge) => merge.name));
     const rpcs = new Set(Object.keys(rpcContract));
     // Offered tools' descriptions; a merged tool's own "Replaces …" note names its old tools on purpose.

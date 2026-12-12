@@ -1,6 +1,5 @@
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import { describe, expect, it, vi } from "vitest";
-import { InstantChatLockedError, instantChatRefusal } from "../ask/lock";
 import type { BotView } from "../contract";
 import { chatgptDotInstructions } from "../server/agent-config";
 import { ASK_READS, scopeTools, type ScopeKind } from "../tool-scope";
@@ -39,8 +38,6 @@ function makeBot(overrides: Partial<BotItem> & { id: string; name: string }): Bo
 function createHarness(options: {
   bots: BotItem[];
   callerBotId?: (threadId: string | undefined) => string | undefined;
-  isAskCaller?: (threadId: string) => boolean | Promise<boolean>;
-  lockedTargets?: Set<string>;
   sendImpl?: (args: unknown) => Promise<unknown>;
 }) {
   const send = vi.fn(options.sendImpl ?? (async () => ({ ok: true })));
@@ -55,12 +52,6 @@ function createHarness(options: {
     bb: host.bb,
     bots: { list: (opts) => (opts?.includeArchived ? options.bots : options.bots.filter((each) => each.archivedAt == null)) },
     callerBotId: options.callerBotId ?? (() => undefined),
-    isAskCaller: options.isAskCaller ?? (() => false),
-    refuseAsk: async (threadId, what) => {
-      if (options.lockedTargets?.has(threadId)) {
-        throw new InstantChatLockedError(instantChatRefusal(what));
-      }
-    },
   });
 
   const registered = (
@@ -249,34 +240,6 @@ describe("bots_list and bot_tell", () => {
       { threadId: "thr_chief" },
     );
     expect(res).toContain("cannot send a message to your own thread");
-    expect(send).not.toHaveBeenCalled();
-  });
-
-  it("refuses sending to a locked Instant chat", async () => {
-    const { tool, send } = createHarness({
-      bots: [],
-      lockedTargets: new Set(["thr_ask_locked"]),
-    });
-
-    const res = await tool("bot_tell").execute(
-      { to: "thr_ask_locked", message: "hi" },
-      { threadId: "thr_chief" },
-    );
-    expect(res).toContain("Instant chat");
-    expect(send).not.toHaveBeenCalled();
-  });
-
-  it("refuses sending when the caller is a read-only Ask/Instant chat", async () => {
-    const { tool, send } = createHarness({
-      bots: [makeBot({ id: "bot_dot", name: "Dot", threadId: "thr_dot" })],
-      isAskCaller: (threadId) => threadId === "thr_ask_caller",
-    });
-
-    const res = await tool("bot_tell").execute(
-      { to: "Dot", message: "hi" },
-      { threadId: "thr_ask_caller" },
-    );
-    expect(res).toContain("read-only Instant chats");
     expect(send).not.toHaveBeenCalled();
   });
 

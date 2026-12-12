@@ -13,7 +13,6 @@
 // (Running it here needs a host guard on subframe navigation.)
 import { createElement, useMemo, type ReactNode } from "react";
 import type { z } from "zod";
-import { miniHref } from "../../minis/shared";
 import type { feedPayloadSchemas } from "../contract";
 
 type CustomPayload = z.output<(typeof feedPayloadSchemas)["custom"]>;
@@ -62,16 +61,14 @@ export function cardContent(html: string): CardContent {
   return { nodes, dropped };
 }
 
-export function CustomCard({ payload, summary, onOpen }: { payload: CustomPayload; summary: string; onOpen(href: string, title: string): void }) {
+export function CustomCard({ payload, summary, onOpen: _onOpen }: { payload: CustomPayload; summary: string; onOpen(href: string, title: string): void }) {
   // Parsed once per HTML, not on every render of the card.
   const html = payload.card.type === "html" ? payload.card.html : null;
   const content = useMemo(() => (html === null ? null : cardContent(html)), [html]);
   if (payload.card.type === "mini") {
-    const href = miniHref(payload.card.miniId);
     return (
       <div className="flex items-center gap-3 rounded-md border border-border bg-muted/30 px-3 py-2.5" data-testid="feed-custom-mini">
         <p className="min-w-0 flex-1 text-[13px] text-foreground/80">{summary}</p>
-        <button type="button" data-testid="feed-custom-open" className="shrink-0 rounded-md border border-border px-2.5 py-1 text-[12.5px] hover:bg-state-hover" onClick={() => onOpen(href, "App")}>Open</button>
       </div>
     );
   }
