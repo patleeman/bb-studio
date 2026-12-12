@@ -57,7 +57,7 @@ final class ShellPostureTests: XCTestCase {
     /// desktop: it pushes on Conversations' stack, and what it opens pushes
     /// over it, never twice in a row.
     @MainActor func testMemoryPushesOnConversationsAndLibraryIsATab() {
-        XCTAssertEqual(ShellTab.allCases, [.new, .home, .conversations, .library, .search], "no Memory tab")
+        XCTAssertEqual(ShellTab.allCases, [.new, .conversations, .library, .search], "no Memory or Home tab")
         let router = Router()
         router.tab = .search
         router.open(item: .page(.memory))
@@ -81,21 +81,10 @@ final class ShellPostureTests: XCTestCase {
         XCTAssertEqual(router.path, [.conversation(id: "thr_c")])
     }
 
-    /// Home is the feed alone: an item opens over it (one replaces another),
-    /// and `bbstudio://feed` opens Home, with the item when it names one.
-    @MainActor func testFeedItemsOpenOnHome() {
-        let router = Router()
-        router.tab = .conversations
-        router.follow(.route(.feedItem(id: "fd_1")), store: BotSpacesStore(serverURL: URL(string: "http://feed-home.test")!))
-        XCTAssertEqual(router.tab, .home)
-        XCTAssertEqual(router.feedPath, [.feedItem(id: "fd_1")])
-        XCTAssertEqual(router.path, [], "Conversations' stack untouched")
-        router.feed("fd_2")
-        XCTAssertEqual(router.feedPath, [.feedItem(id: "fd_2")], "one item replaces another")
-        router.feed(nil)
-        XCTAssertEqual(router.feedPath, [], "just the feed")
-        XCTAssertEqual(AppModel.destination(URL(string: "bbstudio://feed/fd_3")!, id: "fd_3"), .feed("fd_3"))
-        XCTAssertEqual(AppModel.destination(URL(string: "bbstudio://feed")!, id: nil), .feed(nil))
+    /// Legacy `bbstudio://feed` links route cleanly to Conversations.
+    @MainActor func testLegacyFeedLinksRouteToConversations() {
+        XCTAssertEqual(AppModel.destination(URL(string: "bbstudio://feed/fd_3")!, id: "fd_3"), .list)
+        XCTAssertEqual(AppModel.destination(URL(string: "bbstudio://feed")!, id: nil), .list)
     }
 
     /// A list's row on the shown tab sets the screen over the list, replacing the one before.

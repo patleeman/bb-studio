@@ -343,7 +343,7 @@ const mainMoveRecord = z.object({
   hostId: z.string().nullable(), hostName: z.string().nullable(), target: z.string(), fromHostId: z.string().nullable(),
   phase: z.enum(["started", "spawned", "pointed", "repointed", "archived", "moved", "rolled-back"]), handoffSeq: z.number().nullable(),
   paused: z.array(z.object({ projectId: z.string(), automationId: z.string() })),
-  repointed: z.object({ automations: z.number(), checkins: z.number(), tasks: z.number(), feed: z.number(), signals: z.number(), workers: z.number(), workbench: z.number(), notes: z.number(), pushLevel: z.boolean() }).nullable(),
+  repointed: z.object({ automations: z.number(), checkins: z.number(), tasks: z.number(), workers: z.number(), workbench: z.number(), notes: z.number(), pushLevel: z.boolean() }).nullable(),
   warnings: z.array(z.string()), createdAt: z.number(), updatedAt: z.number(),
 });
 const mainMoveResult = z.object({ botId: z.string(), results: z.array(z.object({ kind: z.enum(["main", "conversation"]), oldThreadId: z.string(), newThreadId: z.string().nullable(), status: z.enum(["moved", "already-moved", "already-there"]), record: mainMoveRecord.nullable() })) });

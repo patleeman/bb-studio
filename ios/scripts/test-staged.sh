@@ -31,7 +31,6 @@ default_suites=(
   WorkflowUITests
   CollapseSubThreadsUITests
   ArtifactRuntimeUITests
-  FeedStagedUITests
 )
 
 suites=()
@@ -116,17 +115,6 @@ fi
 validate_server_url "$server"
 curl -fsS "$server/health" >/dev/null || { echo "Staged BB server is not healthy at $server" >&2; exit 1; }
 
-# The feed's two staged items, published by the staged thread (needs the data dir: a server this script started).
-qa_feed="${TEST_RUNNER_BBGO_QA_FEED:-}"
-if [[ -z "$qa_feed" && -n "${BB_DATA_DIR:-}" && -n "${TEST_RUNNER_BBGO_QA_BOT:-}" && -n "${qa_thread:-}" ]]; then
-  if qa_feed="$(python3 -I scripts/seed-staged-feed.py "$BB_DATA_DIR" "$TEST_RUNNER_BBGO_QA_BOT" "$qa_thread")"; then
-    echo "Seeded staged feed items: $qa_feed"
-  else
-    echo "Note: could not seed staged feed items (FeedStagedUITests will skip)." >&2
-    qa_feed=""
-  fi
-fi
-
 if [[ -z "$device_id" ]]; then
   read -r sim_runtime sim_type < <(xcrun simctl list -j devicetypes runtimes | python3 -c '
 import json, re, sys
@@ -175,7 +163,6 @@ env TEST_RUNNER_BBGO_QA_SERVER="$server" \
     TEST_RUNNER_BBGO_QA_SENT_THREAD="${qa_sent_thread:-${TEST_RUNNER_BBGO_QA_SENT_THREAD:-}}" \
     TEST_RUNNER_BBGO_QA_PAGE="${qa_page:-${TEST_RUNNER_BBGO_QA_PAGE:-}}" \
     TEST_RUNNER_BBGO_QA_RECORDING="${qa_recording:-${TEST_RUNNER_BBGO_QA_RECORDING:-}}" \
-    TEST_RUNNER_BBGO_QA_FEED="$qa_feed" \
     xcodebuild test-without-building -scheme "$scheme" -configuration "$configuration" -destination "id=$device_id" \
     -derivedDataPath "$derived" CODE_SIGNING_ALLOWED=NO -test-timeouts-enabled YES -default-test-execution-time-allowance 300 -maximum-test-execution-time-allowance 300 \
     -resultBundlePath "$result_bundle" \

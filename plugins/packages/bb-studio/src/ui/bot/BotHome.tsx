@@ -237,7 +237,7 @@ export function useBotControls(view: BotView, refresh: () => void, running: numb
             <DialogHeader>
               <DialogTitle>Delete {bot.name}?</DialogTitle>
               <DialogDescription>
-                Stops {bot.name}, archives its conversations in BB, removes its Feed items, and removes it from your Bot list. Library items are kept.
+                Stops {bot.name}, archives its conversations in BB, and removes it from your Bot list. Library items are kept.
               </DialogDescription>
             </DialogHeader>
             {error ? <p role="alert" className="text-xs text-destructive">{error}</p> : null}

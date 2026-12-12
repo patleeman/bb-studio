@@ -499,13 +499,10 @@ describe("the Bot's space (round 7)", () => {
     expect($('[data-testid="default-model-dialog"]')).toBeNull();
   });
 
-  it("lists shared Home (with aggregated count), Memory, Library, and New, opens each, and selects the one on screen", async () => {
-    state.live["feed.count:*"] = { botId: "*", count: 5 };
+  it("lists shared Memory, Library, and New, opens each, and selects the one on screen", async () => {
     await mount();
-    expect($$('nav[aria-label="Bot pages"] button').map((row) => row.children[1]?.textContent)).toEqual(["Home", "Memory", "Library", "New"]);
-    expect($('[data-testid="space-page-home-count"]')?.textContent).toBe("5");
-    await act(async () => { $('[data-testid="space-page-home"]')!.click(); });
-    expect(state.navigate.toPluginPanel).toHaveBeenLastCalledWith("studio", { subPath: "home" });
+    expect($$('nav[aria-label="Bot pages"] button').map((row) => row.children[1]?.textContent)).toEqual(["Memory", "Library", "New"]);
+    expect($('[data-testid="space-page-home"]')).toBeNull();
     await act(async () => { $('[data-testid="space-page-memory"]')!.click(); });
     expect(state.navigate.toPluginPanel).toHaveBeenLastCalledWith("studio", { subPath: "memory/cos" });
     await act(async () => { $('[data-testid="space-page-library"]')!.click(); });
@@ -517,10 +514,10 @@ describe("the Bot's space (round 7)", () => {
     expect($('[data-testid="space-page-library"]')?.getAttribute("aria-current")).toBeNull();
   });
 
-  it("lists Home, Memory, Library and New for any Bot", async () => {
+  it("lists Memory, Library and New for any Bot", async () => {
     state.live.bot_spaces = { bots: [space("cos", "Chief of Staff", false, "main"), space("home", "Home", false, "home_main")], currentBotId: "home" };
     await mount();
-    expect($$('nav[aria-label="Bot pages"] button').map((row) => row.children[1]?.textContent)).toEqual(["Home", "Memory", "Library", "New"]);
+    expect($$('nav[aria-label="Bot pages"] button').map((row) => row.children[1]?.textContent)).toEqual(["Memory", "Library", "New"]);
     expect($('[data-testid="space-page-automations"]')).toBeNull();
   });
 

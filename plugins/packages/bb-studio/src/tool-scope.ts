@@ -36,8 +36,6 @@ const DESIGN = ["design_save_style", "design_styles", "design_rename", "design_a
 const CODE = ["code_workspace_open", "code_editor_state", "code_show", "code_edit", "code_comments", "code_comment_reply"];
 const WORKBENCH = ["workbench_list", "workbench_open", "workbench_tab", "workbench_arrange"];
 const LOOKS = ["theme", "presence"];
-/** Publishing to the feed: Main, conversations, workers and runners prepare items for the user. */
-const FEED = ["feed_publish", "feed_update", "feed_resolve", "feed_handled", "feed_filters"];
 /** The user's Studio items across kinds: list, tag, move, delete; and the tabs of their Studio workspace. */
 const ITEMS = ["studio_list_items", "studio_tag_items", "studio_move_items", "studio_delete_items"];
 const ITEM_TABS = ["studio_workspace", "studio_open_items", "studio_close_tabs"];
@@ -66,11 +64,11 @@ const ONLY: Partial<Record<ScopeKind, readonly string[]>> = { ask: ASK_READS };
 /** Tools each kind loads up front (those the kind has; a kind turned off in Setup stays off). */
 export const LOADED: Record<ScopeKind, readonly string[]> = {
   // Main: design 114 calls and code_show 34 in a week, so they load here.
-  main: [...PAGES, ...CONVERSATION, "conversation_adopt", ...BOT, ...BOT_OWN, ...AREA, ...DESIGN, "code_show", ...FEED, "message_react"],
-  conversation: [...PAGES, ...CONVERSATION, ...FEED, "message_react"],
+  main: [...PAGES, ...CONVERSATION, "conversation_adopt", ...BOT, ...BOT_OWN, ...AREA, ...DESIGN, "code_show", "message_react"],
+  conversation: [...PAGES, ...CONVERSATION, "message_react"],
   lead: [...PAGES],
-  worker: ["pages_read", "pages_create", "pages_edit", ...FEED],
-  runner: ["runner_report", "pages_read", "pages_edit", ...FEED],
+  worker: ["pages_read", "pages_create", "pages_edit"],
+  runner: ["runner_report", "pages_read", "pages_edit"],
   classifier: [],
   ask: ["pages_read", "studio_list_items"],
 };

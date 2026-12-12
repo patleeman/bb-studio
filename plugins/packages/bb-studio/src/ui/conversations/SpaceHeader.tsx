@@ -25,13 +25,12 @@ export { resumeWord } from "../bot/bot-state";
 export const STUDIO_ROOT_PATH = "/plugins/studio/studio";
 export const AUTOMATIONS_PATH = "/plugins/studio/automations";
 
-export type SpacePage = "home" | "memory" | "skills" | "library" | "new" | "automations" | "conversations";
+export type SpacePage = "memory" | "skills" | "library" | "new" | "automations" | "conversations";
 
 /** Which of the Bot's pages the main view shows, if any. */
 export function spacePageAt(pathname: string): SpacePage | null {
   const path = pathname.replace(/\/+$/, "");
   if (path === STUDIO_ROOT_PATH) return "library";
-  if (/^\/plugins\/studio\/studio\/home(?:\/|$)/.test(path)) return "home";
   if (/^\/plugins\/studio\/studio\/memory(?:\/|$)/.test(path)) return "memory";
   // Skills and Conversations live in Memory now (its Skills and History layers).
   if (/^\/plugins\/studio\/studio\/skills(?:\/|$)/.test(path)) return "memory";
@@ -84,12 +83,11 @@ export interface SpaceMenu {
   newBot(): void;
 }
 
-export function SharedSpaceNav({ bot, glass, page, onPage, feedCount = 0, newKey = null }: {
+export function SharedSpaceNav({ bot, glass, page, onPage, newKey = null }: {
   bot: BotSpace | null;
   glass: boolean;
   page: SpacePage | null;
   onPage(page: SpacePage): void;
-  feedCount?: number;
   newKey?: string | null;
 }) {
   const held = useModifierHeld();
@@ -98,7 +96,7 @@ export function SharedSpaceNav({ bot, glass, page, onPage, feedCount = 0, newKey
     : NAV_HINT;
   const row = (id: SpacePage, label: string, glyph: ReactNode, extra?: ReactNode) => (
     <button key={id} type="button" data-testid={`space-page-${id}`} aria-current={page === id ? "page" : undefined} onClick={() => onPage(id)} className={PAGE_ROW}
-      {...dragSourceProps(bot && id !== "home" && id !== "new" ? refDragItem({ kind: (id === "conversations" ? "archive" : id) satisfies TabKindId, id: bot.id }, label) : null)}>
+      {...dragSourceProps(bot && id !== "new" ? refDragItem({ kind: (id === "conversations" ? "archive" : id) satisfies TabKindId, id: bot.id }, label) : null)}>
       <span aria-hidden className="flex w-4 shrink-0 justify-center text-muted-foreground">{glyph}</span>
       <span className="min-w-0 flex-1 truncate">{label}</span>
       {extra}
@@ -107,12 +105,6 @@ export function SharedSpaceNav({ bot, glass, page, onPage, feedCount = 0, newKey
   return (
     <header data-studio-no-drag="all" data-testid="bot-sidebar-header" className={glass ? "-mx-1.5 flex shrink-0 flex-col px-2 pb-2 pt-1.5" : "sticky top-0 z-10 -mx-1.5 flex shrink-0 flex-col border-b border-border px-2 pb-2 pt-1.5"} style={glass ? undefined : { background: "var(--sidebar, var(--background))" }}>
       <nav aria-label="Bot pages" className="flex flex-col gap-px">
-        {row("home", "Home", <Icon name="studio/home" className="size-4" />, (
-          <span className="flex items-center gap-1">
-            {feedCount ? <span data-testid="space-page-home-count" className="text-xs text-muted-foreground tabular-nums">{feedCount}</span> : null}
-            <kbd className={hintClass}>{formatShortcutHint("⌘⌥H", "Ctrl+Alt+H")}</kbd>
-          </span>
-        ))}
         {row("memory", "Memory", <span className="text-sm leading-none">◈</span>, <kbd className={hintClass}>{formatShortcutHint("⌘⌥M", "Ctrl+Alt+M")}</kbd>)}
         {row("library", "Library", <Icon name="studio/library" className="size-4" />, <kbd className={hintClass}>{formatShortcutHint("⌘⌥L", "Ctrl+Alt+L")}</kbd>)}
         {row("new", "New", <Icon name="MessageSquarePlus" className="size-4" />, newKey ? <kbd data-testid="space-page-new-key" className="rounded border border-border px-1 font-sans text-[10.5px] font-medium text-muted-foreground">{newKey}</kbd> : null)}
@@ -121,11 +113,9 @@ export function SharedSpaceNav({ bot, glass, page, onPage, feedCount = 0, newKey
   );
 }
 
-export function SpaceHeader({ bot, line, resume = null, chooseModel = false, glass, page, onPage, menu, feedCount = 0, newKey = null }: {
+export function SpaceHeader({ bot, line, resume = null, chooseModel = false, glass, page, onPage, menu, newKey = null }: {
   /** The New row's shortcut hint: BB's New conversation shortcut ("⌘N"); null for none. */
   newKey?: string | null;
-  /** Open items in the Bot's feed: the count on its Home row. */
-  feedCount?: number;
   /** Its new Main can't start for want of a model: Choose a model after the line opens its Default model. */
   chooseModel?: boolean;
   bot: BotSpace | null;
@@ -141,7 +131,7 @@ export function SpaceHeader({ bot, line, resume = null, chooseModel = false, gla
   // Each row drags as its page (src/tab-kinds.ts), for the workbench: a drop opens that page as a tab.
   const row = (id: SpacePage, label: string, glyph: ReactNode, extra?: ReactNode) => (
     <button key={id} type="button" data-testid={`space-page-${id}`} aria-current={page === id ? "page" : undefined} onClick={() => onPage(id)} className={PAGE_ROW}
-      {...dragSourceProps(bot && id !== "home" && id !== "new" ? refDragItem({ kind: (id === "conversations" ? "archive" : id) satisfies TabKindId, id: bot.id }, label) : null)}>
+      {...dragSourceProps(bot && id !== "new" ? refDragItem({ kind: (id === "conversations" ? "archive" : id) satisfies TabKindId, id: bot.id }, label) : null)}>
       <span aria-hidden className="flex w-4 shrink-0 justify-center text-muted-foreground">{glyph}</span>
       <span className="min-w-0 flex-1 truncate">{label}</span>
       {extra}
@@ -173,7 +163,6 @@ export function SpaceHeader({ bot, line, resume = null, chooseModel = false, gla
         </DropdownMenu>
       </div>
       <nav aria-label="Bot pages" className="mt-2 flex flex-col gap-px">
-        {row("home", "Home", <Icon name="studio/home" className="size-4" />, feedCount ? <span data-testid="space-page-home-count" className="text-xs text-muted-foreground tabular-nums">{feedCount}</span> : null)}
         {row("memory", "Memory", <span className="text-sm leading-none">◈</span>)}
         {row("library", "Library", <Icon name="studio/library" className="size-4" />)}
         {row("new", "New", <Icon name="MessageSquarePlus" className="size-4" />, newKey ? <kbd data-testid="space-page-new-key" className="rounded border border-border px-1 font-sans text-[10.5px] font-medium text-muted-foreground">{newKey}</kbd> : null)}

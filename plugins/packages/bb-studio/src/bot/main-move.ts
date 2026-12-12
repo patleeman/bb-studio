@@ -53,7 +53,7 @@ export type MovePhase = typeof MOVE_PHASES[number];
 const before = (phase: MovePhase, than: MovePhase) => MOVE_PHASES.indexOf(phase) < MOVE_PHASES.indexOf(than);
 const open = (record: MoveRecord) => record.phase !== "moved" && record.phase !== "rolled-back";
 
-export interface Repointed { automations: number; checkins: number; tasks: number; feed: number; signals: number; workers: number; workbench: number; notes: number; pushLevel: boolean }
+export interface Repointed { automations: number; checkins: number; tasks: number; workers: number; workbench: number; notes: number; pushLevel: boolean }
 export interface MoveRecord {
   id: string;
   botId: string;
@@ -103,8 +103,6 @@ export interface MainMoveDeps {
   recordConversation(threadId: string, botId: string): void;
   /** The handoff text (history from BB's log) for a thread that moves. Throws when it can't be built. */
   history(threadId: string, input: { providerId: string; model: string | null; title: string; detail: string }): Promise<string>;
-  /** Signals: sources and waiting wakes owned by `from` name `to`, and restart. Null when Signals isn't loaded. */
-  signals(): { repointOwner(from: string, to: string): Promise<number> } | null;
   /** BB's automations plugin is off: no BB automations to pause or re-point. */
   automationsOff(): Promise<boolean>;
   changed(): void;
@@ -377,7 +375,7 @@ export class MainMoves {
 
   /** Everything that names `from` by thread id names `to` after. Each part is best effort; what failed is a warning. */
   async repoint(from: string, to: string, warnings: string[]): Promise<Repointed> {
-    const out: Repointed = { automations: 0, checkins: 0, tasks: 0, feed: 0, signals: 0, workers: 0, workbench: 0, notes: 0, pushLevel: false };
+    const out: Repointed = { automations: 0, checkins: 0, tasks: 0, workers: 0, workbench: 0, notes: 0, pushLevel: false };
     const step = async (what: string, fn: () => unknown) => { try { await fn(); } catch (error) { warnings.push(`${what}: ${errorMessage(error)}`); } };
     await step("BB automations", async () => {
       const [fromEnv, toEnv] = await Promise.all([this.thread(from).then((t) => t?.environmentId ?? null).catch(() => null), this.thread(to).then((t) => t?.environmentId ?? null).catch(() => null)]);
@@ -391,22 +389,6 @@ export class MainMoves {
     });
     await step("Check-ins", () => { out.checkins = this.run("UPDATE bot_automations SET target_thread_id = ? WHERE target_thread_id = ?", to, from); });
     await step("Tasks", () => { out.tasks = new TaskStore(this.deps.db, () => this.deps.changed()).repointThread(from, to); });
-    await step("Feed", () => {
-      this.deps.db.transaction(() => {
-        out.feed += this.run("UPDATE OR IGNORE feed_items SET publisher_id = ? WHERE publisher_type = 'thread' AND publisher_id = ?", to, from);
-        out.feed += this.run("UPDATE feed_items SET thread_id = ? WHERE thread_id = ?", to, from);
-        out.feed += this.run("UPDATE OR IGNORE feed_publishers SET publisher_id = ? WHERE publisher_type = 'thread' AND publisher_id = ?", to, from);
-        this.run("DELETE FROM feed_publishers WHERE publisher_type = 'thread' AND publisher_id = ?", from);
-        out.feed += this.run("UPDATE OR IGNORE feed_route_threads SET thread_id = ? WHERE thread_id = ?", to, from);
-        this.run("DELETE FROM feed_route_threads WHERE thread_id = ?", from);
-        out.feed += this.run("UPDATE OR IGNORE feed_route_threads SET publisher_id = ? WHERE publisher_type = 'thread' AND publisher_id = ?", to, from);
-        this.run("DELETE FROM feed_route_threads WHERE publisher_type = 'thread' AND publisher_id = ?", from);
-        out.feed += this.run("UPDATE feed_pending SET publisher_id = ? WHERE publisher_type = 'thread' AND publisher_id = ?", to, from);
-      })();
-      const left = this.count("SELECT COUNT(*) AS n FROM feed_items WHERE publisher_type = 'thread' AND publisher_id = ?", from);
-      if (left) warnings.push(`Feed: ${left} item${left === 1 ? "" : "s"} published by the old thread kept its name (the new thread has an item with the same key).`);
-    });
-    await step("Signals", async () => { out.signals = await this.deps.signals()?.repointOwner(from, to) ?? 0; });
     await step("Workers", () => { out.workers = this.run("UPDATE bot_threads SET owner_conversation_id = ? WHERE owner_conversation_id = ?", to, from); });
     await step("Workbench", () => {
       out.workbench += this.run("UPDATE OR IGNORE thread_workbench_tabs SET thread_id = ? WHERE thread_id = ?", to, from);
@@ -432,10 +414,6 @@ export class MainMoves {
       if (/no such table/i.test(errorMessage(error))) return 0;
       throw error;
     }
-  }
-
-  private count(sql: string, ...args: unknown[]): number {
-    try { return (this.deps.db.prepare(sql).get(...args) as { n: number }).n; } catch { return 0; }
   }
 
   private rpc(pluginId: string, method: string, input: unknown): Promise<unknown> {
@@ -495,7 +473,7 @@ export function formatMove(result: MoveResult): string {
     if (each.status === "already-there") return `${what} ${each.oldThreadId}: already on that machine; nothing to do.`;
     const lines = [`${what} ${each.oldThreadId} → ${each.newThreadId} (${each.status === "already-moved" ? "moved before" : "moved"}${r?.hostName ? `, on ${r.hostName}` : ""}). The old thread is archived; roll back with: bb studio main-migrate rollback ${each.oldThreadId}`];
     const p = r?.repointed;
-    if (p) lines.push(`  re-pointed: ${p.automations} BB automations, ${p.checkins} check-in rows, ${p.tasks} tasks, ${p.feed} feed rows, ${p.signals} Signals owners/wakes, ${p.workers} workers, ${p.workbench} Workbench rows, ${p.notes} page notes/chats${p.pushLevel ? ", push level" : ""}`);
+    if (p) lines.push(`  re-pointed: ${p.automations} BB automations, ${p.checkins} check-in rows, ${p.tasks} tasks, ${p.workers} workers, ${p.workbench} Workbench rows, ${p.notes} page notes/chats${p.pushLevel ? ", push level" : ""}`);
     for (const warning of r?.warnings ?? []) lines.push(`  warning: ${warning}`);
     return lines.join("\n");
   }).join("\n"));

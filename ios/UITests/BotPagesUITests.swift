@@ -10,7 +10,7 @@ final class BotPagesUITests: ServerIsolatedUITestCase {
     private func launch(_ extra: [String] = []) {
         app.launchArguments += ["-skipPushPrompt", "YES", "-qaBotDemo", "chat", "-qaSpacesDemo", "list"] + extra
         app.launchOffline()
-        XCTAssertTrue(app.descendants(matching: .any).matching(NSPredicate(format: "identifier == %@", "feedHome")).firstMatch.waitForExistence(timeout: 30), "the app opens on Home")
+        XCTAssertTrue(app.tab("New").waitForExistence(timeout: 30), "the app opens on New")
     }
 
     private func openPage(_ page: String) {

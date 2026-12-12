@@ -28,8 +28,6 @@ final class ConversationsUITests: ServerIsolatedUITestCase {
         let tab = app.tab("Conversations")
         XCTAssertTrue("\(tab.value ?? "") \(tab.label)".contains("1"), "the tab's badge counts it: \(tab.value ?? "") \(tab.label)")
         shot("conversations-needs-you")
-        app.tab("Home").tap()
-        XCTAssertFalse(app.descendants(matching: .any)["feedNeedsYou"].exists, "not on Home")
         guard UIDevice.current.name.lowercased().contains("duo") else { return }
         // The open Duo: Conversations' list beside the conversation.
         XCUIDevice.shared.system.open(URL(string: "bbstudio://qa-duo/landscape")!)

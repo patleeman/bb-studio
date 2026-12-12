@@ -44,7 +44,7 @@ describe("tool scope by thread kind", () => {
   });
 
   it("gives an ask exactly its reads, on Codex and in lean mode, and no tool Studio adds later", () => {
-    const full = [...CONVERSATION_FULL, "feed_publish", "feed_update", "feed_resolve", "signals_card_draft", "conversation_adopt"];
+    const full = [...CONVERSATION_FULL, "conversation_adopt"];
     const reach = (each: ReturnType<typeof scopeTools>) => [...each.loaded, ...each.onDemand].sort();
     const ask = scopeTools({ kind: "ask", full, providerId: "codex", lean: false, deferSupported: true, extras: ON_DEMAND_EXTRAS });
     // Loaded: a page and the user's items, so "list my Studio items" needs no search.
@@ -52,7 +52,7 @@ describe("tool scope by thread kind", () => {
     expect(reach(ask)).toEqual([...ASK_READS].sort());
     // Every write a conversation has stays out.
     const writes = ["automation_create", "automation_update", "automation_run_now", "automation_delete", "automation_pause", "automation_resume", "runner_migrate",
-      "bot_skill_edit", "bot_profile_update", "bot_state", "feed_publish", "feed_update", "feed_resolve", "studio_delete_items", "studio_move_items", "studio_tag_items",
+      "bot_skill_edit", "bot_profile_update", "bot_state", "studio_delete_items", "studio_move_items", "studio_tag_items",
       "pages_create", "pages_edit", "pages_comments", "design_write_screen", "design_edit_screen", "design_capture_screen", "design_reply_comment", "whiteboard_update", "apps_create", "apps_live", "minis_update", "minis_data",
       "area_update", "theme", "presence", "workbench_open", "studio_workspace", "studio_open_items", "studio_close_tabs", "code_show", "code_edit",
       "bot_needs_you", "bot_finish_done", "conversation_continue_new", "conversation_adopt"];

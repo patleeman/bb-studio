@@ -499,7 +499,7 @@ extension BBClient {
     }
 
     /// Permanently removes a non-primary Bot (`bot_remove`): stops it, archives its
-    /// conversations in BB, removes its Feed items, and keeps Library items.
+    /// conversations in BB, and keeps Library items.
     @discardableResult
     public func removeBot(botId: String) async throws -> BotRemoveResult {
         let output: Studio.BotRemoveOutput = try await rpc(

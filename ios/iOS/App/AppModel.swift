@@ -32,10 +32,6 @@ enum Route: Hashable {
     case settings
     /// The Bot's theme picker.
     case theme
-    /// A feed item, whole: pushed from Home's feed (or the open Duo's right page).
-    case feedItem(id: String)
-    /// The feed's snoozed items, with when each comes back.
-    case feedSnoozed
 }
 
 extension Route {
@@ -131,7 +127,6 @@ final class AppModel: ObservableObject {
             self?.realtime.pauseThreadList(idle)
         }
         #if DEBUG
-        FeedDemo.install()
         BotSpacesDemo.install(BotSpacesStore.shared)
         #endif
     }
@@ -221,7 +216,7 @@ final class AppModel: ObservableObject {
     /// `dictate`, `record`, `write`, `handsfree`, `new`, `studio` (or `talk`),
     /// `usage`, `archived`, `drawing[s][/<id>]`, `pages`, `recordings`,
     /// `artifacts`, `designs`, `mini[s][/<id>]`, `bots`, `chief`/`web`, `bot-talk` (also `chief-talk`), `loops`,
-    /// `settings` and `feed[/<item id>]` (Home, or the item opened). Anything else opens the Conversations list.
+    /// and `settings`. Anything else opens the Conversations list.
     func handle(_ url: URL) {
         guard AppLink.handles(url), AppLink.acceptsOrigin(url, serverURL: serverURL) else { return }
         let id = url.pathComponents.dropFirst().first
@@ -249,7 +244,6 @@ final class AppModel: ObservableObject {
         case "artifact", "artifacts": .studio(kind: "artifact", id.map { .artifact(id: $0) })
         case "design", "designs": .studio(kind: "design", id.map { .design(id: $0) })
         case "bot": .bot(id)
-        case "feed": .feed(id)
         case "review", "reviews": .studio(kind: "review", id.map { .datasetReview(id: $0) })
         case "dictate": .sheet(.dictation(threadId: id, autoStart: true))
         case "record": .sheet(.recording)

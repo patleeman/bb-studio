@@ -19,22 +19,12 @@ import { workspaceRpcContract as workspace } from "./workbench-agent/contract";
 import { botThreadsEvents } from "./bot/threads-contract";
 import { needsYouClientContract as needsYou } from "./needs-you/contract";
 import { messageReactionsEvents, reactionsRpcContract as reactions } from "./reactions/contract";
-import { feedClientContract, feedEvents, feedItem, feedPayloadSchemas, feedPublisher, feedRpcContract as feed, FEED_CHANGED_CHANNEL } from "./feed/contract";
-export const contractParts = { scheduled, code, decisions, studio, artifacts, drawings, designs, recordings, pages, notes, settings, memory, links, tasks, work, workspace, feed, needsYou, reactions };
-export const rpcContract = defineRpcContract({ ...scheduled, ...code, ...decisions, ...studio, ...artifacts, ...drawings, ...designs, ...recordings, ...pages, ...notes, ...settings, ...memory, ...links, ...tasks, ...work, ...workspace, ...feed, ...needsYou, ...reactions });
-export const realtimeEvents = { ...botThreadsEvents, ...workspaceEvents, ...feedEvents, ...messageReactionsEvents };
+export const contractParts = { scheduled, code, decisions, studio, artifacts, drawings, designs, recordings, pages, notes, settings, memory, links, tasks, work, workspace, needsYou, reactions };
+export const rpcContract = defineRpcContract({ ...scheduled, ...code, ...decisions, ...studio, ...artifacts, ...drawings, ...designs, ...recordings, ...pages, ...notes, ...settings, ...memory, ...links, ...tasks, ...work, ...workspace, ...needsYou, ...reactions });
+export const realtimeEvents = { ...botThreadsEvents, ...workspaceEvents, ...messageReactionsEvents };
 
-/**
- * Generated into Swift before any native code references them (the
- * generator otherwise keeps only what the app uses): the feed's client
- * methods, its channel, and one payload type per kind (`Studio.FeedEmailPayload`).
- */
 export const swiftPinned = {
-  methods: Object.keys(feedClientContract),
-  channels: [FEED_CHANGED_CHANNEL],
-  types: {
-    FeedPublisher: feedPublisher,
-    FeedItem: feedItem,
-    ...Object.fromEntries(Object.entries(feedPayloadSchemas).map(([kind, schema]) => [`Feed${kind.replace(/(^|_)([a-z])/g, (_, _s, c: string) => c.toUpperCase())}Payload`, schema])),
-  },
+  methods: [] as string[],
+  channels: [] as string[],
+  types: {},
 };

@@ -19,9 +19,7 @@ import { setupBotThreadExtras, setupBotThreads } from "./src/server/bot-threads-
 import { registerBotTools } from "./src/server/bot-tools";
 import { setupBotsCore } from "./src/server/bots-core";
 import { setupBuiltins } from "./src/server/builtins-wiring";
-import { setupFeed } from "./src/server/feed-wiring";
 import { setupNeedsYou } from "./src/server/needs-you-wiring";
-import { setupSignals } from "./src/server/signals-wiring";
 import { registerStudioCli } from "./src/server/cli";
 import { registerCollectionTools } from "./src/server/collection-tools";
 import { setupHubWiring } from "./src/server/hub-wiring";
@@ -147,13 +145,10 @@ export default async function plugin(bb: BbPluginApi) {
   });
 
   // When Needs you last pushed about each conversation: its reply push stays quiet for a few minutes after it.
-  const feedPushedAt = new Map<string, number>();
-  // The Feed's record of the user's typed replies, set once the feed is wired below.
-  let feedReply: (threadId: string, sequence: number) => boolean = () => false;
+  const needsYouPushedAt = new Map<string, number>();
   setupMainPush({
-    bb, bots: botsCore.bots, botThreads: botThreadsWiring.botThreads, triggers, feedPushedAt,
+    bb, bots: botsCore.bots, botThreads: botThreadsWiring.botThreads, triggers, needsYouPushedAt,
     pushRpc: botThreadsWiring.pushRpc, restoreMainFailed: botThreadsWiring.restoreMainFailed,
-    feedReply: (threadId, sequence) => feedReply(threadId, sequence),
   });
 
   const botThreadExtras = setupBotThreadExtras({
@@ -266,35 +261,15 @@ export default async function plugin(bb: BbPluginApi) {
     starredItems: views.starredItems, resolveProject, moveItemsReport, mainMoves: botThreadsWiring.mainMoves,
   });
 
-  // The feed (src/feed/): its tools come after the others so the earlier order, and prompt caches, stay.
-  const feedWiring = setupFeed({
-    bb, db, triggers, getBots: () => botsCore.bots, getThreadStore: () => botThreadsWiring.botThreads.store,
-    runnerBot: (threadId) => runnersWiring.runners.forThread(threadId)?.bot_id ?? null,
-    sideThreadBot: (threadId) => botCare.sideThreads.forThread(threadId)?.botId ?? null,
-    runners: runnersWiring.runners,
-    claimThread: (threadId, botId) => runnersWiring.ownedThreads.claim(threadId, botId, "automation"),
-    createPage: (input) => builtins.pages.createPage(input),
-  });
-  feedReply = (threadId, sequence) => feedWiring.feed.store.isReply(threadId, sequence);
-
   // Needs you (src/needs-you/): what waits on the user in a Bot's threads, as a mark on its conversation and one push.
   // Approvals and questions from the background (other plugins' needsYou.ask, a plugin's decision) are asked there too.
-  const needsYouWiring = setupNeedsYou({
-    bb, db, bots: botsCore.bots, botThreads: botThreadsWiring.botThreads, feed: feedWiring.feed,
+  setupNeedsYou({
+    bb, db, bots: botsCore.bots, botThreads: botThreadsWiring.botThreads,
     onNeedsYouChanged: botThreadsWiring.onNeedsYouChanged,
     areaAsks: areasWiring.areaAsks, handleAreaItem: areasWiring.handleAreaItem, handleAreaTask: areasWiring.handleAreaTask, pushRpc: botThreadsWiring.pushRpc, triggers,
-    pushing: (conversationId) => feedPushedAt.set(conversationId, Date.now()),
+    pushing: (conversationId) => needsYouPushedAt.set(conversationId, Date.now()),
     onAreasRead: areasWiring.onAreasRead,
   });
-  feedWiring.countBadge(() => needsYouWiring.needsYou.count());
-
-  // Signals (src/signals/): outside events into the feed, as Studio's own publisher.
-  const signalsWiring = setupSignals({
-    bb, db, feed: feedWiring.feed, registerLocalPublisher: feedWiring.registerLocalPublisher,
-    runners: runnersWiring.runners, systemOne: (input, signal) => builtins.decisions.ask.systemOne(input as never, signal) as never,
-    defaultBot: () => botsCore.bots.stored()?.id ?? null, isDisposed,
-  });
-  botThreadsWiring.attachSignals(signalsWiring.signals);
 
   ({ recentReactionsContext } = setupMessageReactions({
     bb,

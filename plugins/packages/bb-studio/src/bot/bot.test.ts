@@ -1856,7 +1856,7 @@ it("end to end: Main on host A moves to host B; its heartbeat and a BB automatio
   const moves = new MainMoves({
     db: x.db as never, sdk: x.bb.sdk, kv: { get: async <T>(key: string) => kv.get(key) as T | undefined, set: async (key, value) => { kv.set(key, value); } },
     bot: (ref) => x.bots.stored(ref), pointMain: (botId, threadId, previous) => x.bots.moveMain(botId, threadId, previous),
-    conversation: () => null, recordConversation: () => {}, history: async () => "history", signals: () => null, automationsOff: async () => false, changed: () => {},
+    conversation: () => null, recordConversation: () => {}, history: async () => "history", automationsOff: async () => false, changed: () => {},
   });
 
   const result = await moves.migrate({ machine: "box-b" });

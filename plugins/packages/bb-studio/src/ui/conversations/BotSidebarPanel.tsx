@@ -67,9 +67,6 @@ import { botLanding, threadLocator } from "../bot/threadListSwitch";
 import { resumeWord, SharedSpaceNav, spaceLine, spacePageAt, type SpacePage } from "./SpaceHeader";
 import { useNewConversationKey } from "../new-conversation-key";
 import { requestNew } from "./new-page";
-import { FEED_SUBPATH } from "../../feed/ui/route";
-import { useFeedCount } from "../../feed/ui/use-feed-count";
-import { ALL_BOTS_ID } from "../../feed/contract";
 import { useAppMode } from "./app-mode";
 import { publishSceneSignals, workerSlots } from "../../theme/signals";
 import { ProviderMark } from "./ProviderMark";
@@ -1100,18 +1097,15 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
     );
   }, [draggingBotId, dropTarget, resolveDropPosition, bots, call, spaces]);
 
-  // Aggregated Home badge across all bots when multiple bots exist.
-  const feedCount = useFeedCount(bots.length > 1 ? ALL_BOTS_ID : bot?.id ?? null);
   const openPage = useCallback((next: SpacePage) => {
     if (!bot) return;
-    if (next === "home") toPanel(bots.length > 1 ? FEED_SUBPATH : `${FEED_SUBPATH}/${encodeURIComponent(bot.id)}`);
-    else if (next === "memory") toPanel(`${MEMORY_SUBPATH}/${encodeURIComponent(bot.id)}`);
+    if (next === "memory") toPanel(`${MEMORY_SUBPATH}/${encodeURIComponent(bot.id)}`);
     else if (next === "skills") toPanel(skillsPagePath(bot.id));
     else if (next === "library") toPanel();
     else if (next === "new") newConversation();
     else if (next === "automations") { navigate.toPluginPanel("automations"); onNavigate(); }
     else if (next === "conversations") toPanel(olderPath(bot.id));
-  }, [bot, bots.length, toPanel, navigate, onNavigate]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [bot, toPanel, navigate, onNavigate]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const focusSidebar = useCallback(() => {
     const root = navRef.current;
@@ -1265,7 +1259,7 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
     <nav aria-label={bots.length > 1 ? "Bots" : (bot ? bot.name : "Bot")} data-testid="bot-sidebar" ref={navRef} onKeyDown={handleSidebarKeyDown} className={glass ? GLASS_NAV : "studio-root relative flex min-h-full shrink-0 flex-col px-1.5"}>
       <NoDragStyle />
       <div data-testid="bot-sidebar-rows" {...(glass ? { "data-fork-overlay-scroll": "" } : {})} className={glass ? GLASS_ROWS : "contents"} style={glass ? { maskImage: ROWS_FADE, WebkitMaskImage: ROWS_FADE } : undefined}>
-        <SharedSpaceNav newKey={newKey} feedCount={feedCount} bot={bot} glass={glass} page={page} onPage={openPage} />
+        <SharedSpaceNav newKey={newKey} bot={bot} glass={glass} page={page} onPage={openPage} />
         {editingBot ? <EditSpace key={editingBot.id} bot={editingBot} bots={bots} stage={stage} onClose={() => setEditing(null)} /> : null}
         {editingInSidebar ? null : (
           <div data-testid="bot-groups" className="flex flex-col pb-2">

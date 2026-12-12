@@ -31,7 +31,6 @@ import { buildHandoff, MoveHandoffs, type HandoffDeps } from "../provider-move/h
 import { readFile, rm } from "node:fs/promises";
 import { MainMoves, MOVE_HISTORY_TOKENS } from "../bot/main-move";
 import { automationsPluginOff } from "../automations-plugin";
-import type { SignalsService } from "../signals/service";
 import { quietByDefault } from "../push-levels";
 import type { Runners } from "../runners";
 import type { StudioServices } from "../services";
@@ -162,8 +161,6 @@ export function setupBotThreads({
     kv: bb.storage.kv,
     log: (message) => bb.log.warn(message),
   };
-  // Signals starts later (server.ts attaches it): a move before then has no Signals to re-point.
-  let signalsService: SignalsService | null = null;
   const mainMoves = new MainMoves({
     db, sdk: bb.sdk, kv: bb.storage.kv,
     bot: (ref) => ref ? bots.stored(ref) ?? bots.list().find((each) => each.name.toLowerCase() === ref.trim().toLowerCase()) ?? null : bots.stored(),
@@ -175,7 +172,6 @@ export function setupBotThreads({
       // The text goes into the new thread's first message; the transcript stays for it to grep.
       try { return await readFile(built.handoffPath, "utf8"); } finally { await rm(built.handoffPath, { force: true }).catch(() => undefined); }
     },
-    signals: () => signalsService,
     automationsOff: automationsPluginOff(bb.sdk),
     changed: () => botThreadsChanged(bots.list().map((bot) => ({ botId: bot.id, kinds: ["conversations"] as const }))),
   });
@@ -230,7 +226,6 @@ export function setupBotThreads({
     threadSeeds,
     moveHandoffs,
     mainMoves,
-    attachSignals: (service: SignalsService) => { signalsService = service; },
     pushRpc,
     onNeedsYouChanged: (listener: () => void) => { needsYouListeners.add(listener); return () => { needsYouListeners.delete(listener); }; },
   };

@@ -178,7 +178,7 @@ enum DuoDemo {
             case "bot": Router.shared.conversations([])
             case "studio": Router.shared.conversations([.studio])
             case "settings": Router.shared.conversations([.settings])
-            case "home": Router.shared.tab = .home
+            case "new": Router.shared.tab = .new
             case "conversations": Router.shared.tab = .conversations
             case "library": Router.shared.tab = .library
             case "search": Router.shared.tab = .search

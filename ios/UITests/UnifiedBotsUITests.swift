@@ -60,11 +60,8 @@ final class UnifiedBotsUITests: ServerIsolatedUITestCase {
 
     /// Single-bot installs keep the clean single-bot layout: no collapse chevrons and no BotScopePills.
     func testSingleBotHidesCollapseChevronsAndScopePills() {
-        launch(["-qaOneBot", "-qaFeedDemo"])
-        XCTAssertTrue(any("feedRow-fd_email").waitForExistence(timeout: 30), "Home loads")
-        XCTAssertFalse(any("botScopePills").exists, "BotScopePills hidden on Home with 1 bot")
-
-        XCTAssertTrue(app.openConversations(timeout: 15))
+        launch(["-qaOneBot"])
+        XCTAssertTrue(app.openConversations(timeout: 30))
         XCTAssertTrue(any("homeBot").waitForExistence(timeout: 10), "single-bot header")
         XCTAssertFalse(app.buttons["botGroupToggle-bot_juniper"].exists, "no collapse chevron on 1 bot")
         XCTAssertFalse(app.buttons["botGroupNew-bot_juniper"].exists, "no duplicate + button on 1 bot")
@@ -74,30 +71,12 @@ final class UnifiedBotsUITests: ServerIsolatedUITestCase {
         XCTAssertFalse(any("botScopePills").exists, "BotScopePills hidden on Library with 1 bot")
     }
 
-    /// BotScopePills on Home (defaults to All), Library (defaults to All with bot badges), and Memory (defaults to active bot, switches to All).
-    func testBotScopePillsAcrossHomeLibraryAndMemory() {
-        launch(["-qaFeedDemo", "-qaMultiBotFeed"])
-        // Home defaults to All: Juniper item visible at top and BotScopePills present
-        XCTAssertTrue(any("feedRow-fd_email").waitForExistence(timeout: 30), "Juniper item in All")
-        XCTAssertTrue(any("botScopePills").exists, "BotScopePills on Home")
-
-        // Filter Home to Home bot only
-        let homePill = app.buttons["botScopePill-bot_home"]
-        XCTAssertTrue(homePill.waitForExistence(timeout: 5))
-        homePill.tap()
-        XCTAssertTrue(any("feedRow-fd_home_quote").waitForExistence(timeout: 10), "Home item remains")
-        XCTAssertTrue(any("feedRow-fd_email").waitForNonExistence(timeout: 10), "Juniper item filtered out")
-
-        // Back to All: Juniper item returns and scrolling reaches the Home item in All
-        app.buttons["botScopePill-all"].tap()
-        XCTAssertTrue(any("feedRow-fd_email").waitForExistence(timeout: 10), "Juniper item back in All")
-        let homeItem = any("feedRow-fd_home_quote")
-        for _ in 0..<8 where !homeItem.exists { app.swipeUp() }
-        XCTAssertTrue(homeItem.waitForExistence(timeout: 10), "Home item in All")
-
+    /// BotScopePills on Library (defaults to All with bot badges) and Memory (defaults to active bot, switches to All).
+    func testBotScopePillsAcrossLibraryAndMemory() {
+        launch()
         // Library defaults to All: both Juniper and Home items show
         app.tab("Library").tap()
-        XCTAssertTrue(any("library-page").waitForExistence(timeout: 10))
+        XCTAssertTrue(any("library-page").waitForExistence(timeout: 30))
         XCTAssertTrue(any("library-row-pg_demo_trip").waitForExistence(timeout: 15), "Juniper page in All")
         XCTAssertTrue(any("library-row-pg_demo_groceries").waitForExistence(timeout: 10), "Home page in All")
 
@@ -115,18 +94,6 @@ final class UnifiedBotsUITests: ServerIsolatedUITestCase {
         let homeSection = any("memoryBotSection-bot_home")
         for _ in 0..<4 where !homeSection.exists { app.swipeUp() }
         XCTAssertTrue(homeSection.waitForExistence(timeout: 10), "Home section in All Memory")
-    }
-
-    /// Tapping an inline card action directly in Home's List triages the item without opening FeedItemScreen.
-    func testInlineCardActionTriagesWithoutOpeningDetail() {
-        launch(["-qaFeedDemo"])
-        XCTAssertTrue(any("feedRow-fd_overdue").waitForExistence(timeout: 30), "Overdue card on Home")
-        let complete = app.buttons["feedCardSecond-fd_overdue"]
-        XCTAssertTrue(complete.waitForExistence(timeout: 5), "Inline Complete button on overdue card")
-        complete.tap()
-        XCTAssertTrue(any("feedRow-fd_overdue").waitForNonExistence(timeout: 10), "Inline Complete clears card from Home")
-        XCTAssertFalse(any("feedItemScreen").exists, "Inline action does not push FeedItemScreen")
-        XCTAssertTrue(any("feedToastUndo").waitForExistence(timeout: 5), "Undo toast appears after inline triage")
     }
 
     /// Single-thread Bots hide `+` in the sidebar and are excluded from the New Conversation Bot picker,

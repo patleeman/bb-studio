@@ -25,7 +25,6 @@ vi.mock("../../kit/app/index", () => ({
   Icon: () => null,
   DropdownMenu: () => null, DropdownMenuTrigger: () => null, DropdownMenuContent: () => null, DropdownMenuItem: () => null,
 }));
-vi.mock("../../feed/ui/HeadsUp", () => ({ HeadsUp: () => null }));
 vi.mock("./ConversationApprovals", () => ({ ConversationApprovals: () => null, ConversationApprovalsBanner: () => null }));
 
 import { ReadOnlyFallbackBanner } from "./ReadOnlyComposer";

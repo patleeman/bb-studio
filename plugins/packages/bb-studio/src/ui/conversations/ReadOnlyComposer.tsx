@@ -38,7 +38,6 @@ import { useState, useSyncExternalStore, type KeyboardEvent, type ReactNode } fr
 import type { BotThreadInfo } from "../../bot/threads-contract";
 import { Icon } from "../../kit/app/index";
 import { registerThreadBanner, registerThreadHeader, type ThreadHeaderDecoration } from "../../kit/app/host-sdk";
-import { HeadsUp } from "../../feed/ui/HeadsUp";
 import { useComposerThread } from "../../kit/composer";
 import { errorMessage } from "../../kit/format";
 import { useCall, useLive } from "../live";
@@ -229,19 +228,17 @@ export function useThreadHeaderParts({ threadId }: { threadId: string }): Thread
   return { title: header?.title ?? null, detail: header ? <span data-testid="conversation-bot" className={CONVERSATION_BOT}>with {header.bot}</span> : null, worker: false, needsYou: info?.kind === "conversation" && !info.archivedAt ? info.needsYou?.reason ?? null : null };
 }
 
-/** Every thread's header ends with Home's title-bar line (HeadsUp draws nothing when there's nothing to say). */
 export function useStudioThreadHeader({ threadId }: { threadId: string }): ThreadHeaderDecoration {
   const { title, detail, worker, needsYou } = useThreadHeaderParts({ threadId });
-  const end = <HeadsUp />;
-  if (worker) return { after: <span className="studio-root">{detail}</span>, end };
-  if (!detail && !needsYou) return { end };
+  if (worker) return { after: <span className="studio-root">{detail}</span> };
+  if (!detail && !needsYou) return {};
   const after = (
     <span className="studio-root inline-flex min-w-0 items-center gap-2">
       {detail}
       {needsYou ? <NeedsYouChip threadId={threadId} reason={needsYou} /> : null}
     </span>
   );
-  return title ? { title, after, end } : { after, end };
+  return title ? { title, after } : { after };
 }
 
 /** Over the Ask box of a waiting worker whose state is in the header: where to answer it. */

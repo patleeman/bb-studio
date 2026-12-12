@@ -2,16 +2,13 @@ import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Bots } from "../bot/bot";
 import { BotThreads, needsYouOf, type BotThreadRecord, type ThreadFacts } from "../bot/threads";
-import { EXAMPLES } from "../feed/test/items";
 import { MIGRATIONS } from "../migrations";
-import { setupFeed } from "../server/feed-wiring";
 import { migratedSqlDb } from "../test/migrated-db";
 import { TriggerEngine } from "../triggers/engine";
 import type { Interaction } from "../worker-approvals";
 import { readAsks, type AreaAsk, type AskRead, type AskSources, type NeedsYouMark } from "./asks";
 import { askKey, askRef, emptyState, NeedsYouMarks, type MarksState, type NeedsYouAsk, type NeedsYouDeps } from "./marks";
 import { linkedThread, NeedsYouPushes } from "./push";
-import { MainPushes, turnRequest } from "../main-push";
 import { setupNeedsYou } from "../server/needs-you-wiring";
 
 const hosts: { harness: { lifecycle: { dispose(): Promise<void> } } }[] = [];
@@ -54,8 +51,6 @@ function setup(over: Partial<Pick<NeedsYouDeps, "handleAreaItem" | "handleAreaTa
   for (const id of ["thr_main", "thr_conv", "thr_b", "thr_old"]) {
     db.prepare("INSERT INTO bot_threads (thread_id, bot_id, kind, is_main, source, created_at, updated_at, archived_at) VALUES (?, 'bot_a', 'conversation', ?, 'created', 1, 1, ?)").run(id, id === "thr_main" ? 1 : 0, id === "thr_old" ? 5 : null);
   }
-  const bots = { list: () => [{ id: "bot_a", threadId: "thr_main" }], forThread: (id: string) => (id === "thr_main" ? { id: "bot_a" } : null), stored: (id?: string) => (!id || id === "bot_a" ? { id: "bot_a", threadId: "thr_main" } : null) } as unknown as Bots;
-  const { feed } = setupFeed({ bb: host.bb, db, triggers: new TriggerEngine(db), getBots: () => bots, getThreadStore: () => threads, runnerBot: () => null, sideThreadBot: () => null });
   const live = (id: string) => { const rec = threads.get(id); return rec?.kind === "conversation" && rec.archivedAt === null; };
   let marks: NeedsYouMarks | null = null;
   const pushes = new NeedsYouPushes({
@@ -98,7 +93,7 @@ function setup(over: Partial<Pick<NeedsYouDeps, "handleAreaItem" | "handleAreaTa
   /** Each mark: [conversation, source, reason]. */
   const marked = () => threads.needsYouFlags().map((mark) => [mark.threadId, mark.source, mark.reason]);
   return {
-    feed, threads, needsYou: marks, notified, order, told, logs, check, settle, db, sends, clock, marked,
+    threads, needsYou: marks, notified, order, told, logs, check, settle, db, sends, clock, marked,
     setChecked: (ids: string[] | null) => { checkedOnly = ids; },
     setAsks: (next: NeedsYouAsk[] | null) => { asks = next; },
     unseeded: () => { seeded = false; },
@@ -249,7 +244,6 @@ describe("a conversation that needs the user", () => {
     await t.check();
     await t.check();
     expect(t.marked()).toEqual([["thr_conv", "thr_w", "Deploy: Staging or prod?"], ["thr_main", `area:${askKey(area).split(":")[1]}`, "Home: Sign the lease"]]);
-    expect(t.feed.overview("bot_a").items).toEqual([]);
     expect(t.notified.map((push) => [push.kind, push.conversationId, push.title, push.body])).toEqual([
       ["needs-you", "thr_conv", "Deploy", "Deploy: Staging or prod?"], ["needs-you", "thr_main", "Home", "Sign the lease"],
     ]);
@@ -648,47 +642,6 @@ describe("each raiser keeps its own mark", () => {
   });
 });
 
-describe("a reply typed into a Feed item", () => {
-  // A client/turn/requested row as BB stores it (no pluginSubmission field), for Studio's own Feed send.
-  const stored = (seq: number, text: string) => ({
-    seq, createdAt: Date.now() - 1_000, type: "client/turn/requested",
-    data: { direction: "outbound", requestId: `creq_${seq}`, source: "tell", initiator: "user", senderThreadId: null, systemMessageKind: "unlabeled", input: [{ type: "text", text, mentions: [] }] },
-  });
-
-  it("is recorded by Studio when the user typed words of their own, and its answer pushes; an untyped action and look-alike text don't", async () => {
-    const t = setup();
-    const item = async (spec: unknown) => { const result = await t.feed.publishFromThread("thr_main", spec); if (!("item" in result)) throw new Error("capped"); return result.item; };
-    const decision = await item({ ...EXAMPLES.text, key: "t:1" });
-    const email = await item({ ...EXAMPLES.email, key: "e:1" });
-    await t.feed.act(decision.id, "approve");
-    await t.feed.act(email.id, "send", { "draft.body": "Hi Ines, yes to all three, and see you Friday." });
-    // Sequences BB gave the two requests: 101 (the plain Answer) and 102 (the typed reply).
-    expect([t.feed.store.isReply("thr_main", 101), t.feed.store.isReply("thr_main", 102)]).toEqual([false, true]);
-    expect(t.sends.every((send) => !("pluginSubmission" in send))).toBe(true);
-
-    const replyPush = async (row: ReturnType<typeof stored>) => {
-      const sent: unknown[] = [];
-      const pushes = new MainPushes({
-        mainOf: () => ({ botId: "bot_a", name: "Dot" }),
-        thread: async (id) => ({ id, visibility: "hidden", lastReadAt: 1, latestAttentionAt: 5 }),
-        lastRequest: async () => turnRequest([row]),
-        allowed: async () => true,
-        notify: async (input) => { sent.push(input); },
-        feedReply: (threadId, sequence) => t.feed.store.isReply(threadId, sequence),
-        defaultProjectId: "proj_personal",
-      });
-      await pushes.send("thr_main", { botId: "bot_a", name: "Dot" }, "Booked the Hilton.");
-      pushes.dispose();
-      return sent.length;
-    };
-    const actionText = (id: string) => `[bb feed action] {"itemId":"${id}","actionId":"send"}\nThe user chose an action.\n\`\`\`json feed-edits\n{ "draft.body": "Hi" }\n\`\`\``;
-    expect(await replyPush(stored(102, actionText(email.id)))).toBe(1);
-    expect(await replyPush(stored(101, actionText(decision.id)))).toBe(0);
-    // Text that looks like a typed Feed reply, with no record from Studio (an outside message, say): no push.
-    expect(await replyPush(stored(150, actionText("fd_fake")))).toBe(0);
-  });
-});
-
 describe("Handled's RPCs through the wiring", () => {
   function wired() {
     const host = createFakePluginHost({
@@ -708,12 +661,11 @@ describe("Handled's RPCs through the wiring", () => {
     db.prepare("INSERT INTO bot_threads (thread_id, bot_id, kind, is_main, source, created_at, updated_at, archived_at) VALUES ('thr_main', 'bot_a', 'conversation', 1, 'created', 1, 1, NULL)").run();
     const bots = { list: () => [{ id: "bot_a", threadId: "thr_main", primary: true }], forThread: (id: string) => (id === "thr_main" ? { id: "bot_a" } : null), stored: () => ({ id: "bot_a", threadId: "thr_main" }) } as unknown as Bots;
     const triggers = new TriggerEngine(db);
-    const { feed } = setupFeed({ bb: host.bb, db, triggers, getBots: () => bots, getThreadStore: () => threads, runnerBot: () => null, sideThreadBot: () => null });
     const byTask: string[] = [];
     const byItem: unknown[] = [];
     const lease = { threadId: "thr_main", ref: "area_1:lease signing", area: "Home", item: "Lease signing", at: 3_000, areaId: "area_1", taskId: "task_lease", tellThread: "thr_lead" };
     const { needsYou } = setupNeedsYou({
-      bb: host.bb, db, bots, botThreads: { store: threads, isAsk: () => false } as never, feed, onNeedsYouChanged: () => () => {}, areaAsks: () => [lease],
+      bb: host.bb, db, bots, botThreads: { store: threads, isAsk: () => false } as never, onNeedsYouChanged: () => () => {}, areaAsks: () => [lease],
       handleAreaItem: (each) => { byItem.push(each); return { task: "closed" }; },
       handleAreaTask: (taskId) => { byTask.push(taskId); return taskId === "task_lease" ? { task: "closed", items: [{ areaId: "area_1", title: "Lease signing" }] } : { task: "refused", items: [] }; },
       pushRpc: async () => ({}) as never, triggers, pushing: () => {}, onAreasRead: () => {},

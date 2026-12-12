@@ -4,18 +4,14 @@ import Foundation
 //
 // A conversation that waits on the user carries a mark: its row in
 // Conversations shows it, the tab's badge and the app icon count the
-// conversations, and one push goes out. Nothing about it is in the feed.
+// conversations, and one push goes out.
 
 extension BBClient {
     /// How many conversations need the user across all their Bots: the app's
-    /// badge. A server from before `needsYou.count` answers `feed.badge`.
+    /// badge.
     public func needsYouCount() async throws -> Int {
-        do {
-            let output: Studio.NeedsYouCountOutput = try await rpc("studio", Studio.Method.needsYou_count, .object([:]))
-            return output.count ?? 0
-        } catch where Self.isMissingRPC(error) {
-            return try await feedBadge()
-        }
+        let output: Studio.NeedsYouCountOutput = try await rpc("studio", Studio.Method.needsYou_count, .object([:]))
+        return output.count ?? 0
     }
 
     /// The lock screen's Handled: the conversation's mark clears; its questions stay in the thread.

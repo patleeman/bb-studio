@@ -73,8 +73,6 @@ const FLUID_THREAD_TOOLS = ["thread_assign_bot", "thread_reparent"] as const;
 const MAIN_TOOLS = ["conversation_adopt"] as const;
 /** Only a runner's thread gets this (src/runners.ts). */
 const RUNNER_TOOLS = ["runner_report"] as const;
-/** The feed's publishing tools (src/feed/tools.ts): every kind of thread may publish. A Signals source's owner adds drafts to its cards (src/server/signals-wiring.ts). */
-const FEED_TOOLS = ["feed_publish", "feed_update", "feed_resolve", "signals_card_draft"] as const;
 const CHATGPT_DOT_PROVIDER_ID = "chatgpt-dot";
 
 /**
@@ -88,7 +86,7 @@ export function chatgptDotInstructions(botName?: string | null): string {
     : "You are replying inside BB Studio.";
   return [
     who,
-    "For any BB Studio action (presence, bot_profile_update, bots_list, bot_tell, pages_*, feed_*, message_react, bot_skill, bot_needs_you, schedule, theme, etc.), call studio_tool_search -> studio_tool_describe -> studio_tool_call.",
+    "For any BB Studio action (presence, bot_profile_update, bots_list, bot_tell, pages_*, message_react, bot_skill, bot_needs_you, schedule, theme, etc.), call studio_tool_search -> studio_tool_describe -> studio_tool_call.",
     "Use bots_list and bot_tell (via studio_tool_*) to reach other Bots, and use memex_* tools to search or update the user's personal archive.",
     'After creating or editing a page, put ::page{id="pg_…"} on its own line.',
   ].join(" ");
@@ -246,7 +244,7 @@ export async function setupAgentConfig({
   const conversationTools = (off: ReadonlySet<string>): string[] => {
     const kindTools = BUILTIN_KINDS.filter((each) => !off.has(each.kind)).flatMap((each) => [...(KIND_TOOLS[each.kind] ?? [])]);
     const apps = ITEM_TYPES.some((each) => each.family === "app" && !off.has(each.kind)) ? APP_TOOLS : [];
-    return [...kindTools, ...apps, ...CODE_TOOLS, ...WORKBENCH_TOOLS, ...BOT_TOOLS, ...BOT_TELL_TOOLS, ...DATASET_REVIEW_TOOLS, ...AREA_TOOLS, ...FEED_TOOLS, ...FLUID_THREAD_TOOLS, ...MESSAGE_REACTION_TOOLS, ...IMAGE_GEN_TOOLS, ...BOT_OWN_TOOLS, ...CONVERSATION_TOOLS, ...THEME_TOOLS, ...PRESENCE_TOOLS];
+    return [...kindTools, ...apps, ...CODE_TOOLS, ...WORKBENCH_TOOLS, ...BOT_TOOLS, ...BOT_TELL_TOOLS, ...DATASET_REVIEW_TOOLS, ...AREA_TOOLS, ...FLUID_THREAD_TOOLS, ...MESSAGE_REACTION_TOOLS, ...IMAGE_GEN_TOOLS, ...BOT_OWN_TOOLS, ...CONVERSATION_TOOLS, ...THEME_TOOLS, ...PRESENCE_TOOLS];
   };
   const configureStudio = (context: Parameters<Parameters<typeof bb.agents.configure>[0]>[0]) => {
     if (Date.now() - getRoutesCheckedAt() > 30_000) void refreshRoutes();
@@ -288,9 +286,7 @@ export async function setupAgentConfig({
     // A runner is told its job and how to report; it reports with runner_report only.
     const runner = bot ? null : runners.forThread(context.thread.id, context.pluginMetadata);
     const which = bot ? conversationNote(context.thread.id) : "";
-    // The feed's tools go to sessions that belong to a Bot (its Main, conversations, workers, runners, side threads): only they have a feed.
-    const feedTools = bot || runner || conversation || sideBotId ? FEED_TOOLS : [];
-    const full = [...tools, ...BOT_TOOLS, ...BOT_TELL_TOOLS, ...DATASET_REVIEW_TOOLS, ...AREA_TOOLS, ...feedTools, ...FLUID_THREAD_TOOLS, ...MESSAGE_REACTION_TOOLS, ...IMAGE_GEN_TOOLS, ...(bot ? [...BOT_OWN_TOOLS, ...CONVERSATION_TOOLS, ...THEME_TOOLS, ...PRESENCE_TOOLS] : []), ...(own ? MAIN_TOOLS : []), ...(runner ? RUNNER_TOOLS : [])];
+    const full = [...tools, ...BOT_TOOLS, ...BOT_TELL_TOOLS, ...DATASET_REVIEW_TOOLS, ...AREA_TOOLS, ...FLUID_THREAD_TOOLS, ...MESSAGE_REACTION_TOOLS, ...IMAGE_GEN_TOOLS, ...(bot ? [...BOT_OWN_TOOLS, ...CONVERSATION_TOOLS, ...THEME_TOOLS, ...PRESENCE_TOOLS] : []), ...(own ? MAIN_TOOLS : []), ...(runner ? RUNNER_TOOLS : [])];
     const kind: ScopeKind = own ? "main" : runner ? "runner" : bot ? "conversation" : isLead(context.thread.id) ? "lead" : conversation?.kind === "worker" ? "worker" : "conversation";
     const lean = leanFor(leanModes.current, context.provider.id, context.provider.model);
     if (context.provider.id === CHATGPT_DOT_PROVIDER_ID) {

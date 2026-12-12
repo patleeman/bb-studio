@@ -75,25 +75,22 @@ function setup(extra: Partial<MainMoveDeps> = {}) {
   const conversations: Record<string, { botId: string; kind: "conversation" | "worker"; isMain?: boolean }> = { thr_conv: { botId: "bot_main", kind: "conversation" }, thr_worker: { botId: "bot_main", kind: "worker" } };
   const recordConversation = vi.fn();
   const history = vi.fn(async (threadId: string, input: { title: string; detail: string }) => `# ${input.title}\n${input.detail}\nhistory of ${threadId}`);
-  const repointOwner = vi.fn(async (from: string, to: string) => (from === "thr_main" || to === "thr_main" ? 1 : 0));
   const moves = new MainMoves({
     db: db as never, sdk: bb.sdk,
     kv: { get: async <T>(key: string) => structuredClone(kvStore.get(key)) as T | undefined, set: async (key, value) => { kvStore.set(key, structuredClone(value)); } },
     bot: (ref) => (!ref || ref === bot.id || ref.toLowerCase() === "jarvis" ? bot : null),
     pointMain, conversation: (id) => conversations[id] ?? null, recordConversation, history,
-    signals: () => ({ repointOwner }), automationsOff: async () => false, changed: () => {},
+    automationsOff: async () => false, changed: () => {},
     ...extra,
   });
   const records = () => (kvStore.get(MOVES_KEY) ?? []) as MoveRecord[];
   const idle = (id: string) => threads.set(id, { ...threads.get(id)!, status: "idle" });
-  return { moves, threads, add, spawn, get, archive, unarchive, send, events, automations, callRpc, pushSet, db, bot, kvStore, records, pointMain, recordConversation, history, repointOwner, environments, heldDuringSpawn, idle };
+  return { moves, threads, add, spawn, get, archive, unarchive, send, events, automations, callRpc, pushSet, db, bot, kvStore, records, pointMain, recordConversation, history, environments, heldDuringSpawn, idle };
 }
 
 it("moves Main to another machine: held while the handoff is built, Main pointed at the new thread, everything re-pointed, the old one archived quietly", async () => {
   const t = setup();
   const tasks = new TaskStore(t.db as never);
-  t.db.prepare("INSERT INTO feed_route_threads (thread_id, publisher_type, publisher_id, bot_id, spawned, created_at) VALUES ('thr_main', 'thread', 'thr_main', 'bot_main', 0, 1)").run();
-  t.db.prepare("INSERT INTO feed_publishers (bot_id, publisher_type, publisher_id) VALUES ('bot_main', 'thread', 'thr_main')").run();
   t.db.prepare("INSERT INTO bot_threads (thread_id, bot_id, kind, is_main, owner_conversation_id, source, created_at, updated_at) VALUES ('thr_w', 'bot_main', 'worker', 0, 'thr_main', 'agent', 1, 1)").run();
   const task = await seedTask(tasks);
 
@@ -119,14 +116,11 @@ it("moves Main to another machine: held while the handoff is built, Main pointed
   // Tasks through TaskStore: the record it reads, not only the index column.
   expect(tasks.find(task)).toMatchObject({ owner: "thread:thr_new1", conversation: "thr_new1" });
   expect(t.db.prepare("SELECT owner, conversation FROM tasks").get()).toEqual({ owner: "thread:thr_new1", conversation: "thr_new1" });
-  expect(t.db.prepare("SELECT thread_id, publisher_id FROM feed_route_threads").all()).toEqual([{ thread_id: "thr_new1", publisher_id: "thr_new1" }]);
-  expect(t.db.prepare("SELECT publisher_id FROM feed_publishers").all()).toEqual([{ publisher_id: "thr_new1" }]);
   expect(t.db.prepare("SELECT owner_conversation_id FROM bot_threads WHERE thread_id = 'thr_w'").get()).toEqual({ owner_conversation_id: "thr_new1" });
-  expect(t.repointOwner).toHaveBeenCalledWith("thr_main", "thr_new1");
   expect(t.pushSet).toHaveBeenCalledWith({ threadId: "thr_new1", level: "all" });
   expect(t.db.prepare("SELECT old_thread_id, new_thread_id, project_id, lead, archived FROM project_thread_handoffs").all()).toEqual([{ old_thread_id: "thr_main", new_thread_id: "thr_new1", project_id: "proj_personal", lead: 1, archived: 1 }]);
   expect(t.records()).toEqual([expect.objectContaining({ phase: "moved", oldThreadId: "thr_main", newThreadId: "thr_new1", hostId: "host_b", target: "host:host_b", fromHostId: "host_laptop", handoffSeq: 10, paused: [], warnings: [] })]);
-  expect(t.records()[0]!.repointed).toMatchObject({ automations: 1, tasks: 1, signals: 1, workers: 1, pushLevel: true });
+  expect(t.records()[0]!.repointed).toMatchObject({ automations: 1, tasks: 1, workers: 1, pushLevel: true });
 });
 
 
@@ -257,7 +251,6 @@ it("rolls back: Main back first, then the chain link, re-pointing undone, the ne
   expect(t.unarchive).toHaveBeenCalledWith({ threadId: "thr_main" });
   expect(t.pointMain).toHaveBeenLastCalledWith("bot_main", "thr_main", "thr_new1");
   expect(t.automations[0]!.execution).toMatchObject({ targetThreadId: "thr_main", environment: { type: "reuse", environmentId: "env_mac" } });
-  expect(t.repointOwner).toHaveBeenLastCalledWith("thr_new1", "thr_main");
   expect(quiet).toEqual(["thr_new1"]);
   expect(t.db.prepare("SELECT COUNT(*) AS n FROM project_thread_handoffs").get()).toEqual({ n: 0 });
   await expect(t.moves.rollback({})).rejects.toThrow(/No move/);
@@ -285,18 +278,6 @@ it("rolls back a move that stopped before Main moved", async () => {
   expect(t.bot.threadId).toBe("thr_main");
   expect(t.threads.get("thr_new1")!.archivedAt).toBe(5);
   expect(t.automations[0]).toMatchObject({ enabled: true, execution: { targetThreadId: "thr_main" } });
-});
-
-it("a feed item whose key the new thread already has doesn't stop the rest of the re-pointing", async () => {
-  const t = setup();
-  const item = (id: string, publisher: string) => t.db.prepare(`INSERT INTO feed_items (id, bot_id, publisher_type, publisher_id, publisher_title, key, kind, title, summary, payload, primary_action, secondary, priority, state, created_at, updated_at, edits)
-    VALUES (?, 'bot_main', 'thread', ?, 'x', 'k', 'info', 't', 's', '{}', '{}', '[]', 'normal', 'new', 1, 1, '[]')`).run(id, publisher);
-  item("f_old", "thr_main");
-  item("f_new", "thr_new1");
-  t.db.prepare("INSERT INTO feed_route_threads (thread_id, publisher_type, publisher_id, bot_id, spawned, created_at) VALUES ('thr_main', 'thread', 'thr_main', 'bot_main', 0, 1)").run();
-  await t.moves.migrate({ machine: "box-b" });
-  expect(t.records()[0]!.warnings).toEqual([expect.stringContaining("Feed: 1 item published by the old thread kept its name")]);
-  expect(t.db.prepare("SELECT thread_id FROM feed_route_threads").all()).toEqual([{ thread_id: "thr_new1" }]);
 });
 
 it("RPCs refuse other plugins", async () => {

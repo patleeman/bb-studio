@@ -44,7 +44,6 @@ export const SHORTCUT_CATALOG: readonly ShortcutEntry[] = [
   { id: "core:palette", title: "Command Palette (all actions)", category: "Navigation", macKeys: ["⌘", "⇧", "P"], otherKeys: ["Ctrl", "Shift", "P"], source: "core" },
   { id: "core:search", title: "Quick Switcher / Search threads", category: "Navigation", macKeys: ["⌘", "K"], otherKeys: ["Ctrl", "K"], source: "core" },
   { id: "core:file-open", title: "Quick Open file", category: "Navigation", macKeys: ["⌘", "P"], otherKeys: ["Ctrl", "P"], source: "core" },
-  { id: "studio:go-home", title: "Go to Home", category: "Navigation", macKeys: ["⌘", "⌥", "H"], otherKeys: ["Ctrl", "Alt", "H"], source: "studio" },
   { id: "studio:go-memory", title: "Go to Memory", category: "Navigation", macKeys: ["⌘", "⌥", "M"], otherKeys: ["Ctrl", "Alt", "M"], source: "studio" },
   { id: "studio:go-library", title: "Go to Library", category: "Navigation", macKeys: ["⌘", "⌥", "L"], otherKeys: ["Ctrl", "Alt", "L"], source: "studio" },
   { id: "studio:go-archive", title: "Go to Archive / Conversations", category: "Navigation", macKeys: ["⌘", "⌥", "A"], otherKeys: ["Ctrl", "Alt", "A"], source: "studio" },
@@ -142,13 +141,6 @@ export function studioShortcutCommands(): PluginCommandRegistration[] {
       defaultShortcut: { key: "ArrowDown", mod: true, alt: true },
       isAvailable: () => !!getSidebarShortcutActions(),
       run: () => { getSidebarShortcutActions()?.stepThread(1); },
-    },
-    {
-      id: "go-home",
-      title: "Studio: Go to Home",
-      defaultShortcut: { key: "h", mod: true, alt: true },
-      isAvailable: () => !!getSidebarShortcutActions(),
-      run: () => { getSidebarShortcutActions()?.openPage("home"); },
     },
     {
       id: "go-memory",

@@ -134,7 +134,7 @@ struct BotControlsMenu: View {
             Button("Delete Bot", role: .destructive) { removeBot() }
                 .accessibilityIdentifier("botDeleteConfirm")
         } message: {
-            Text("Stops \(bot.name), archives its conversations in BB, removes its Feed items, and removes it from your Bot list. Library items are kept.")
+            Text("Stops \(bot.name), archives its conversations in BB, and removes it from your Bot list. Library items are kept.")
         }
         .alert("Couldn't delete \(bot.name)", isPresented: Binding(get: { deleteError != nil }, set: { if !$0 { deleteError = nil } })) {
             Button("OK", role: .cancel) { deleteError = nil }

@@ -19,9 +19,9 @@ import { shortAge } from "../conversations/model";
 import { useLive } from "../live";
 import { BotPageEmpty, BotPageGroup, BotPageLayout, BotPageRow, BotPageToolbar, useBotPageQuery, useRowOpen } from "../bot-page";
 import { ALL_BOTS_SCOPE, BotScopePills, type BotScopeValue } from "../BotScopePills";
-import { ALL_BOTS_ID } from "../../feed/contract";
 import { foldRows, LIBRARY_APP_TYPES, LIBRARY_GROUPS, LIBRARY_KINDS, libraryEmpty, libraryGroups, libraryMeta, type LibraryAppType, type LibraryEmpty, type LibraryGroupBy, type LibraryKindFilter } from "./library-model";
 
+const ALL_BOTS_ID = "*";
 const GROUP_KEY = "studio.library.group";
 
 /** The Studio kind whose icon a file shows. */

@@ -2,16 +2,13 @@
 // from BB's pending interactions, the conversations' marks and the areas;
 // its phone push (src/needs-you/push.ts); the RPCs for the badge, the lock
 // screen and Studio Mobile; other plugins' background asks
-// (src/needs-you/plugin-asks.ts); and when it checks. It publishes nothing
-// to the feed: the move from the feed closes the old Needs you items once,
-// quietly (FeedService.retirePublisher).
+// (src/needs-you/plugin-asks.ts); and when it checks.
 import { experimental_PluginRpcRefusal, type BbPluginApi } from "@get-bb/plugin-sdk";
 import type Database from "better-sqlite3";
 import { z } from "zod";
 import type { Bots } from "../bot/bot";
 import type { registerBotThreads } from "../bot/threads-server";
 import { needsYouOf, type ThreadFacts } from "../bot/threads";
-import type { FeedService } from "../feed/service";
 import { errorText } from "../hub";
 import { PERSONAL_PROJECT_ID } from "../project-lead";
 import { pushLevels } from "../push-levels";
@@ -24,9 +21,7 @@ import { threadHolds } from "../thread-holds";
 import type { TriggerEngine } from "../triggers/engine";
 import type { Interaction } from "../worker-approvals";
 
-/** The feed publisher Needs you was before it left the feed: its open items close once, quietly. */
-export const OLD_NEEDS_YOU_PUBLISHER = "studio-needs-you";
-/** Set once the old feed items are closed and the first (quiet) check ran; until then the check pushes nothing. */
+/** Set once the first (quiet) check ran; until then the check pushes nothing. */
 export const NEEDS_YOU_MOVED_KEY = "needs-you.moved-from-feed";
 
 export interface NeedsYouWiringDeps {
@@ -34,7 +29,6 @@ export interface NeedsYouWiringDeps {
   db: Database.Database;
   bots: Bots;
   botThreads: ReturnType<typeof registerBotThreads>;
-  feed: FeedService;
   onNeedsYouChanged(listener: () => void): () => void;
   areaAsks(): AreaAsk[] | null;
   /** Handled on one area item, where the areas are kept (src/server/tasks-areas.ts). */
@@ -51,7 +45,7 @@ export interface NeedsYouWiringDeps {
 
 type Caller = { experimental_caller?: { kind: string; pluginId?: string } } | undefined;
 
-export function setupNeedsYou({ bb, db, bots, botThreads, feed, onNeedsYouChanged, areaAsks, handleAreaItem, handleAreaTask, pushRpc, triggers, pushing, onAreasRead }: NeedsYouWiringDeps) {
+export function setupNeedsYou({ bb, db, bots, botThreads, onNeedsYouChanged, areaAsks, handleAreaItem, handleAreaTask, pushRpc, triggers, pushing, onAreasRead }: NeedsYouWiringDeps) {
   const store = botThreads.store;
   const live = (threadId: string) => {
     const rec = store.get(threadId);
@@ -126,7 +120,6 @@ export function setupNeedsYou({ bb, db, bots, botThreads, feed, onNeedsYouChange
     changed: () => needsYou.poke(),
     log: (message) => bb.log.warn(message),
   });
-  feed.routeQuestions(asks);
 
   const pluginCaller = (context: Caller) => {
     const caller = context?.experimental_caller;
@@ -158,17 +151,9 @@ export function setupNeedsYou({ bb, db, bots, botThreads, feed, onNeedsYouChange
     "needsYou.ask.cancel": async ({ key }, context) => ({ ok: await asks.cancel(pluginCaller(context), key) }),
   });
   bb.rpc.register(needsYouMobileContract, {
-    "needsYou.feedReply": ({ threadId, sequence }) => ({ feedReply: feed.store.isReply(threadId, sequence) }),
+    "needsYou.feedReply": () => ({ feedReply: false }),
     "needsYou.open": ({ threadIds }) => ({ open: threadIds.filter((threadId) => needsYou.needs(threadId)) }),
   });
-
-  // The move from the feed: Needs you's open items close quietly (no Handled rows, nothing told); the first
-  // check then marks their conversations without pushing again (it is quiet until NEEDS_YOU_MOVED_KEY is set).
-  const moved = (async () => {
-    if (await bb.storage.kv.get(NEEDS_YOU_MOVED_KEY)) return;
-    const closed = feed.retirePublisher({ type: "plugin", id: OLD_NEEDS_YOU_PUBLISHER });
-    if (closed) bb.log.warn(`Needs you: closed ${closed} old Needs you feed item(s); their conversations are marked instead.`);
-  })().catch((error: unknown) => bb.log.warn(`Needs you: closing the old feed items failed: ${errorText(error)}`));
 
   const stop = onNeedsYouChanged(() => needsYou.poke());
   onAreasRead(() => needsYou.poke());
@@ -177,7 +162,8 @@ export function setupNeedsYou({ bb, db, bots, botThreads, feed, onNeedsYouChange
   // A plugin ask whose thread stopped under it is asked again once the thread is idle.
   bb.events.on("thread.idle", ({ thread }) => asks.threadIdle(thread.id));
   triggers.every("needs-you", NEEDS_YOU_EVERY_MS, () => needsYou.poke());
-  void moved.then(() => { needsYou.poke(); return asks.resume(); }).catch((error: unknown) => bb.log.warn(`Needs you: asking the open plugin asks again failed: ${errorText(error)}`));
+  needsYou.poke();
+  void asks.resume().catch((error: unknown) => bb.log.warn(`Needs you: asking the open plugin asks again failed: ${errorText(error)}`));
   bb.onDispose(() => { stop(); needsYou.dispose(); asks.dispose(); });
   return { needsYou, asks };
 }

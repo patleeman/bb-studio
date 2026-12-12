@@ -46,7 +46,6 @@ vi.mock("../../kit/app/index", () => ({
   DropdownMenuItem: ({ children, onSelect, ...rest }: { children: React.ReactNode; onSelect?: () => void }) => <div role="menuitem" {...rest} onClick={() => onSelect?.()}>{children}</div>,
   DropdownMenuSeparator: () => null,
 }));
-vi.mock("../../feed/ui/HeadsUp", () => ({ HeadsUp: () => <span data-testid="heads-up" /> }));
 vi.mock("./ConversationApprovals", () => ({ ConversationApprovals: () => null, ConversationApprovalsBanner: () => null }));
 
 import { resetNeedsYouHidden } from "../../needs-you/ui/dismiss";
@@ -242,12 +241,10 @@ it("decorates BB's thread header in one row: a worker's state as a dot and muted
   expect($('[data-testid="worker-state"]')?.className).not.toContain("rounded-full");
   await act(async () => { root.render(<Header threadId="w9" />); });
   expect($('[data-testid="worker-state"]')?.textContent).toBe("Waiting for you");
-  expect($("nav [data-testid=heads-up]")).not.toBeNull();
-  // A thread no Bot has keeps BB's own title; only Home's line is added, at the end.
+  // A thread no Bot has keeps BB's own title.
   await act(async () => { root.render(<Header threadId="other" />); });
   expect($("h1")?.textContent).toBe("BB title");
   expect($("header")?.textContent).toBe("BB title");
-  expect($("nav [data-testid=heads-up]")).not.toBeNull();
 });
 
 it("puts a Needs you chip after a conversation's Bot while it needs the user, with Mark handled and Snooze in its menu", async () => {

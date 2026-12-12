@@ -123,59 +123,6 @@ final class UnifiedBotsTests: XCTestCase {
         XCTAssertEqual(item.botId, "bot_b")
     }
 
-    // MARK: FeedStore All-Bots scope & Clear/Restore Handled
-
-    @MainActor
-    func testFeedStoreUsesAllBotsWildcardForLoadClearAndRestore() async throws {
-        let lock = NSLock()
-        var recorded: [(method: String, botId: String?)] = []
-        let client = BBClient(baseURL: server)
-        client.transport = { _, path, body in
-            let method = String(path.split(separator: "/").last ?? "")
-            let input = body.flatMap { try? JSONDecoder().decode(JSONValue.self, from: $0) }
-            let botId = input?["botId"]?.stringValue
-            lock.withLock { recorded.append((method, botId)) }
-            let result: JSONValue
-            switch method {
-            case Studio.Method.feed_home:
-                result = [
-                    "botId": "*", "now": 1,
-                    "day": ["start": 0, "end": 10, "tomorrowEnd": 20, "timeZone": "UTC"],
-                    "next": [], "later": [], "tomorrow": 0, "inbox": [],
-                    "handled": [["id": "h1", "text": "Archived 1", "who": "Comms", "at": 2, "undo": true]],
-                    "held": [], "filters": [],
-                ]
-            case Studio.Method.feed_handled_clear:
-                result = ["ids": ["h1"]]
-            case Studio.Method.feed_handled_restore:
-                result = ["restored": 1]
-            default:
-                result = ["ok": true]
-            }
-            return (200, try JSONEncoder().encode(["ok": true, "result": result] as JSONValue))
-        }
-
-        let store = FeedStore(botId: BotScope.all, client: client)
-        await store.load()
-        XCTAssertTrue(store.loaded)
-        XCTAssertEqual(store.handled.count, 1)
-
-        await store.clearHandled()
-        let toast = try XCTUnwrap(store.toast)
-        XCTAssertEqual(toast.message, "Cleared 1 handled")
-        await store.undo(toast)
-
-        let calls = lock.withLock { recorded }
-        XCTAssertEqual(calls.map(\.method), [
-            Studio.Method.feed_home,
-            Studio.Method.feed_handled_clear,
-            Studio.Method.feed_home,
-            Studio.Method.feed_handled_restore,
-            Studio.Method.feed_home,
-        ])
-        XCTAssertTrue(calls.allSatisfy { $0.botId == "*" })
-    }
-
     // MARK: startConversation with botId: null (Plain thread) + fallback
 
     func testStartConversationSendsNullBotIdAndFallsBackOnOlderServer() async throws {
@@ -272,14 +219,6 @@ final class UnifiedBotsTests: XCTestCase {
         let remaining = Array(spaces.bots.prefix(2))
         store.syncWatched(bots: remaining, collapsed: [])
         XCTAssertEqual(store.watched, ["bot_a", "bot_b"])
-    }
-
-    func testHomeFeedSectionReconcilesStaleFilters() {
-        XCTAssertNil(HomeFeedSection.reconcileFilter(current: nil, available: ["email"]))
-        XCTAssertEqual(HomeFeedSection.reconcileFilter(current: "email", available: ["email", "calendar"]), "email")
-        XCTAssertNil(HomeFeedSection.reconcileFilter(current: "home_ops", available: ["email", "calendar"]),
-                     "stale filter dropped when switching to a bot without it")
-        XCTAssertNil(HomeFeedSection.reconcileFilter(current: "email", available: []))
     }
 
     // MARK: Bot reordering (`bot_reorder`)
@@ -544,7 +483,6 @@ final class UnifiedBotsTests: XCTestCase {
         shouldFail.set(false)
         let router = Router()
         router.shownBotId = "bot_b"
-        router.feedScope = "bot_b"
         router.openConversation("thr_b_main")
 
         let result = try await store.removeBot(botId: "bot_b")
@@ -555,12 +493,11 @@ final class UnifiedBotsTests: XCTestCase {
         XCTAssertEqual(BotSpacesCache.loadSpaces(serverURL: server)?.bots.map(\.id), ["bot_a", "bot_c"])
         XCTAssertNil(BotSpacesCache.loadView("bot_b", serverURL: server))
 
-        // Router reconciles back to primary Bot and clears stale route/scope
+        // Router reconciles back to primary Bot and clears stale route
         router.didRemoveBot("bot_b", store: store)
         XCTAssertEqual(router.shownBotId, "bot_a")
         XCTAssertNil(router.conversation)
         XCTAssertTrue(router.path.isEmpty)
-        XCTAssertNil(router.feedScope)
     }
 
     // MARK: Archive / Restore Bot (`bot_archive`, `bot_unarchive`, `bot_list`)
@@ -736,7 +673,6 @@ final class UnifiedBotsTests: XCTestCase {
         shouldFail.set(false)
         let router = Router()
         router.shownBotId = "bot_b"
-        router.feedScope = "bot_b"
         router.openConversation("thr_b_main")
 
         let archived = try await store.archiveBot(botId: "bot_b")
@@ -749,12 +685,11 @@ final class UnifiedBotsTests: XCTestCase {
         XCTAssertNil(BotSpacesCache.loadView("bot_b", serverURL: server))
         XCTAssertEqual(store.archivedBots.map(\.id), ["bot_b"])
 
-        // Router reconciles back to primary Bot and clears stale route/scope
+        // Router reconciles back to primary Bot and clears stale route
         router.didArchiveBot("bot_b", store: store)
         XCTAssertEqual(router.shownBotId, "bot_a")
         XCTAssertNil(router.conversation)
         XCTAssertTrue(router.path.isEmpty)
-        XCTAssertNil(router.feedScope)
 
         // Unarchive error leaves archivedBots intact
         shouldFail.set(true)

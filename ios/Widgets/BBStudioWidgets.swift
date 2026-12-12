@@ -11,7 +11,6 @@ struct BBStudioWidgets: WidgetBundle {
         StatusWidget()
         BotWidget()
         WorkWidget()
-        NowNextWidget()
         CaptureControl()
         DictateControl()
         NewThreadControl()

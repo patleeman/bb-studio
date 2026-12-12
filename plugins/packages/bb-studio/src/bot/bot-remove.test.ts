@@ -159,10 +159,6 @@ describe("Bots.remove", () => {
     x.db.prepare("INSERT INTO trigger_runs (trigger_id, status, reason, started_at) VALUES (?, 'ok', 'schedule', ?)").run(runTrigger.id, now);
     x.db.prepare("INSERT INTO trigger_runs (trigger_id, status, reason, started_at) VALUES (?, 'ok', 'schedule', ?)").run(autoTrigger.id, now);
 
-    // Dynamically ensured feed tables (feed_handled, feed_ask_defaults).
-    x.db.prepare("INSERT INTO feed_handled (id, bot_id, publisher_type, publisher_id, publisher_title, entry_id, text, who, at, undo) VALUES ('fh_1', ?, 'thread', 't1', 'T1', 'e1', 'Done', 'Bufo', ?, 0)").run(botId, now);
-    x.db.prepare("INSERT INTO feed_ask_defaults (bot_id, scope, thread_id, updated_at) VALUES (?, 'default', 't1', ?)").run(botId, now);
-
     // Append-only audit rows (triggers forbid DELETE; remove must not crash on these).
     x.db.prepare("INSERT INTO bot_profile_changes (bot_id, actor_bot_id, field, old_value, new_value, at) VALUES (?, ?, 'name', 'Old', 'Bufo', ?)").run(botId, botId, now);
     x.db.prepare("INSERT INTO bot_maintenance_runs (bot_id, at, result) VALUES (?, ?, '{}')").run(botId, now);
@@ -198,8 +194,6 @@ describe("Bots.remove", () => {
     expect(x.db.prepare("SELECT COUNT(*) AS n FROM project_runs WHERE project_id = ?").get(`${BOT_RUN_PREFIX}${botId}`)).toEqual({ n: 0 });
     expect(x.db.prepare("SELECT COUNT(*) AS n FROM triggers WHERE owner_id IN (?, 'run_1', 'aut_1')").get(`${BOT_RUN_PREFIX}${botId}`)).toEqual({ n: 0 });
     expect(x.db.prepare("SELECT COUNT(*) AS n FROM trigger_runs WHERE trigger_id IN (?, ?, ?)").get(hbTrigger.id, runTrigger.id, autoTrigger.id)).toEqual({ n: 0 });
-    expect(x.db.prepare("SELECT COUNT(*) AS n FROM feed_handled WHERE bot_id = ?").get(botId)).toEqual({ n: 0 });
-    expect(x.db.prepare("SELECT COUNT(*) AS n FROM feed_ask_defaults WHERE bot_id = ?").get(botId)).toEqual({ n: 0 });
     expect(x.db.prepare("SELECT * FROM bot_threads_state WHERE key = 'focus'").get()).toBeUndefined();
 
     // User content preserved with bot references cleared.

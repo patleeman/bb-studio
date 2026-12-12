@@ -5,7 +5,7 @@ import SwiftUI
 enum BotScope {
     static let all = "*"
 
-    /// Effective scope for Home (Feed) and Library: defaults to `"*"` (All) when multiple bots exist.
+    /// Effective scope for Library: defaults to `"*"` (All) when multiple bots exist.
     static func defaultAll(chosen: String?, bots: [BotSpace], fallback: String) -> String {
         guard bots.count > 1 else { return fallback }
         guard let chosen else { return all }

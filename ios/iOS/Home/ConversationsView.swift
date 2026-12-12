@@ -829,7 +829,7 @@ private struct ArchivedBotsSection: View {
             .accessibilityIdentifier("archivedBotDeleteConfirm")
         } message: {
             let name = deletingBot?.name ?? "this Bot"
-            Text("Stops \(name), archives its conversations in BB, removes its Feed items, and removes it from your Bot list. Library items are kept.")
+            Text("Stops \(name), archives its conversations in BB, and removes it from your Bot list. Library items are kept.")
         }
         .alert(
             actionError?.title ?? "Couldn't complete action",

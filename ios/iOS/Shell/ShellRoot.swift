@@ -135,13 +135,13 @@ enum ShellMemory {
 
 /// The tabs, as Atlas's: SwiftUI's TabView with the tab bar only. The
 /// system draws it (on the folded Duo, as the capsule in the reserved right
-/// column). Home is the feed; Conversations holds the conversations and the
-/// Bot's places pushed over them (Memory among them, as on the desktop),
-/// its badge the conversations that need the user; Library is a tab of its
-/// own; Search finds across them. As UIKit's tab bar controller, a visited
-/// tab stays mounted while another shows (its stack, a conversation still
-/// listening), so going back is instant and nothing is missed; the cost is
-/// memory for what's pushed in tabs out of sight.
+/// column). New opens a fresh conversation; Conversations holds the
+/// conversations and the Bot's places pushed over them (Memory among them,
+/// as on the desktop), its badge the conversations that need the user;
+/// Library is a tab of its own; Search finds across them. As UIKit's tab bar
+/// controller, a visited tab stays mounted while another shows (its stack,
+/// a conversation still listening), so going back is instant and nothing is
+/// missed; the cost is memory for what's pushed in tabs out of sight.
 private struct ShellTabs: View {
     let bot: BotSpace
     @ObservedObject var store: BotSpacesStore
@@ -172,11 +172,6 @@ private struct ShellTabs: View {
                         }
                     }
                     .id(router.newRequests)
-                }
-            }
-            Tab("Home", systemImage: "house", value: ShellTab.home) {
-                ShellListDetail(path: $router.feedPath, bot: bot, store: store, width: width, title: "Home", empty: "No item open") {
-                    FeedHomeView(botId: bot.id)
                 }
             }
             Tab("Conversations", systemImage: "bubble.left.and.bubble.right", value: ShellTab.conversations) {
@@ -392,10 +387,6 @@ struct ShellDestination: View {
         return match
     }
 
-    private var effectiveFeedBotId: String {
-        BotScope.defaultAll(chosen: router.feedScope, bots: store.spaces?.bots ?? [bot], fallback: bot.id)
-    }
-
     var body: some View {
         Group {
             switch route {
@@ -426,8 +417,6 @@ struct ShellDestination: View {
         case .settings: SettingsView()
         case .memorySkill(let botId, let name): MemorySkillRoute(botId: botId, name: name)
         case .memoryNewSkill(let botId): NewSkillScreen(store: MemoryStore.shared(botId: botId, client: app.client))
-        case .feedItem(let id): FeedItemScreen(itemId: id, store: FeedStore.shared(botId: effectiveFeedBotId, client: app.client))
-        case .feedSnoozed: FeedSnoozedScreen(store: FeedStore.shared(botId: effectiveFeedBotId, client: app.client))
         case .newConversation(let text, let targetBotId):
             let initialBotId = BotSpaces.initialNewConversationBotId(requested: targetBotId, shown: bot.id, bots: store.spaces?.bots ?? [bot])
             NewThreadView(text: text, botId: initialBotId, explicitBot: targetBotId != nil, keepsDraft: true) { id, botId in

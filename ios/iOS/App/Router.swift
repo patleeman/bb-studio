@@ -12,8 +12,6 @@ enum Destination: Hashable {
     case place(BotPage, botId: String?)
     /// A screen pushed on what shows: a page, an automation, a memory record…
     case route(Route)
-    /// Home: the feed, with an item opened over it (nil: just the feed).
-    case feed(String?)
     /// The Conversations list.
     case list
     /// New conversation, its message prefilled.
@@ -28,19 +26,19 @@ enum Destination: Hashable {
 }
 
 /// The app's top-level places: the tab bar's tabs. Each has its own stack.
-/// Home is the feed alone; Conversations is the desktop's sidebar (the Bot,
+/// New opens a fresh conversation; Conversations is the desktop's sidebar (the Bot,
 /// its conversations and workers, Projects, Archive), with Memory and the
 /// Bot's other places pushed over it.
 enum ShellTab: String, Hashable, CaseIterable {
-    case new, home, conversations, library, search
+    case new, conversations, library, search
 }
 
 /// All of the app's navigation in one place (round 8, as Atlas's
-/// Navigator): the tab showing, and one stack per tab. Home's stack holds
-/// the feed's items; Conversations' stack the conversations and everything
-/// opened from them. Beside two Duo pages the conversation is a column of
-/// its own, the Conversations list's detail page: `conversation` is the one
-/// it shows, and `path` past it is what's pushed over it.
+/// Navigator): the tab showing, and one stack per tab. Conversations' stack
+/// holds the conversations and everything opened from them. Beside two Duo
+/// pages the conversation is a column of its own, the Conversations list's
+/// detail page: `conversation` is the one it shows, and `path` past it is
+/// what's pushed over it.
 @MainActor
 final class Router: ObservableObject {
     static let shared = Router()
@@ -48,8 +46,6 @@ final class Router: ObservableObject {
     @Published var tab: ShellTab = .new
     /// New tab's stack.
     @Published var newPath: [Route] = []
-    /// Home's stack: a feed item, and what it opens.
-    @Published var feedPath: [Route] = []
     /// Conversations' stack: a conversation, a worker, a page, Settings…
     /// Anything pushed closes the list over the conversation column (it shows in that column).
     @Published var path: [Route] = [] {
@@ -72,8 +68,6 @@ final class Router: ObservableObject {
     @Published var shownBotId: String? {
         didSet { BotSpacesStore.shared.shownBotId = shownBotId }
     }
-    /// Active bot scope for Home (Feed): "*" (all bots) or a specific botId. Nil resolves to "*" when multi-bot.
-    @Published var feedScope: String?
     @Published var themeOverride: [String: String] = [:]
     /// The Conversations list's pane beside the conversation on the open Duo.
     @Published var listPane = ShellListPane()
@@ -100,7 +94,6 @@ final class Router: ObservableObject {
     func push(_ route: Route) {
         switch tab {
         case .new: Self.push(route, on: &newPath)
-        case .home: Self.push(route, on: &feedPath)
         case .conversations: Self.push(route, on: &path)
         case .library: Self.push(route, on: &libraryPath)
         case .search: Self.push(route, on: &searchPath)
@@ -112,7 +105,6 @@ final class Router: ObservableObject {
     func select(_ route: Route) {
         switch tab {
         case .new: newPath = [route]
-        case .home: feedPath = [route]
         case .conversations: path = [route]
         case .library: libraryPath = [route]
         case .search: searchPath = [route]
@@ -123,7 +115,6 @@ final class Router: ObservableObject {
     var selected: Route? {
         switch tab {
         case .new: newPath.first
-        case .home: feedPath.first
         case .conversations: path.first
         case .library: libraryPath.first
         case .search: searchPath.first
@@ -151,18 +142,6 @@ final class Router: ObservableObject {
         path = stack
     }
 
-    /// Home's tab, with a feed item opened (or just the feed). One item
-    /// replaces another on top, so moving between items doesn't pile up a stack.
-    func feed(_ itemId: String?) {
-        tab = .home
-        guard let itemId else { return feedPath = [] }
-        if case .feedItem? = feedPath.last {
-            feedPath[feedPath.count - 1] = .feedItem(id: itemId)
-        } else {
-            feedPath = [.feedItem(id: itemId)]
-        }
-    }
-
     /// Takes the waiting destination once Studio's Bots are loaded. True when one was followed.
     @discardableResult
     func consume(_ store: BotSpacesStore) -> Bool {
@@ -186,12 +165,8 @@ final class Router: ObservableObject {
             guard store.spaces?.bots.isEmpty == false else { return }
             if let botId, store.spaces?.bots.contains(where: { $0.id == botId }) == true { show(botId, store: store) }
             show(page)
-        case .route(.feedItem(let id)):
-            feed(id)
         case .route(let route):
             push(route)
-        case .feed(let id):
-            feed(id)
         case .list:
             conversations([])
         case .compose(let text):
@@ -259,7 +234,7 @@ final class Router: ObservableObject {
         conversation = opening(bot, main)
     }
 
-    /// Another Bot: its feed and its conversations, nothing pushed.
+    /// Another Bot: its conversations, nothing pushed.
     func show(_ botId: String, store: BotSpacesStore) {
         let previous = BotShell.shownBot(store.spaces, chosen: shownBotId)?.id
         guard botId != previous, store.spaces?.bots.contains(where: { $0.id == botId }) == true else { return }
@@ -268,7 +243,6 @@ final class Router: ObservableObject {
         shownBotId = botId
         landed = true
         conversation = nil
-        feedPath = []
         path = []
         libraryPath = []
         searchPath = []
@@ -307,9 +281,6 @@ final class Router: ObservableObject {
             conversation = nil
             path = []
         }
-        if feedScope == botId {
-            feedScope = nil
-        }
     }
 
     /// Reconciles navigation after a Bot is archived.
@@ -324,11 +295,9 @@ final class Router: ObservableObject {
         replyThreadId = nil
         pending = nil
         shownBotId = nil
-        feedScope = nil
         conversation = nil
         tab = .new
         newPath = []
-        feedPath = []
         path = []
         libraryPath = []
         searchPath = []
