@@ -19,6 +19,7 @@ import { BotPresence } from "../../presence/ui/BotPresence";
 import { dragSourceProps, refDragItem } from "../../kit/app/item-drag";
 import type { TabKindId } from "../../tab-kinds";
 import { formatShortcutHint } from "../../shortcuts/catalog";
+import { useModifierHeld } from "../../shortcuts/state";
 export { resumeWord } from "../bot/bot-state";
 
 export const STUDIO_ROOT_PATH = "/plugins/studio/studio";
@@ -91,6 +92,10 @@ export function SharedSpaceNav({ bot, glass, page, onPage, feedCount = 0, newKey
   feedCount?: number;
   newKey?: string | null;
 }) {
+  const held = useModifierHeld();
+  const hintClass = held
+    ? "rounded border border-border bg-muted/60 px-1 font-sans text-[10px] font-medium text-foreground/90 opacity-100 transition-opacity"
+    : NAV_HINT;
   const row = (id: SpacePage, label: string, glyph: ReactNode, extra?: ReactNode) => (
     <button key={id} type="button" data-testid={`space-page-${id}`} aria-current={page === id ? "page" : undefined} onClick={() => onPage(id)} className={PAGE_ROW}
       {...dragSourceProps(bot && id !== "home" && id !== "new" ? refDragItem({ kind: (id === "conversations" ? "archive" : id) satisfies TabKindId, id: bot.id }, label) : null)}>
@@ -105,11 +110,11 @@ export function SharedSpaceNav({ bot, glass, page, onPage, feedCount = 0, newKey
         {row("home", "Home", <Icon name="studio/home" className="size-4" />, (
           <span className="flex items-center gap-1">
             {feedCount ? <span data-testid="space-page-home-count" className="text-xs text-muted-foreground tabular-nums">{feedCount}</span> : null}
-            <kbd className={NAV_HINT}>{formatShortcutHint("⌘⌥H", "Ctrl+Alt+H")}</kbd>
+            <kbd className={hintClass}>{formatShortcutHint("⌘⌥H", "Ctrl+Alt+H")}</kbd>
           </span>
         ))}
-        {row("memory", "Memory", <span className="text-sm leading-none">◈</span>, <kbd className={NAV_HINT}>{formatShortcutHint("⌘⌥M", "Ctrl+Alt+M")}</kbd>)}
-        {row("library", "Library", <Icon name="studio/library" className="size-4" />, <kbd className={NAV_HINT}>{formatShortcutHint("⌘⌥L", "Ctrl+Alt+L")}</kbd>)}
+        {row("memory", "Memory", <span className="text-sm leading-none">◈</span>, <kbd className={hintClass}>{formatShortcutHint("⌘⌥M", "Ctrl+Alt+M")}</kbd>)}
+        {row("library", "Library", <Icon name="studio/library" className="size-4" />, <kbd className={hintClass}>{formatShortcutHint("⌘⌥L", "Ctrl+Alt+L")}</kbd>)}
         {row("new", "New", <Icon name="MessageSquarePlus" className="size-4" />, newKey ? <kbd data-testid="space-page-new-key" className="rounded border border-border px-1 font-sans text-[10.5px] font-medium text-muted-foreground">{newKey}</kbd> : null)}
       </nav>
     </header>

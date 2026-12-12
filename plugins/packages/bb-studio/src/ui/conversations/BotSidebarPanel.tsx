@@ -78,7 +78,7 @@ import { errorMessage } from "../../kit/format";
 import { toast } from "sonner";
 import { isThreadMoveDrag, readDraggedThreadId, THREAD_MOVE_DRAG_TYPE, UnassignedThreadsSection } from "./UnassignedThreadsSection";
 import { formatShortcutHint } from "../../shortcuts/catalog";
-import { focusComposerElement, openShortcutsModal, openThreadPicker, setSidebarShortcutActions } from "../../shortcuts/state";
+import { focusComposerElement, openShortcutsModal, openThreadPicker, setSidebarShortcutActions, useModifierHeld } from "../../shortcuts/state";
 export { MEMORY_SUBPATH };
 /** "+ New" in a section head: BB's ghost button (kit/ui/button.tsx, as bb's shared Button), at the head's size, pressed while held. */
 export const OWN_SCROLL_ATTRIBUTE = "data-studio-own-scroll";
@@ -499,6 +499,8 @@ interface BotGroupSectionProps {
   assignableBots: readonly BotSpace[];
   onArchiveThread(threadId: string): void;
   onDeleteThread(threadId: string): void;
+  botShortcutIndex?: number | null;
+  modifierHeld?: boolean;
 }
 
 const BotGroupSection = memo(function BotGroupSection({
@@ -508,6 +510,7 @@ const BotGroupSection = memo(function BotGroupSection({
   folds, onFold, sceneEffectsWorkers, mainProjectsRef, listedByBotRef, stayOnRef, onLand,
   canReorder, isDragging, dropPosition, onBotDragStart, onBotDragOver, onBotDragLeave, onBotDrop, onBotDragEnd,
   draggingThreadId, onThreadDragStart, onThreadDragEnd, onAssignBot, onReparent, assignableBots, onArchiveThread, onDeleteThread,
+  botShortcutIndex = null, modifierHeld = false,
 }: BotGroupSectionProps) {
   // Skip full 15s conversation/worker polling while this bot group is collapsed.
   const view = useLive("bot_threads_view", { botId: space.id }, { enabled: !collapsed, pollMs: 15_000 });
@@ -647,6 +650,11 @@ const BotGroupSection = memo(function BotGroupSection({
                 ) : null}
               </span>
             </button>
+            {modifierHeld && botShortcutIndex !== null ? (
+              <kbd data-testid="bot-group-shortcut" className="shrink-0 rounded border border-border bg-muted/60 px-1 font-sans text-[10px] font-medium text-foreground/90">
+                {formatShortcutHint(`⌃⌥${botShortcutIndex}`, `Ctrl+Alt+${botShortcutIndex}`)}
+              </kbd>
+            ) : null}
             {singleThread ? null : (
               <Tooltip label={`New conversation with ${space.name}`} side="top">
                 <button type="button" data-testid="bot-group-new" aria-label={`New conversation with ${space.name}`}
@@ -732,6 +740,7 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
   const [optimisticOrder, setOptimisticOrder] = useState<readonly string[] | null>(null);
   const [draggingBotId, setDraggingBotId] = useState<string | null>(null);
   const [draggingThreadId, setDraggingThreadId] = useState<string | null>(null);
+  const modifierHeld = useModifierHeld();
   const [dropTarget, setDropTarget] = useState<{ botId: string; position: BotDropPosition } | null>(null);
   const reorderSeqRef = useRef(0);
   useEffect(() => {
@@ -1178,10 +1187,12 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
         {editingBot ? <EditSpace key={editingBot.id} bot={editingBot} bots={bots} stage={stage} onClose={() => setEditing(null)} /> : null}
         {editingInSidebar ? null : (
           <div data-testid="bot-groups" className="flex flex-col pb-2">
-            {bots.map((space) => (
+            {bots.map((space, index) => (
               <BotGroupSection
                 key={space.id}
                 space={space}
+                botShortcutIndex={index < 9 ? index + 1 : null}
+                modifierHeld={modifierHeld}
                 isActive={space.id === bot?.id}
                 collapsed={collapsed.has(space.id)}
                 onToggleCollapse={toggleCollapse}

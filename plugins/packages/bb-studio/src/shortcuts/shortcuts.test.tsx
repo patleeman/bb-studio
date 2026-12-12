@@ -33,7 +33,7 @@ vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 import { filterShortcuts, SHORTCUT_CATALOG, studioShortcutCommands } from "./catalog";
 import { ShortcutsOverlay } from "./ShortcutsOverlay";
-import { openShortcutsModal, openThreadPicker, resetShortcutsState } from "./state";
+import { MODIFIER_HOLD_DELAY_MS, openShortcutsModal, openThreadPicker, resetShortcutsState, useModifierHeld } from "./state";
 
 let root: Root;
 let host: HTMLDivElement;
@@ -103,4 +103,34 @@ it("opens the Move thread Quick Pick and moves a thread with keyboard navigation
   });
 
   expect(state.call).toHaveBeenCalledWith("thread_assign_bot", { threadId: "thr_1", botId: "bot_a" });
+});
+
+it("reveals modifier-held shortcut hints after holding Meta/Control for 700ms and clears on keyup", async () => {
+  vi.useFakeTimers();
+  try {
+    function Probe() {
+      const held = useModifierHeld();
+      return <span data-testid="held">{held ? "yes" : "no"}</span>;
+    }
+    await act(async () => { root.render(<Probe />); });
+    expect(host.querySelector('[data-testid="held"]')?.textContent).toBe("no");
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "Meta", metaKey: true }));
+      vi.advanceTimersByTime(MODIFIER_HOLD_DELAY_MS - 50);
+    });
+    expect(host.querySelector('[data-testid="held"]')?.textContent).toBe("no");
+
+    await act(async () => {
+      vi.advanceTimersByTime(60);
+    });
+    expect(host.querySelector('[data-testid="held"]')?.textContent).toBe("yes");
+
+    await act(async () => {
+      window.dispatchEvent(new KeyboardEvent("keyup", { key: "Meta", metaKey: false }));
+    });
+    expect(host.querySelector('[data-testid="held"]')?.textContent).toBe("no");
+  } finally {
+    vi.useRealTimers();
+  }
 });
