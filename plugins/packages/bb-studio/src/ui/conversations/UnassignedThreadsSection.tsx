@@ -137,6 +137,7 @@ export function UnassignedThreadsSection({
                 type="button"
                 data-testid="unassigned-thread-row"
                 data-thread-id={row.threadId}
+                data-sidebar-nav-item=""
                 aria-current={selected ? "page" : undefined}
                 onClick={(event) => onOpenThread(row.threadId, row.projectId, event)}
                 onMouseEnter={() => { if (!selected) onPrefetchThread?.(row.threadId); }}

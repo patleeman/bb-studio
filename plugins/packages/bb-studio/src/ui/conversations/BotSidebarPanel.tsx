@@ -77,6 +77,8 @@ import { NONE_ID, saveTheme, themeChoices, type ThemeChoice } from "../../theme/
 import { errorMessage } from "../../kit/format";
 import { toast } from "sonner";
 import { isThreadMoveDrag, readDraggedThreadId, THREAD_MOVE_DRAG_TYPE, UnassignedThreadsSection } from "./UnassignedThreadsSection";
+import { formatShortcutHint } from "../../shortcuts/catalog";
+import { focusComposerElement, openShortcutsModal, openThreadPicker, setSidebarShortcutActions } from "../../shortcuts/state";
 export { MEMORY_SUBPATH };
 /** "+ New" in a section head: BB's ghost button (kit/ui/button.tsx, as bb's shared Button), at the head's size, pressed while held. */
 export const OWN_SCROLL_ATTRIBUTE = "data-studio-own-scroll";
@@ -187,7 +189,7 @@ export const ConversationRowView = memo(function ConversationRowView({ row, now,
   const titleReserve = canAct ? (menuOpen ? "pr-11" : "group-hover/row:pr-11 group-focus-within/row:pr-11") : "";
   const hoverMetaClass = menuOpen ? "opacity-100" : "opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100";
   const button = (
-    <button type="button" data-testid="conversation-row" data-thread-id={row.threadId} data-needs-you={row.needsYou ? "" : undefined} aria-current={row.selected ? "page" : undefined}
+    <button type="button" data-testid="conversation-row" data-thread-id={row.threadId} data-is-main={row.isMain ? "" : undefined} data-sidebar-nav-item="" data-needs-you={row.needsYou ? "" : undefined} aria-current={row.selected ? "page" : undefined}
       onClick={(event) => onOpen(row, event)}
       onPointerDown={prefetch.onPointerDown}
       onMouseEnter={prefetch.onMouseEnter}
@@ -308,7 +310,7 @@ export const ConversationRowView = memo(function ConversationRowView({ row, now,
 export const WorkerRowView = memo(function WorkerRowView({ row, now, onOpen, onPrefetch, menuTarget, slot, providers = NO_PROVIDERS, showMachine = false, onThreadDragStart, onThreadDragEnd }: { row: WorkerLine; now: number; onOpen(row: WorkerLine, event?: ReactMouseEvent<HTMLButtonElement>): void; onPrefetch?(threadId: string): void; menuTarget: PluginThreadActionTarget | null; slot?: number; providers?: readonly ProviderCatalogEntry[]; showMachine?: boolean; onThreadDragStart?(threadId: string): void; onThreadDragEnd?(): void }) {
   const prefetch = useHoverPrefetch(row.threadId, row.selected, onPrefetch);
   const button = (
-    <button type="button" data-testid="worker-row" data-thread-id={row.threadId} data-status={row.status} aria-current={row.selected ? "page" : undefined}
+    <button type="button" data-testid="worker-row" data-thread-id={row.threadId} data-sidebar-nav-item="" data-status={row.status} aria-current={row.selected ? "page" : undefined}
       onClick={(event) => onOpen(row, event)}
       onPointerDown={prefetch.onPointerDown}
       onMouseEnter={prefetch.onMouseEnter}
@@ -631,7 +633,7 @@ const BotGroupSection = memo(function BotGroupSection({
                 className={`pointer-events-none absolute inset-x-1 z-10 h-0.5 rounded-full bg-primary ${dropPosition === "before" ? "top-0" : "bottom-0"}`}
               />
             ) : null}
-            <button type="button" data-testid="bot-group-open" onClick={() => onOpenBot(space.id)}
+            <button type="button" data-testid="bot-group-open" data-bot-id={space.id} data-sidebar-nav-item="" onClick={() => onOpenBot(space.id)}
               {...dragSourceProps(refDragItem({ kind: "bot", id: space.id }, space.name))}
               className="flex min-w-0 flex-1 items-center gap-2 rounded px-1 py-0.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring">
               <BotPresence bot={space} size={20} still={!isActive && !space.needsYou && !space.activity?.turn && !space.activity?.workers && !running} />
@@ -1054,7 +1056,7 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
 
   // Aggregated Home badge across all bots when multiple bots exist.
   const feedCount = useFeedCount(bots.length > 1 ? ALL_BOTS_ID : bot?.id ?? null);
-  const openPage = (next: SpacePage) => {
+  const openPage = useCallback((next: SpacePage) => {
     if (!bot) return;
     if (next === "home") toPanel(bots.length > 1 ? FEED_SUBPATH : `${FEED_SUBPATH}/${encodeURIComponent(bot.id)}`);
     else if (next === "memory") toPanel(`${MEMORY_SUBPATH}/${encodeURIComponent(bot.id)}`);
@@ -1063,7 +1065,97 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
     else if (next === "new") newConversation();
     else if (next === "automations") { navigate.toPluginPanel("automations"); onNavigate(); }
     else if (next === "conversations") toPanel(olderPath(bot.id));
-  };
+  }, [bot, bots.length, toPanel, navigate, onNavigate]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const focusSidebar = useCallback(() => {
+    const root = navRef.current;
+    if (!root) return;
+    const active = activeThreadId
+      ? root.querySelector<HTMLElement>(`[data-sidebar-nav-item][data-thread-id="${CSS.escape(activeThreadId)}"]`)
+      : null;
+    const target = active ?? root.querySelector<HTMLElement>("[data-sidebar-nav-item]");
+    target?.focus();
+  }, [activeThreadId]);
+
+  const stepThread = useCallback((delta: -1 | 1) => {
+    const root = navRef.current;
+    if (!root) return;
+    const rows = Array.from(root.querySelectorAll<HTMLButtonElement>("[data-sidebar-nav-item][data-thread-id]"));
+    if (!rows.length) return;
+    const currentIndex = activeThreadId ? rows.findIndex((el) => el.dataset.threadId === activeThreadId) : -1;
+    const nextIndex = currentIndex < 0
+      ? (delta > 0 ? 0 : rows.length - 1)
+      : (currentIndex + delta + rows.length) % rows.length;
+    rows[nextIndex]?.click();
+  }, [activeThreadId]);
+
+  useEffect(() => {
+    setSidebarShortcutActions({
+      focusSidebar,
+      stepThread,
+      openPage,
+      activeThreadId: () => activeThreadId ?? null,
+      archiveThread: handleArchiveThread,
+    });
+    return () => setSidebarShortcutActions(null);
+  }, [focusSidebar, stepThread, openPage, activeThreadId, handleArchiveThread]);
+
+  const handleSidebarKeyDown = useCallback((event: ReactKeyboardEvent<HTMLElement>) => {
+    const root = navRef.current;
+    if (!root) return;
+    const target = event.target as HTMLElement | null;
+    if (!target || target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable) return;
+    if (event.key === "Escape") {
+      if (focusComposerElement()) {
+        event.preventDefault();
+        event.stopPropagation();
+      }
+      return;
+    }
+    const items = Array.from(root.querySelectorAll<HTMLElement>("[data-sidebar-nav-item]"));
+    const index = items.indexOf(target);
+    if (index < 0) return;
+
+    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+      event.preventDefault();
+      const next = items[(index + (event.key === "ArrowDown" ? 1 : -1) + items.length) % items.length];
+      next?.focus();
+      return;
+    }
+    if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
+      const botIdAttr = target.dataset.botId;
+      if (botIdAttr && target.dataset.testid === "bot-group-open") {
+        const isCollapsed = collapsed.has(botIdAttr);
+        if ((event.key === "ArrowLeft" && !isCollapsed) || (event.key === "ArrowRight" && isCollapsed)) {
+          event.preventDefault();
+          toggleCollapse(botIdAttr);
+        }
+        return;
+      }
+      const toggleBtn = target.closest('[data-testid="conversation-item"]')?.querySelector<HTMLButtonElement>('[data-testid="workers-toggle"]');
+      if (toggleBtn) {
+        const expanded = toggleBtn.getAttribute("aria-expanded") === "true";
+        if ((event.key === "ArrowLeft" && expanded) || (event.key === "ArrowRight" && !expanded)) {
+          event.preventDefault();
+          toggleBtn.click();
+        }
+      }
+      return;
+    }
+    const threadIdAttr = target.dataset.threadId;
+    const isMainAttr = target.hasAttribute("data-is-main");
+    if (threadIdAttr && !isMainAttr) {
+      if ((event.metaKey || event.ctrlKey) && event.key === "Backspace") {
+        event.preventDefault();
+        handleArchiveThread(threadIdAttr);
+        return;
+      }
+      if (!event.metaKey && !event.ctrlKey && !event.altKey && event.key.toLowerCase() === "m") {
+        event.preventDefault();
+        openThreadPicker({ mode: "move", threadId: threadIdAttr });
+      }
+    }
+  }, [collapsed, toggleCollapse, handleArchiveThread]);
 
   if (spaces.data && !bots.length && welcome.data?.pending !== false) {
     return <nav aria-label="Bot" aria-busy="true" data-testid="bot-sidebar" className="studio-root" />;
@@ -1079,7 +1171,7 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
   }
 
   return (
-    <nav aria-label={bots.length > 1 ? "Bots" : (bot ? bot.name : "Bot")} data-testid="bot-sidebar" ref={navRef} className={glass ? GLASS_NAV : "studio-root relative flex min-h-full shrink-0 flex-col px-1.5"}>
+    <nav aria-label={bots.length > 1 ? "Bots" : (bot ? bot.name : "Bot")} data-testid="bot-sidebar" ref={navRef} onKeyDown={handleSidebarKeyDown} className={glass ? GLASS_NAV : "studio-root relative flex min-h-full shrink-0 flex-col px-1.5"}>
       <NoDragStyle />
       <div data-testid="bot-sidebar-rows" {...(glass ? { "data-fork-overlay-scroll": "" } : {})} className={glass ? GLASS_ROWS : "contents"} style={glass ? { maskImage: ROWS_FADE, WebkitMaskImage: ROWS_FADE } : undefined}>
         <SharedSpaceNav newKey={newKey} feedCount={feedCount} bot={bot} glass={glass} page={page} onPage={openPage} />
@@ -1208,12 +1300,18 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
       </div>
       {pickingModel ? <DefaultModelDialog key={pickingModel} botId={pickingModel} onClose={() => setPickingModel(null)} /> : null}
       {editingInSidebar ? null : (
-        <footer className={glass ? "-mx-1.5 shrink-0 px-2 py-1.5" : "sticky bottom-0 z-10 -mx-1.5 border-t border-border px-2 py-1.5"} style={glass ? undefined : { background: "var(--sidebar, var(--background))" }} data-studio-no-drag="all">
+        <footer className={glass ? "-mx-1.5 flex shrink-0 items-center gap-1 px-2 py-1.5" : "sticky bottom-0 z-10 -mx-1.5 flex items-center gap-1 border-t border-border px-2 py-1.5"} style={glass ? undefined : { background: "var(--sidebar, var(--background))" }} data-studio-no-drag="all">
           <button type="button" data-testid="space-new" aria-label="New bot" onClick={() => toPanel("bot/new")}
-            className="flex h-7 w-full items-center gap-2 rounded-md px-2 text-left text-xs font-medium text-muted-foreground outline-none hover:bg-state-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+            className="flex h-7 min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-left text-xs font-medium text-muted-foreground outline-none hover:bg-state-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
             <Icon name="Plus" className="size-3.5 shrink-0" />
-            <span>New bot</span>
+            <span className="truncate">New bot</span>
           </button>
+          <Tooltip label={`Keyboard shortcuts (${formatShortcutHint("⌘/", "Ctrl+/")})`} side="top">
+            <button type="button" data-testid="sidebar-shortcuts-btn" aria-label="Keyboard shortcuts" onClick={openShortcutsModal}
+              className="flex h-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium text-muted-foreground outline-none hover:bg-state-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
+              <kbd className="font-sans">{formatShortcutHint("⌘/", "Ctrl+/")}</kbd>
+            </button>
+          </Tooltip>
         </footer>
       )}
     </nav>

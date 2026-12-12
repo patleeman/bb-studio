@@ -18,6 +18,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { BotPresence } from "../../presence/ui/BotPresence";
 import { dragSourceProps, refDragItem } from "../../kit/app/item-drag";
 import type { TabKindId } from "../../tab-kinds";
+import { formatShortcutHint } from "../../shortcuts/catalog";
 export { resumeWord } from "../bot/bot-state";
 
 export const STUDIO_ROOT_PATH = "/plugins/studio/studio";
@@ -69,7 +70,8 @@ function SpaceLine({ line, resume, onResume, onChooseModel }: { line: string | n
   );
 }
 
-const PAGE_ROW = "flex h-7 w-full min-w-0 items-center gap-2.5 rounded-md px-2 text-left text-[13px] text-foreground/85 outline-none hover:bg-state-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-[current=page]:bg-state-active aria-[current=page]:text-foreground";
+const PAGE_ROW = "group/nav flex h-7 w-full min-w-0 items-center gap-2.5 rounded-md px-2 text-left text-[13px] text-foreground/85 outline-none hover:bg-state-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-[current=page]:bg-state-active aria-[current=page]:text-foreground";
+const NAV_HINT = "rounded border border-border px-1 font-sans text-[10px] font-medium text-muted-foreground opacity-0 transition-opacity group-hover/nav:opacity-100 group-focus-visible/nav:opacity-100";
 const MENU_BUTTON = "inline-flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-state-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none data-[state=open]:bg-state-active";
 
 export interface SpaceMenu {
@@ -100,9 +102,14 @@ export function SharedSpaceNav({ bot, glass, page, onPage, feedCount = 0, newKey
   return (
     <header data-studio-no-drag="all" data-testid="bot-sidebar-header" className={glass ? "-mx-1.5 flex shrink-0 flex-col px-2 pb-2 pt-1.5" : "sticky top-0 z-10 -mx-1.5 flex shrink-0 flex-col border-b border-border px-2 pb-2 pt-1.5"} style={glass ? undefined : { background: "var(--sidebar, var(--background))" }}>
       <nav aria-label="Bot pages" className="flex flex-col gap-px">
-        {row("home", "Home", <Icon name="studio/home" className="size-4" />, feedCount ? <span data-testid="space-page-home-count" className="text-xs text-muted-foreground tabular-nums">{feedCount}</span> : null)}
-        {row("memory", "Memory", <span className="text-sm leading-none">◈</span>)}
-        {row("library", "Library", <Icon name="studio/library" className="size-4" />)}
+        {row("home", "Home", <Icon name="studio/home" className="size-4" />, (
+          <span className="flex items-center gap-1">
+            {feedCount ? <span data-testid="space-page-home-count" className="text-xs text-muted-foreground tabular-nums">{feedCount}</span> : null}
+            <kbd className={NAV_HINT}>{formatShortcutHint("⌘⌥H", "Ctrl+Alt+H")}</kbd>
+          </span>
+        ))}
+        {row("memory", "Memory", <span className="text-sm leading-none">◈</span>, <kbd className={NAV_HINT}>{formatShortcutHint("⌘⌥M", "Ctrl+Alt+M")}</kbd>)}
+        {row("library", "Library", <Icon name="studio/library" className="size-4" />, <kbd className={NAV_HINT}>{formatShortcutHint("⌘⌥L", "Ctrl+Alt+L")}</kbd>)}
         {row("new", "New", <Icon name="MessageSquarePlus" className="size-4" />, newKey ? <kbd data-testid="space-page-new-key" className="rounded border border-border px-1 font-sans text-[10.5px] font-medium text-muted-foreground">{newKey}</kbd> : null)}
       </nav>
     </header>

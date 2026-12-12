@@ -1,0 +1,277 @@
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { Icon } from "../kit/app/index";
+import { isSingleThreadBot } from "../bot/single-thread";
+import { errorMessage } from "../kit/format";
+import { useCall, useLive } from "../ui/live";
+import { toast } from "sonner";
+import { filterShortcuts, isMacPlatform, SHORTCUT_CATEGORIES, type ShortcutCategory } from "./catalog";
+import { closeShortcutsModal, closeThreadPicker, useShortcutsModalOpen, useThreadPicker, type ThreadPickerState } from "./state";
+
+function Keycaps({ keys }: { keys: readonly string[] }) {
+  return (
+    <span className="inline-flex shrink-0 items-center gap-0.5">
+      {keys.map((key, index) => (
+        <kbd
+          key={`${key}-${index}`}
+          className="inline-flex min-w-[20px] items-center justify-center rounded border border-border bg-muted/60 px-1.5 py-0.5 font-sans text-[11px] font-medium leading-none text-foreground/90"
+        >
+          {key}
+        </kbd>
+      ))}
+    </span>
+  );
+}
+
+function ShortcutsModal() {
+  const [query, setQuery] = useState("");
+  const inputRef = useRef<HTMLInputElement>(null);
+  const mac = isMacPlatform();
+
+  useEffect(() => {
+    inputRef.current?.focus();
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        closeShortcutsModal();
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
+
+  const filtered = useMemo(() => filterShortcuts(query), [query]);
+  const grouped = useMemo(() => {
+    const map = new Map<ShortcutCategory, typeof filtered>();
+    for (const category of SHORTCUT_CATEGORIES) {
+      const items = filtered.filter((entry) => entry.category === category);
+      if (items.length > 0) map.set(category, items);
+    }
+    return map;
+  }, [filtered]);
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Keyboard shortcuts"
+      data-testid="shortcuts-modal"
+      className="studio-root fixed inset-0 z-50 flex items-start justify-center bg-black/45 px-4 pt-[10vh] backdrop-blur-[2px]"
+      onMouseDown={(event) => { if (event.target === event.currentTarget) closeShortcutsModal(); }}
+    >
+      <div className="flex max-h-[76vh] w-full max-w-2xl flex-col overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-2xl">
+        <div className="flex items-center gap-2 border-b border-border px-3.5 py-2.5">
+          <Icon name="Search" className="size-4 shrink-0 text-muted-foreground" />
+          <input
+            ref={inputRef}
+            type="text"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            placeholder="Filter keyboard shortcuts…"
+            aria-label="Filter keyboard shortcuts"
+            data-testid="shortcuts-search"
+            className="min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground"
+          />
+          <span className="shrink-0 text-[11px] text-muted-foreground">Esc to close</span>
+        </div>
+        <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
+          {grouped.size === 0 ? (
+            <p className="py-6 text-center text-xs text-muted-foreground">No shortcuts match "{query}".</p>
+          ) : (
+            <div className="grid grid-cols-1 gap-5 sm:grid-cols-2">
+              {[...grouped.entries()].map(([category, items]) => (
+                <section key={category} className="flex flex-col gap-1.5">
+                  <h3 className="text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">{category}</h3>
+                  <ul className="flex flex-col gap-1">
+                    {items.map((entry) => (
+                      <li key={entry.id} className="flex items-center justify-between gap-2 rounded px-1.5 py-1 text-xs hover:bg-state-hover/60">
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate text-foreground">{entry.title}</span>
+                          {entry.when ? <span className="block text-[10.5px] text-muted-foreground">{entry.when}</span> : null}
+                        </span>
+                        <Keycaps keys={mac ? entry.macKeys : entry.otherKeys} />
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              ))}
+            </div>
+          )}
+        </div>
+        <div className="flex items-center justify-between border-t border-border px-4 py-2 text-[11px] text-muted-foreground">
+          <span>All commands are also searchable in Command Palette ({mac ? "⌘⇧P" : "Ctrl+Shift+P"}).</span>
+          <span>Customize in Settings ({mac ? "⌘," : "Ctrl+,"})</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+interface QuickPickOption {
+  id: string;
+  label: string;
+  detail?: string;
+  prefix?: string;
+  run(): Promise<void>;
+}
+
+function ThreadQuickPickModal({ picker }: { picker: ThreadPickerState }) {
+  const call = useCall();
+  const spaces = useLive("bot_spaces", {}, { pollMs: 0 });
+  const unassigned = useLive("threads_unassigned", {}, { enabled: picker.mode === "nest", pollMs: 0 });
+  const [query, setQuery] = useState("");
+  const [selectedIndex, setSelectedIndex] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    inputRef.current?.focus();
+  }, []);
+
+  const options = useMemo<QuickPickOption[]>(() => {
+    if (picker.mode === "move") {
+      const bots = (spaces.data?.bots ?? []).filter((each) => !isSingleThreadBot(each));
+      return [
+        {
+          id: "threads",
+          label: "Threads",
+          detail: "Unencumbered standalone thread",
+          run: async () => {
+            await call("thread_assign_bot", { threadId: picker.threadId, botId: null });
+            toast.success("Moved thread to Threads");
+          },
+        },
+        ...bots.map((bot) => ({
+          id: bot.id,
+          label: bot.name,
+          prefix: bot.avatar,
+          detail: "Bot",
+          run: async () => {
+            await call("thread_assign_bot", { threadId: picker.threadId, botId: bot.id });
+            toast.success(`Moved thread to ${bot.name}`);
+          },
+        })),
+      ];
+    }
+    const threads = (unassigned.data?.threads ?? []).filter((each) => each.threadId !== picker.threadId);
+    return [
+      {
+        id: "top-level",
+        label: "Move to top level",
+        detail: "Remove parent thread",
+        run: async () => {
+          await call("thread_reparent", { threadId: picker.threadId, parentThreadId: null });
+          toast.success("Moved thread to top level");
+        },
+      },
+      ...threads.map((thread) => ({
+        id: thread.threadId,
+        label: thread.title,
+        detail: thread.hostName ?? undefined,
+        run: async () => {
+          await call("thread_reparent", { threadId: picker.threadId, parentThreadId: thread.threadId });
+          toast.success(`Nested under ${thread.title}`);
+        },
+      })),
+    ];
+  }, [picker.mode, picker.threadId, spaces.data, unassigned.data, call]);
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return options;
+    return options.filter((opt) => `${opt.label} ${opt.detail ?? ""}`.toLowerCase().includes(q));
+  }, [options, query]);
+
+  useEffect(() => {
+    setSelectedIndex(0);
+  }, [query]);
+
+  const choose = async (option: QuickPickOption | undefined) => {
+    if (!option || busy) return;
+    setBusy(true);
+    try {
+      await option.run();
+      closeThreadPicker();
+    } catch (cause) {
+      toast.error(errorMessage(cause) || "Action failed.");
+      setBusy(false);
+    }
+  };
+
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      closeThreadPicker();
+    } else if (event.key === "ArrowDown") {
+      event.preventDefault();
+      if (filtered.length > 0) setSelectedIndex((index) => (index + 1) % filtered.length);
+    } else if (event.key === "ArrowUp") {
+      event.preventDefault();
+      if (filtered.length > 0) setSelectedIndex((index) => (index - 1 + filtered.length) % filtered.length);
+    } else if (event.key === "Enter") {
+      event.preventDefault();
+      void choose(filtered[selectedIndex]);
+    }
+  };
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={picker.mode === "move" ? "Move thread" : "Nest thread"}
+      data-testid="thread-quick-pick"
+      className="studio-root fixed inset-0 z-50 flex items-start justify-center bg-black/45 px-4 pt-[14vh] backdrop-blur-[2px]"
+      onMouseDown={(event) => { if (event.target === event.currentTarget) closeThreadPicker(); }}
+    >
+      <div className="flex max-h-[60vh] w-full max-w-md flex-col overflow-hidden rounded-xl border border-border bg-popover text-popover-foreground shadow-2xl">
+        <div className="flex items-center gap-2 border-b border-border px-3.5 py-2.5">
+          <Icon name={picker.mode === "move" ? "ArrowRightLeft" : "CornerDownRight"} className="size-4 shrink-0 text-muted-foreground" />
+          <input
+            ref={inputRef}
+            type="text"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={onKeyDown}
+            placeholder={picker.mode === "move" ? "Move thread to Bot or Threads…" : "Nest thread under…"}
+            aria-label={picker.mode === "move" ? "Move thread to Bot or Threads" : "Nest thread under"}
+            data-testid="thread-quick-pick-input"
+            className="min-w-0 flex-1 bg-transparent text-sm text-foreground outline-none placeholder:text-muted-foreground"
+          />
+        </div>
+        <ul className="min-h-0 flex-1 overflow-y-auto p-1.5" role="listbox">
+          {filtered.length === 0 ? (
+            <li className="px-3 py-4 text-center text-xs text-muted-foreground">No matching destinations.</li>
+          ) : (
+            filtered.map((option, index) => (
+              <li key={option.id} role="option" aria-selected={index === selectedIndex}>
+                <button
+                  type="button"
+                  disabled={busy}
+                  data-testid="thread-quick-pick-option"
+                  onMouseEnter={() => setSelectedIndex(index)}
+                  onClick={() => void choose(option)}
+                  className={`flex w-full items-center gap-2 rounded-md px-2.5 py-1.5 text-left text-[13px] outline-none ${index === selectedIndex ? "bg-state-active text-foreground" : "text-foreground/85 hover:bg-state-hover"}`}
+                >
+                  {option.prefix ? <span className="shrink-0">{option.prefix}</span> : null}
+                  <span className="min-w-0 flex-1 truncate font-medium">{option.label}</span>
+                  {option.detail ? <span className="shrink-0 text-xs text-muted-foreground">{option.detail}</span> : null}
+                </button>
+              </li>
+            ))
+          )}
+        </ul>
+      </div>
+    </div>
+  );
+}
+
+export function ShortcutsOverlay() {
+  const shortcutsOpen = useShortcutsModalOpen();
+  const picker = useThreadPicker();
+  return (
+    <>
+      {shortcutsOpen ? <ShortcutsModal /> : null}
+      {picker ? <ThreadQuickPickModal picker={picker} /> : null}
+    </>
+  );
+}

@@ -1,0 +1,106 @@
+// @vitest-environment happy-dom
+import { act } from "react";
+import { createRoot, type Root } from "react-dom/client";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+
+const state = vi.hoisted(() => ({
+  call: vi.fn(async (_method: string, _input: unknown) => ({})),
+  spaces: {
+    bots: [
+      { id: "bot_a", name: "Chief of Staff", avatar: "⚡", shape: null, color: null },
+      { id: "bot_b", name: "Home", avatar: "🏠", shape: null, color: null },
+    ],
+  },
+  unassigned: {
+    threads: [
+      { threadId: "thr_1", title: "Dash cam research", hostName: "red5" },
+      { threadId: "thr_2", title: "Auto body shops", hostName: "red5" },
+    ],
+  },
+}));
+
+vi.mock("../ui/live", () => ({
+  useCall: () => state.call,
+  useLive: (method: string) => ({
+    data: method === "bot_spaces" ? state.spaces : state.unassigned,
+    error: null,
+    loading: false,
+    refresh: () => {},
+  }),
+}));
+vi.mock("../kit/app/index", () => ({ Icon: ({ name }: { name: string }) => <i data-icon={name} /> }));
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+
+import { filterShortcuts, SHORTCUT_CATALOG, studioShortcutCommands } from "./catalog";
+import { ShortcutsOverlay } from "./ShortcutsOverlay";
+import { openShortcutsModal, openThreadPicker, resetShortcutsState } from "./state";
+
+let root: Root;
+let host: HTMLDivElement;
+
+beforeEach(() => {
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  resetShortcutsState();
+  state.call.mockClear();
+  host = document.createElement("div");
+  document.body.append(host);
+  root = createRoot(host);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  host.remove();
+  resetShortcutsState();
+  vi.unstubAllGlobals();
+});
+
+it("filters the shortcut catalog by title, category, and keys", () => {
+  expect(filterShortcuts("")).toHaveLength(SHORTCUT_CATALOG.length);
+  expect(filterShortcuts("move bot").some((e) => e.id === "studio:move-thread")).toBe(true);
+  expect(filterShortcuts("focus sidebar").some((e) => e.id === "studio:focus-sidebar")).toBe(true);
+  expect(filterShortcuts("nonexistent-xyz")).toEqual([]);
+});
+
+it("registers all Studio shortcut commands with unique ids", () => {
+  const cmds = studioShortcutCommands();
+  const ids = cmds.map((c) => c.id);
+  expect(new Set(ids).size).toBe(ids.length);
+  expect(ids).toContain("keyboard-shortcuts");
+  expect(ids).toContain("focus-sidebar");
+  expect(ids).toContain("move-thread");
+  expect(ids).toContain("nest-thread");
+  expect(ids).toContain("archive-thread");
+});
+
+it("opens the Shortcuts modal, filters entries, and closes on Escape", async () => {
+  await act(async () => { root.render(<ShortcutsOverlay />); });
+  expect(host.querySelector('[data-testid="shortcuts-modal"]')).toBeNull();
+
+  await act(async () => { openShortcutsModal(); });
+  expect(host.querySelector('[data-testid="shortcuts-modal"]')).not.toBeNull();
+
+  await act(async () => {
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+  });
+  expect(host.querySelector('[data-testid="shortcuts-modal"]')).toBeNull();
+});
+
+it("opens the Move thread Quick Pick and moves a thread with keyboard navigation", async () => {
+  await act(async () => { root.render(<ShortcutsOverlay />); });
+  await act(async () => { openThreadPicker({ mode: "move", threadId: "thr_1" }); });
+
+  const input = host.querySelector<HTMLInputElement>('[data-testid="thread-quick-pick-input"]')!;
+  expect(input).not.toBeNull();
+  const options = host.querySelectorAll('[data-testid="thread-quick-pick-option"]');
+  expect(options.length).toBe(3); // Threads, Chief of Staff, Home
+
+  // Move down to Chief of Staff and press Enter.
+  await act(async () => {
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+  });
+  await act(async () => {
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+  });
+
+  expect(state.call).toHaveBeenCalledWith("thread_assign_bot", { threadId: "thr_1", botId: "bot_a" });
+});

@@ -13,7 +13,6 @@ import { AskTab } from "./AskTab";
 import { askOnTheSide, btwMatch, BtwBanner } from "./Btw";
 import { handOffAction, handOffCommand, HandoffDivider } from "./Handoff";
 import { ASK_TAB } from "./open";
-import { cycleNewPageProfile, newPageOpen, NEXT_PROFILE_COMMAND, NEXT_PROFILE_SHORTCUT } from "./new-page";
 import { ProfilePicker } from "./ProfilePicker";
 
 interface AskApp {
@@ -38,8 +37,6 @@ export function registerAsk(app: AskApp, options: { page: boolean; post(method: 
   app.slots.experimental_messageMetadata?.({ id: "handoff", placement: "above", component: HandoffDivider });
 
   app.composer.customize({ id: "new-profile", scopes: ["new-thread"], actions: [{ id: "profile", component: ProfilePicker }] });
-  // Next profile on the New page: Shift+Tab in its composer (NewConversation.tsx), and this rebindable command.
-  app.commands.register({ id: NEXT_PROFILE_COMMAND, title: "Studio: Next profile", defaultShortcut: { ...NEXT_PROFILE_SHORTCUT }, isAvailable: newPageOpen, run: () => { cycleNewPageProfile(); } });
 
   const start = (input: { text: string; contextThreadId: string; origin: "btw" }) => options.post("ask.start", input) as ReturnType<Parameters<typeof askOnTheSide>[0]>;
   app.composer.customize({

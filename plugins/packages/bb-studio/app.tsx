@@ -28,6 +28,8 @@ import { registerQuietReplyClassifier } from "./src/kit/quiet-turns";
 import { NewMenuBridge } from "./src/ui/new-menu";
 import { BotSidebarList } from "./src/ui/conversations/BotSidebarList";
 import { showBot } from "./src/ui/conversations/show-bot";
+import { studioShortcutCommands } from "./src/shortcuts/catalog";
+import { ShortcutsOverlay } from "./src/shortcuts/ShortcutsOverlay";
 import { hideBbSkills } from "./src/ui/skills/hide-bb-skills";
 import { hideBbChrome } from "./src/ui/footer/hide-bb-chrome";
 import { openBugReport, REPORT_BUG_FOOTER_ID } from "./src/ui/footer/report-bug";
@@ -519,6 +521,9 @@ export default definePluginApp((app) => {
   // The Bot's last conversation, with BB's sidebar unfolded (src/ui/conversations/show-bot.ts).
   if (sidebarSections) app.commands.register({ id: "show-bot", title: "Studio: Show the Bot", defaultShortcut: { key: "0", control: true }, run: () => showBot(async () => (await post("bot_spaces", {})) as { bots: { id: string; mainThreadId: string | null }[]; currentBotId: string | null }, async (input) => (await post("bot_landing", input)) as { threadId: string | null }) });
   app.commands.register({ id: "handsfree", title: "Studio: Hands-free voice", run: () => startHandsFree() });
-  // Ask (src/ask/ui): the New page's profile picker and its Next profile command, Hand off to thread, /btw in a thread's composer and its tab, ```ask cards.
+  // VS Code-style Studio keyboard shortcuts (⌘/ HUD, ⌘0 focus sidebar, ⌘⌥↑/↓ thread stepping, ⌘⌥H/M/L/A nav, ⌘⌥B/N/E Fluid Thread actions).
+  for (const command of studioShortcutCommands()) app.commands.register(command);
+  app.slots.experimental_appOverlay({ id: "shortcuts-hud", component: ShortcutsOverlay });
+  // Ask (src/ask/ui): Hand off to thread, /btw in a thread's composer and its tab, ```ask cards.
   registerAsk(app, { page: hasGlobalWorkbench, post });
 });
