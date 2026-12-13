@@ -81,7 +81,8 @@ struct MagiView: View {
 
     var body: some View {
         ZStack {
-            EvaPalette.bg.ignoresSafeArea()
+            MagiTacticalBackdrop(decision: mode == .session ? activeSession?.decision : nil)
+                .ignoresSafeArea()
             VStack(spacing: 0) {
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
@@ -170,13 +171,12 @@ struct MagiView: View {
             AnimeMagiBoard(session: nil)
 
             VStack(alignment: .leading, spacing: 10) {
-                TextField("Enter a motion for BALTHASAR·2, CASPER·3 & MELCHIOR·1…", text: $motion, axis: .vertical)
-                    .lineLimit(3...6)
-                    .font(.subheadline)
+                TextField("Ask the MAGI council…", text: $motion, axis: .vertical)
+                    .lineLimit(2...6)
+                    .font(.body)
                     .foregroundStyle(EvaPalette.text)
-                    .padding(10)
-                    .background(EvaPalette.bg)
-                    .overlay(Rectangle().stroke(EvaPalette.orangeDim, lineWidth: 1))
+                    .padding(.horizontal, 4)
+                    .padding(.vertical, 4)
 
                 if showContext {
                     TextField("Optional constraints or facts…", text: $context, axis: .vertical)
@@ -184,44 +184,53 @@ struct MagiView: View {
                         .font(.caption)
                         .foregroundStyle(EvaPalette.text)
                         .padding(8)
-                        .background(EvaPalette.bg)
-                        .overlay(Rectangle().stroke(EvaPalette.orangeDim.opacity(0.6), lineWidth: 1))
+                        .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: 10))
                 }
 
-                HStack {
-                    Toggle("Round 2 rebuttal", isOn: $autoCross)
-                        .toggleStyle(.switch)
-                        .tint(EvaPalette.orange)
-                        .font(.caption.monospaced())
-                        .foregroundStyle(EvaPalette.muted)
-                        .fixedSize()
-                    Spacer()
+                Divider().overlay(Color.white.opacity(0.08))
+
+                HStack(spacing: 8) {
                     Button { showContext.toggle() } label: {
-                        Text(showContext ? "− CONTEXT" : "+ CONTEXT")
-                            .font(.caption2.monospaced())
-                            .foregroundStyle(EvaPalette.muted)
+                        Text(showContext ? "− Context" : "+ Context")
+                            .font(.caption)
+                            .foregroundStyle(showContext ? EvaPalette.orange : EvaPalette.muted)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(showContext ? EvaPalette.orange.opacity(0.14) : Color.white.opacity(0.06), in: Capsule())
                     }
                     .buttonStyle(.plain)
-                }
 
-                Button {
-                    Task { await convene() }
-                } label: {
-                    Text(submitting ? "CONVENING…" : "提訴 · CONVENE")
-                        .font(.caption.monospaced().weight(.bold))
-                        .tracking(1.2)
-                        .foregroundStyle(canSubmit ? EvaPalette.ink : EvaPalette.dim)
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 10)
-                        .background(canSubmit ? EvaPalette.orange : EvaPalette.orange.opacity(0.12))
-                        .overlay(Rectangle().stroke(EvaPalette.orange, lineWidth: 1))
+                    Button { autoCross.toggle() } label: {
+                        Text("R2 rebuttal \(autoCross ? "On" : "Off")")
+                            .font(.caption)
+                            .foregroundStyle(autoCross ? EvaPalette.orange : EvaPalette.muted)
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 5)
+                            .background(autoCross ? EvaPalette.orange.opacity(0.14) : Color.white.opacity(0.06), in: Capsule())
+                    }
+                    .buttonStyle(.plain)
+
+                    Spacer()
+
+                    Button {
+                        Task { await convene() }
+                    } label: {
+                        Image(systemName: submitting ? "ellipsis" : "arrow.up")
+                            .font(.subheadline.weight(.bold))
+                            .foregroundStyle(canSubmit ? EvaPalette.ink : EvaPalette.dim)
+                            .frame(width: 32, height: 32)
+                            .background(canSubmit ? EvaPalette.orange : Color.white.opacity(0.08), in: Circle())
+                            .shadow(color: canSubmit ? EvaPalette.orange.opacity(0.45) : .clear, radius: 8)
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(!canSubmit)
                 }
-                .buttonStyle(.plain)
-                .disabled(!canSubmit)
             }
-            .padding(12)
-            .background(EvaPalette.panel)
-            .overlay(Rectangle().stroke(EvaPalette.orangeDim, lineWidth: 1))
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            .background(Color(red: 0.055, green: 0.067, blue: 0.094).opacity(0.92), in: RoundedRectangle(cornerRadius: 18))
+            .overlay(RoundedRectangle(cornerRadius: 18).stroke(Color.white.opacity(0.12), lineWidth: 1))
+            .shadow(color: .black.opacity(0.45), radius: 14, y: 6)
 
             if let sessions = state?.sessions, !sessions.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
@@ -336,7 +345,8 @@ struct MagiView: View {
     }
 
     private func interrogationBar(_ session: MagiCouncilSession) -> some View {
-        HStack(spacing: 8) {
+        let empty = followupText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return HStack(spacing: 8) {
             Menu {
                 Button("@ALL") { followupTarget = "all" }
                 Button("@BALTHASAR·2") { followupTarget = "balthasar" }
@@ -346,37 +356,34 @@ struct MagiView: View {
                 Text(followupTarget == "all" ? "@ALL" : "@\(followupTarget.prefix(3).uppercased())")
                     .font(.caption2.monospaced().weight(.bold))
                     .foregroundStyle(EvaPalette.orange)
-                    .padding(.horizontal, 8)
-                    .padding(.vertical, 8)
-                    .background(EvaPalette.bg)
-                    .overlay(Rectangle().stroke(EvaPalette.orangeDim, lineWidth: 1))
+                    .padding(.horizontal, 9)
+                    .padding(.vertical, 6)
+                    .background(Color.white.opacity(0.06), in: Capsule())
             }
             TextField("Follow up or challenge…", text: $followupText)
                 .font(.subheadline)
                 .foregroundStyle(EvaPalette.text)
-                .padding(.horizontal, 10)
-                .padding(.vertical, 8)
-                .background(EvaPalette.bg)
-                .overlay(Rectangle().stroke(EvaPalette.orangeDim, lineWidth: 1))
                 .submitLabel(.send)
                 .onSubmit { Task { await sendInterrogation(session.id) } }
             Button {
                 Task { await sendInterrogation(session.id) }
             } label: {
-                let empty = followupText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-                Text(sendingFollowup ? "…" : "SEND")
-                    .font(.caption2.monospaced().weight(.bold))
+                Image(systemName: sendingFollowup ? "ellipsis" : "arrow.up")
+                    .font(.caption.weight(.bold))
                     .foregroundStyle(empty ? EvaPalette.dim : EvaPalette.ink)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(empty ? EvaPalette.orange.opacity(0.12) : EvaPalette.orange)
+                    .frame(width: 30, height: 30)
+                    .background(empty ? Color.white.opacity(0.08) : EvaPalette.orange, in: Circle())
+                    .shadow(color: empty ? .clear : EvaPalette.orange.opacity(0.45), radius: 6)
             }
             .buttonStyle(.plain)
-            .disabled(sendingFollowup || followupText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+            .disabled(sendingFollowup || empty)
         }
-        .padding(10)
-        .background(EvaPalette.panel)
-        .overlay(alignment: .top) { Rectangle().fill(EvaPalette.orangeDim).frame(height: 1) }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(Color(red: 0.055, green: 0.067, blue: 0.094).opacity(0.94), in: Capsule())
+        .overlay(Capsule().stroke(Color.white.opacity(0.12), lineWidth: 1))
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
     }
 
     // MARK: - Actions
@@ -448,7 +455,50 @@ struct MagiView: View {
     }
 }
 
-/// Iconic Evangelion MAGI-01 Triad Visualization with live animated scan-blocks while units deliberate.
+/// Ambient NERV tactical grid + radial phosphor spill backdrop.
+private struct MagiTacticalBackdrop: View {
+    let decision: MagiDecision?
+
+    private var ambient: Color {
+        switch decision {
+        case .approvedUnanimous: EvaPalette.green
+        case .approvedMajority: EvaPalette.cyan
+        case .rejectedUnanimous, .rejectedMajority, .deadlock: EvaPalette.red
+        default: EvaPalette.orange
+        }
+    }
+
+    var body: some View {
+        ZStack {
+            EvaPalette.bg
+            RadialGradient(
+                colors: [ambient.opacity(0.18), .clear],
+                center: UnitPoint(x: 0.5, y: 0.2),
+                startRadius: 10,
+                endRadius: 340
+            )
+            Canvas { ctx, size in
+                let step: CGFloat = 32
+                var grid = Path()
+                var x: CGFloat = 0
+                while x <= size.width {
+                    grid.move(to: CGPoint(x: x, y: 0))
+                    grid.addLine(to: CGPoint(x: x, y: size.height))
+                    x += step
+                }
+                var y: CGFloat = 0
+                while y <= size.height {
+                    grid.move(to: CGPoint(x: 0, y: y))
+                    grid.addLine(to: CGPoint(x: size.width, y: y))
+                    y += step
+                }
+                ctx.stroke(grid, with: .color(EvaPalette.orange.opacity(0.05)), lineWidth: 0.75)
+            }
+        }
+    }
+}
+
+/// Iconic Evangelion MAGI-01 Triad Visualization with live animated scan-blocks and CRT phosphor glow.
 private struct AnimeMagiBoard: View {
     let session: MagiCouncilSession?
 
@@ -458,13 +508,15 @@ private struct AnimeMagiBoard: View {
     }
 
     var body: some View {
+        let glowColor = EvaPalette.stamp(for: session?.decision).color
         TimelineView(.periodic(from: .now, by: isDeliberating ? 0.28 : 60)) { timeline in
             let tick = Int(timeline.date.timeIntervalSinceReferenceDate * 3.5)
             boardCanvas(tick: tick)
         }
         .aspectRatio(640.0 / 310.0, contentMode: .fit)
-        .background(EvaPalette.bg)
+        .background(EvaPalette.bg.opacity(0.86))
         .overlay(Rectangle().stroke(EvaPalette.orangeDim, lineWidth: 1))
+        .shadow(color: glowColor.opacity(0.28), radius: 22)
     }
 
     private func boardCanvas(tick: Int) -> some View {
@@ -538,7 +590,14 @@ private struct AnimeMagiBoard: View {
             for (unit, title, pts, center, bounds, seed) in shapes {
                 let path = poly(pts)
                 let fill = EvaPalette.blockFill(for: unit, unanimousApprove: unanimous)
-                ctx.fill(path, with: .color(fill))
+                if unit != nil && unit?.status != "idle" {
+                    ctx.drawLayer { glow in
+                        glow.addFilter(.shadow(color: fill.opacity(0.65), radius: 10 * sy))
+                        glow.fill(path, with: .color(fill))
+                    }
+                } else {
+                    ctx.fill(path, with: .color(fill))
+                }
 
                 // Anime red/dark pixel-block takeover animation while deliberating
                 if unit?.status == "deliberating" {
