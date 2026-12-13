@@ -1,101 +1,118 @@
 import SwiftUI
 import BBShared
 
-private enum MagiHUD {
-    static let bg = Color(red: 0.024, green: 0.027, blue: 0.035)
-    static let panel = Color(red: 0.043, green: 0.051, blue: 0.067)
-    static let panelAlt = Color(red: 0.059, green: 0.071, blue: 0.090)
-    static let amber = Color(red: 0.910, green: 0.635, blue: 0.231)
-    static let amberBorder = Color(red: 0.910, green: 0.635, blue: 0.231).opacity(0.28)
-    static let amberFaint = Color(red: 0.910, green: 0.635, blue: 0.231).opacity(0.11)
-    static let crimson = Color(red: 0.898, green: 0.224, blue: 0.208)
-    static let green = Color(red: 0.322, green: 0.769, blue: 0.486)
+private enum EvaPalette {
+    static let bg = Color(red: 0.020, green: 0.024, blue: 0.031)
+    static let panel = Color(red: 0.039, green: 0.047, blue: 0.063)
+    static let orange = Color(red: 0.941, green: 0.541, blue: 0.141)
+    static let orangeDim = Color(red: 0.941, green: 0.541, blue: 0.141).opacity(0.32)
+    static let tealRule = Color(red: 0.184, green: 0.722, blue: 0.525)
+    static let cyan = Color(red: 0.345, green: 0.769, blue: 0.910)
+    static let green = Color(red: 0.290, green: 0.890, blue: 0.549)
+    static let red = Color(red: 0.851, green: 0.149, blue: 0.149)
+    static let amber = Color(red: 0.910, green: 0.580, blue: 0.157)
+    static let idleFill = Color(red: 0.063, green: 0.078, blue: 0.110)
+    static let ink = Color(red: 0.035, green: 0.043, blue: 0.059)
     static let text = Color(red: 0.925, green: 0.906, blue: 0.863)
-    static let muted = Color(red: 0.561, green: 0.537, blue: 0.486)
-    static let dim = Color(red: 0.357, green: 0.341, blue: 0.306)
+    static let muted = Color(red: 0.541, green: 0.522, blue: 0.471)
+    static let dim = Color(red: 0.341, green: 0.329, blue: 0.298)
 
-    static func color(for vote: MagiVote) -> Color {
+    static func blockFill(for unit: MagiUnitSessionState?, unanimousApprove: Bool) -> Color {
+        guard let unit, unit.status != "idle" else { return idleFill }
+        if unit.status == "deliberating" || unit.vote == .pending { return cyan }
+        switch unit.vote {
+        case .approve: return unanimousApprove ? green : cyan
+        case .reject, .error: return red
+        case .conditional: return amber
+        case .pending: return cyan
+        }
+    }
+
+    static func badgeColor(for vote: MagiVote) -> Color {
         switch vote {
-        case .approve: green
-        case .reject, .error: crimson
+        case .approve: cyan
+        case .reject, .error: red
         case .conditional, .pending: amber
         }
     }
 
-    static func color(for decision: MagiDecision) -> Color {
+    static func stamp(for decision: MagiDecision?) -> (jp: String, sub: String, color: Color, blinking: Bool) {
+        guard let decision else { return ("待機中", "STANDBY", orange, false) }
         switch decision {
-        case .approvedUnanimous, .approvedMajority: green
-        case .rejectedUnanimous, .rejectedMajority, .deadlock: crimson
-        case .conditional, .deliberating: amber
+        case .approvedUnanimous: return ("承認", "ALL GREEN · 3/3", green, false)
+        case .approvedMajority: return ("承認", "APPROVED · 2/3", cyan, false)
+        case .rejectedUnanimous: return ("否定", "REJECTED · 3/3", red, false)
+        case .rejectedMajority: return ("否定", "REJECTED · 2/3", red, false)
+        case .deadlock: return ("非常事態", "DEADLOCK", red, true)
+        case .conditional: return ("条件付", "CONDITIONAL", amber, false)
+        case .deliberating: return ("審議中", "DELIBERATING", orange, true)
         }
     }
 }
 
-/// Native iOS Evangelion / NERV MAGI Decision System console.
+/// Native iOS Evangelion MAGI-01 Council screen:
+/// - New Motion landing state (default)
+/// - History list of past deliberations
+/// - Active Deliberation with animated anime MAGI vis on top and clean 3-unit responses below
 struct MagiView: View {
+    private enum Mode { case new, session, history }
+
     @EnvironmentObject private var app: AppModel
     @ObservedObject private var router = Router.shared
     @State private var state: MagiState?
+    @State private var mode: Mode = .new
     @State private var selectedSessionId: String?
     @State private var loading = true
     @State private var error: String?
-    @State private var showingNewMotion = false
+    @State private var motion = ""
+    @State private var context = ""
+    @State private var showContext = false
+    @State private var autoCross = true
+    @State private var submitting = false
     @State private var showingConfig = false
     @State private var followupTarget = "all"
     @State private var followupText = ""
     @State private var sendingFollowup = false
 
     private var activeSession: MagiCouncilSession? {
-        guard let sessions = state?.sessions else { return nil }
-        if let selectedSessionId, let found = sessions.first(where: { $0.id == selectedSessionId }) {
-            return found
-        }
-        return sessions.first
+        guard let selectedSessionId, let sessions = state?.sessions else { return nil }
+        return sessions.first(where: { $0.id == selectedSessionId })
     }
 
     var body: some View {
         ZStack {
-            MagiHUD.bg.ignoresSafeArea()
+            EvaPalette.bg.ignoresSafeArea()
             VStack(spacing: 0) {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 12) {
-                        headerBanner
+                    VStack(alignment: .leading, spacing: 14) {
                         if let error {
-                            Text("ERROR: \(error)")
+                            Text(error)
                                 .font(.caption.monospaced())
-                                .foregroundStyle(MagiHUD.crimson)
+                                .foregroundStyle(EvaPalette.red)
                                 .padding(10)
                                 .frame(maxWidth: .infinity, alignment: .leading)
-                                .background(MagiHUD.crimson.opacity(0.12))
-                                .overlay(Rectangle().stroke(MagiHUD.crimson.opacity(0.45), lineWidth: 1))
+                                .background(EvaPalette.red.opacity(0.12))
+                                .overlay(Rectangle().stroke(EvaPalette.red.opacity(0.45), lineWidth: 1))
                         }
-                        if loading && state == nil {
-                            HStack(spacing: 10) {
-                                ProgressView().tint(MagiHUD.amber)
-                                Text("CONNECTING TO MAGI-OS…")
-                                    .font(.caption.monospaced())
-                                    .foregroundStyle(MagiHUD.amber)
+
+                        switch mode {
+                        case .new:
+                            newMotionContent
+                        case .history:
+                            historyContent
+                        case .session:
+                            if let session = activeSession {
+                                sessionContent(session)
+                            } else {
+                                newMotionContent
                             }
-                            .frame(maxWidth: .infinity, alignment: .center)
-                            .padding(.vertical, 40)
-                        } else if let session = activeSession {
-                            MagiTriadView(session: session)
-                            activeMotionPanel(session)
-                            voteMatrixStrip(session)
-                            ForEach(session.units.all) { unit in
-                                MagiUnitCard(unit: unit) { threadId in
-                                    router.path.append(.thread(id: threadId))
-                                }
-                            }
-                        } else {
-                            standbyPanel
                         }
                     }
                     .padding(12)
                 }
                 .refreshable { await loadState() }
 
-                if let session = activeSession {
+                if mode == .session, let session = activeSession {
                     interrogationBar(session)
                 }
             }
@@ -105,31 +122,27 @@ struct MagiView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             ToolbarItemGroup(placement: .topBarTrailing) {
-                if let sessions = state?.sessions, !sessions.isEmpty {
-                    Menu {
-                        ForEach(sessions) { s in
-                            Button {
-                                selectedSessionId = s.id
-                            } label: {
-                                Text("\(s.decision.shortLabel) · \(s.motion)")
-                            }
-                        }
-                    } label: {
-                        Image(systemName: "clock.arrow.circlepath")
-                            .foregroundStyle(MagiHUD.amber)
-                    }
-                    .accessibilityLabel("MAGI Session Archive")
+                Button {
+                    mode = .new
+                } label: {
+                    Image(systemName: "plus")
+                        .foregroundStyle(mode == .new ? EvaPalette.orange : EvaPalette.muted)
                 }
+                .accessibilityLabel("New MAGI Motion")
+
+                Button {
+                    mode = mode == .history ? (activeSession != nil ? .session : .new) : .history
+                } label: {
+                    Image(systemName: "clock.arrow.circlepath")
+                        .foregroundStyle(mode == .history ? EvaPalette.orange : EvaPalette.muted)
+                }
+                .accessibilityLabel("MAGI History")
+
                 Button { showingConfig = true } label: {
                     Image(systemName: "slider.horizontal.3")
-                        .foregroundStyle(MagiHUD.amber)
+                        .foregroundStyle(EvaPalette.muted)
                 }
                 .accessibilityLabel("MAGI Unit Config")
-                Button { showingNewMotion = true } label: {
-                    Image(systemName: "plus")
-                        .foregroundStyle(MagiHUD.amber)
-                }
-                .accessibilityLabel("Convene MAGI Motion")
             }
         }
         .task {
@@ -138,11 +151,6 @@ struct MagiView: View {
                 try? await Task.sleep(for: .seconds(activeSession?.decision == .deliberating ? 2.5 : 8))
                 guard !Task.isCancelled else { break }
                 await loadState(silent: true)
-            }
-        }
-        .sheet(isPresented: $showingNewMotion) {
-            MagiNewMotionSheet { motion, context, autoCross in
-                try await convene(motion: motion, context: context, autoCrossExamine: autoCross)
             }
         }
         .sheet(isPresented: $showingConfig) {
@@ -155,210 +163,229 @@ struct MagiView: View {
         }
     }
 
-    private var headerBanner: some View {
-        let decision = activeSession?.decision
-        let stampColor = decision.map(MagiHUD.color(for:)) ?? MagiHUD.amber
-        return HStack(alignment: .center, spacing: 10) {
-            Rectangle()
-                .fill(MagiHUD.crimson)
-                .frame(width: 4)
-            VStack(alignment: .leading, spacing: 2) {
-                Text("MAGI DECISION SYSTEM")
-                    .font(.system(.headline, design: .serif).weight(.bold))
-                    .tracking(1.2)
-                    .foregroundStyle(MagiHUD.text)
-                Text("VER.2.0.1 · MAGI-OS · SYS:ONLINE")
-                    .font(.caption2.monospaced())
-                    .tracking(1.0)
-                    .foregroundStyle(MagiHUD.muted)
+    // MARK: - View 1: New Motion (New Conversation State)
+
+    private var newMotionContent: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            AnimeMagiBoard(session: nil)
+
+            VStack(alignment: .leading, spacing: 10) {
+                TextField("Enter a motion for BALTHASAR·2, CASPER·3 & MELCHIOR·1…", text: $motion, axis: .vertical)
+                    .lineLimit(3...6)
+                    .font(.subheadline)
+                    .foregroundStyle(EvaPalette.text)
+                    .padding(10)
+                    .background(EvaPalette.bg)
+                    .overlay(Rectangle().stroke(EvaPalette.orangeDim, lineWidth: 1))
+
+                if showContext {
+                    TextField("Optional constraints or facts…", text: $context, axis: .vertical)
+                        .lineLimit(2...4)
+                        .font(.caption)
+                        .foregroundStyle(EvaPalette.text)
+                        .padding(8)
+                        .background(EvaPalette.bg)
+                        .overlay(Rectangle().stroke(EvaPalette.orangeDim.opacity(0.6), lineWidth: 1))
+                }
+
+                HStack {
+                    Toggle("Round 2 rebuttal", isOn: $autoCross)
+                        .toggleStyle(.switch)
+                        .tint(EvaPalette.orange)
+                        .font(.caption.monospaced())
+                        .foregroundStyle(EvaPalette.muted)
+                        .fixedSize()
+                    Spacer()
+                    Button { showContext.toggle() } label: {
+                        Text(showContext ? "− CONTEXT" : "+ CONTEXT")
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(EvaPalette.muted)
+                    }
+                    .buttonStyle(.plain)
+                }
+
+                Button {
+                    Task { await convene() }
+                } label: {
+                    Text(submitting ? "CONVENING…" : "提訴 · CONVENE")
+                        .font(.caption.monospaced().weight(.bold))
+                        .tracking(1.2)
+                        .foregroundStyle(canSubmit ? EvaPalette.ink : EvaPalette.dim)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                        .background(canSubmit ? EvaPalette.orange : EvaPalette.orange.opacity(0.12))
+                        .overlay(Rectangle().stroke(EvaPalette.orange, lineWidth: 1))
+                }
+                .buttonStyle(.plain)
+                .disabled(!canSubmit)
             }
-            Spacer(minLength: 4)
-            VStack(spacing: 1) {
-                Text(decision?.jpLabel ?? "待機中")
-                    .font(.caption.monospaced().weight(.bold))
-                    .foregroundStyle(stampColor)
-                Text(decision?.shortLabel ?? "STANDBY")
-                    .font(.system(size: 9, weight: .semibold, design: .monospaced))
-                    .tracking(0.8)
-                    .foregroundStyle(stampColor.opacity(0.9))
+            .padding(12)
+            .background(EvaPalette.panel)
+            .overlay(Rectangle().stroke(EvaPalette.orangeDim, lineWidth: 1))
+
+            if let sessions = state?.sessions, !sessions.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("RECENT")
+                        .font(.caption2.monospaced())
+                        .tracking(1.2)
+                        .foregroundStyle(EvaPalette.muted)
+                    ForEach(sessions.prefix(5)) { s in
+                        historyRow(s)
+                    }
+                }
             }
-            .padding(.horizontal, 8)
-            .padding(.vertical, 5)
-            .background(stampColor.opacity(0.12))
-            .overlay(Rectangle().stroke(stampColor.opacity(0.45), lineWidth: 1))
         }
-        .padding(10)
-        .background(MagiHUD.panel)
-        .overlay(Rectangle().stroke(MagiHUD.amberBorder, lineWidth: 1))
     }
 
-    private func activeMotionPanel(_ session: MagiCouncilSession) -> some View {
+    private var canSubmit: Bool {
+        !submitting && !motion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    // MARK: - View 2: History
+
+    private var historyContent: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("› ACTIVE MOTION · R\(session.currentRound)")
-                    .font(.caption2.monospaced().weight(.semibold))
-                    .tracking(1.0)
-                    .foregroundStyle(MagiHUD.amber)
-                Spacer()
+            Text("MAGI ARCHIVE (\(state?.sessions.count ?? 0))")
+                .font(.caption.monospaced().weight(.bold))
+                .tracking(1.2)
+                .foregroundStyle(EvaPalette.orange)
+
+            if let sessions = state?.sessions, !sessions.isEmpty {
+                ForEach(sessions) { s in
+                    HStack(spacing: 8) {
+                        historyRow(s)
+                        Button {
+                            Task { await deleteSession(s.id) }
+                        } label: {
+                            Image(systemName: "trash")
+                                .font(.caption)
+                                .foregroundStyle(EvaPalette.red)
+                                .padding(10)
+                                .background(EvaPalette.panel)
+                                .overlay(Rectangle().stroke(EvaPalette.red.opacity(0.35), lineWidth: 1))
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+            } else {
+                Text("NO PAST DELIBERATIONS")
+                    .font(.caption.monospaced())
+                    .foregroundStyle(EvaPalette.dim)
+                    .padding(.vertical, 24)
+            }
+        }
+    }
+
+    private func historyRow(_ s: MagiCouncilSession) -> some View {
+        let st = EvaPalette.stamp(for: s.decision)
+        return Button {
+            selectedSessionId = s.id
+            mode = .session
+        } label: {
+            HStack(spacing: 10) {
+                Text(s.motion)
+                    .font(.subheadline)
+                    .foregroundStyle(EvaPalette.text)
+                    .lineLimit(1)
+                Spacer(minLength: 6)
+                Text(st.jp)
+                    .font(.caption2.monospaced().weight(.bold))
+                    .foregroundStyle(st.color)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 10)
+            .background(EvaPalette.panel)
+            .overlay(alignment: .leading) { Rectangle().fill(st.color).frame(width: 3) }
+            .overlay(Rectangle().stroke(EvaPalette.orangeDim.opacity(0.6), lineWidth: 1))
+        }
+        .buttonStyle(.plain)
+    }
+
+    // MARK: - View 3: Active Deliberation
+
+    private func sessionContent(_ session: MagiCouncilSession) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            AnimeMagiBoard(session: session)
+
+            HStack(alignment: .top, spacing: 10) {
+                Text(session.motion)
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(EvaPalette.text)
+                    .fixedSize(horizontal: false, vertical: true)
+                Spacer(minLength: 4)
                 if session.decision != .deliberating {
                     Button {
                         Task { await triggerCrossExamine(session.id) }
                     } label: {
-                        Text("CROSS-EXAMINE")
-                            .font(.system(size: 10, weight: .bold, design: .monospaced))
-                            .tracking(0.8)
-                            .foregroundStyle(MagiHUD.amber)
+                        Text("REBUTTAL")
+                            .font(.system(size: 9.5, weight: .bold, design: .monospaced))
+                            .foregroundStyle(EvaPalette.orange)
                             .padding(.horizontal, 8)
-                            .padding(.vertical, 4)
-                            .overlay(Rectangle().stroke(MagiHUD.amber, lineWidth: 1))
+                            .padding(.vertical, 5)
+                            .overlay(Rectangle().stroke(EvaPalette.orange, lineWidth: 1))
                     }
                     .buttonStyle(.plain)
                 }
             }
-            Text(session.motion)
-                .font(.subheadline.weight(.semibold))
-                .foregroundStyle(MagiHUD.text)
-                .fixedSize(horizontal: false, vertical: true)
-            if !session.context.isEmpty {
-                Text(session.context)
-                    .font(.caption)
-                    .foregroundStyle(MagiHUD.muted)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-        }
-        .padding(12)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(MagiHUD.panel)
-        .overlay(Rectangle().stroke(MagiHUD.amberBorder, lineWidth: 1))
-    }
+            .padding(.horizontal, 4)
 
-    private func voteMatrixStrip(_ session: MagiCouncilSession) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text("› VOTE MATRIX")
-                .font(.caption2.monospaced().weight(.semibold))
-                .tracking(1.0)
-                .foregroundStyle(MagiHUD.amber)
-            ForEach(session.units.all) { unit in
-                let valid = unit.rounds.filter { $0.error == nil && $0.completedAt != nil }
-                let first = valid.first
-                let last = valid.last
-                let flipped = first != nil && last != nil && first?.vote != last?.vote
-                HStack(spacing: 6) {
-                    Text(unit.code)
-                        .font(.caption2.monospaced().weight(.bold))
-                        .foregroundStyle(MagiHUD.text)
-                        .frame(width: 86, alignment: .leading)
-                    if let first, let last, valid.count > 1 {
-                        Text("\(first.vote.rawValue)\(first.confidence.map { " \($0)%" } ?? "")")
-                            .font(.caption2.monospaced())
-                            .foregroundStyle(MagiHUD.color(for: first.vote))
-                        Text("→")
-                            .font(.caption2.monospaced())
-                            .foregroundStyle(MagiHUD.muted)
-                        Text("\(last.vote.rawValue)\(last.confidence.map { " \($0)%" } ?? "")")
-                            .font(.caption2.monospaced().weight(.bold))
-                            .foregroundStyle(MagiHUD.color(for: last.vote))
-                        if flipped {
-                            Text("FLIPPED")
-                                .font(.system(size: 8.5, weight: .bold, design: .monospaced))
-                                .foregroundStyle(MagiHUD.amber)
-                                .padding(.horizontal, 4)
-                                .overlay(Rectangle().stroke(MagiHUD.amber, lineWidth: 1))
-                        }
-                    } else {
-                        Text(unit.status == "deliberating" ? "SYNCING…" : "\(unit.vote.rawValue)\(unit.confidence.map { " \($0)%" } ?? "")")
-                            .font(.caption2.monospaced().weight(.bold))
-                            .foregroundStyle(MagiHUD.color(for: unit.vote))
-                    }
-                    Spacer()
-                }
-            }
+            CleanMagiUnitCard(unit: session.units.balthasar) { router.path.append(.thread(id: $0)) }
+            CleanMagiUnitCard(unit: session.units.casper) { router.path.append(.thread(id: $0)) }
+            CleanMagiUnitCard(unit: session.units.melchior) { router.path.append(.thread(id: $0)) }
         }
-        .padding(10)
-        .background(MagiHUD.panelAlt)
-        .overlay(Rectangle().stroke(MagiHUD.amberBorder.opacity(0.65), lineWidth: 1))
-    }
-
-    private var standbyPanel: some View {
-        VStack(spacing: 12) {
-            Text("MAGI SYSTEM STANDBY")
-                .font(.system(.title3, design: .serif).weight(.bold))
-                .tracking(1.4)
-                .foregroundStyle(MagiHUD.amber)
-            Text("Convene MELCHIOR-1, BALTHASAR-2, and CASPER-3 across your configured providers for blind assessment and adversarial cross-examination.")
-                .font(.caption.monospaced())
-                .foregroundStyle(MagiHUD.muted)
-                .multilineTextAlignment(.center)
-            Button { showingNewMotion = true } label: {
-                Text("CONVENE MAGI")
-                    .font(.caption.monospaced().weight(.bold))
-                    .tracking(1.2)
-                    .foregroundStyle(MagiHUD.bg)
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .background(MagiHUD.amber)
-            }
-            .buttonStyle(.plain)
-        }
-        .padding(24)
-        .frame(maxWidth: .infinity)
-        .background(MagiHUD.panel)
-        .overlay(Rectangle().stroke(MagiHUD.amberBorder, lineWidth: 1))
     }
 
     private func interrogationBar(_ session: MagiCouncilSession) -> some View {
         HStack(spacing: 8) {
             Menu {
-                Button("@ALL UNITS") { followupTarget = "all" }
-                Button("@MELCHIOR-1") { followupTarget = "melchior" }
-                Button("@BALTHASAR-2") { followupTarget = "balthasar" }
-                Button("@CASPER-3") { followupTarget = "casper" }
+                Button("@ALL") { followupTarget = "all" }
+                Button("@BALTHASAR·2") { followupTarget = "balthasar" }
+                Button("@CASPER·3") { followupTarget = "casper" }
+                Button("@MELCHIOR·1") { followupTarget = "melchior" }
             } label: {
                 Text(followupTarget == "all" ? "@ALL" : "@\(followupTarget.prefix(3).uppercased())")
                     .font(.caption2.monospaced().weight(.bold))
-                    .foregroundStyle(MagiHUD.amber)
+                    .foregroundStyle(EvaPalette.orange)
                     .padding(.horizontal, 8)
                     .padding(.vertical, 8)
-                    .background(MagiHUD.bg)
-                    .overlay(Rectangle().stroke(MagiHUD.amberBorder, lineWidth: 1))
+                    .background(EvaPalette.bg)
+                    .overlay(Rectangle().stroke(EvaPalette.orangeDim, lineWidth: 1))
             }
-            TextField("Challenge an assumption…", text: $followupText)
+            TextField("Follow up or challenge…", text: $followupText)
                 .font(.subheadline)
-                .foregroundStyle(MagiHUD.text)
+                .foregroundStyle(EvaPalette.text)
                 .padding(.horizontal, 10)
                 .padding(.vertical, 8)
-                .background(MagiHUD.bg)
-                .overlay(Rectangle().stroke(MagiHUD.amberBorder, lineWidth: 1))
+                .background(EvaPalette.bg)
+                .overlay(Rectangle().stroke(EvaPalette.orangeDim, lineWidth: 1))
                 .submitLabel(.send)
                 .onSubmit { Task { await sendInterrogation(session.id) } }
             Button {
                 Task { await sendInterrogation(session.id) }
             } label: {
+                let empty = followupText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                 Text(sendingFollowup ? "…" : "SEND")
                     .font(.caption2.monospaced().weight(.bold))
-                    .tracking(0.8)
-                    .foregroundStyle(followupText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? MagiHUD.muted : MagiHUD.bg)
+                    .foregroundStyle(empty ? EvaPalette.dim : EvaPalette.ink)
                     .padding(.horizontal, 12)
                     .padding(.vertical, 8)
-                    .background(followupText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? MagiHUD.amberFaint : MagiHUD.amber)
+                    .background(empty ? EvaPalette.orange.opacity(0.12) : EvaPalette.orange)
             }
             .buttonStyle(.plain)
             .disabled(sendingFollowup || followupText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
         }
         .padding(10)
-        .background(MagiHUD.panel)
-        .overlay(alignment: .top) { Rectangle().fill(MagiHUD.amberBorder).frame(height: 1) }
+        .background(EvaPalette.panel)
+        .overlay(alignment: .top) { Rectangle().fill(EvaPalette.orangeDim).frame(height: 1) }
     }
+
+    // MARK: - Actions
 
     private func loadState(silent: Bool = false) async {
         if !silent { loading = true }
         defer { loading = false }
         do {
-            let next = try await app.client.magiState()
-            state = next
-            if selectedSessionId == nil || !next.sessions.contains(where: { $0.id == selectedSessionId }) {
-                selectedSessionId = next.sessions.first?.id
-            }
+            state = try await app.client.magiState()
             error = nil
         } catch {
             if !silent {
@@ -367,10 +394,24 @@ struct MagiView: View {
         }
     }
 
-    private func convene(motion: String, context: String?, autoCrossExamine: Bool) async throws {
-        let session = try await app.client.magiConvene(motion: motion, context: context, autoCrossExamine: autoCrossExamine)
-        selectedSessionId = session.id
-        await loadState(silent: true)
+    private func convene() async {
+        let trimmed = motion.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty, !submitting else { return }
+        submitting = true
+        error = nil
+        defer { submitting = false }
+        do {
+            let ctx = context.trimmingCharacters(in: .whitespacesAndNewlines)
+            let session = try await app.client.magiConvene(motion: trimmed, context: ctx.isEmpty ? nil : ctx, autoCrossExamine: autoCross)
+            motion = ""
+            context = ""
+            showContext = false
+            selectedSessionId = session.id
+            mode = .session
+            await loadState(silent: true)
+        } catch {
+            self.error = BBClient.describe(error, plugin: "MAGI", server: app.client.baseURL)
+        }
     }
 
     private func triggerCrossExamine(_ sessionId: String) async {
@@ -395,274 +436,241 @@ struct MagiView: View {
             self.error = BBClient.describe(error, plugin: "MAGI", server: app.client.baseURL)
         }
     }
+
+    private func deleteSession(_ sessionId: String) async {
+        do {
+            try await app.client.magiDeleteSession(sessionId: sessionId)
+            if selectedSessionId == sessionId { selectedSessionId = nil }
+            await loadState(silent: true)
+        } catch {
+            self.error = BBClient.describe(error, plugin: "MAGI", server: app.client.baseURL)
+        }
+    }
 }
 
-private struct MagiTriadView: View {
-    let session: MagiCouncilSession
+/// Iconic Evangelion MAGI-01 Triad Visualization with live animated scan-blocks while units deliberate.
+private struct AnimeMagiBoard: View {
+    let session: MagiCouncilSession?
+
+    private var isDeliberating: Bool {
+        session?.decision == .deliberating
+            || session?.units.all.contains(where: { $0.status == "deliberating" }) == true
+    }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text("› MAGI CORE TOPOLOGY")
-                    .font(.caption2.monospaced().weight(.semibold))
-                    .tracking(1.0)
-                    .foregroundStyle(MagiHUD.amber)
-                Spacer()
-                Text("DIRECT LINK")
-                    .font(.caption2.monospaced())
-                    .foregroundStyle(MagiHUD.muted)
-            }
-            HStack(spacing: 8) {
-                triadNode(session.units.melchior)
-                triadNode(session.units.balthasar)
-                triadNode(session.units.casper)
-            }
+        TimelineView(.periodic(from: .now, by: isDeliberating ? 0.28 : 60)) { timeline in
+            let tick = Int(timeline.date.timeIntervalSinceReferenceDate * 3.5)
+            boardCanvas(tick: tick)
         }
-        .padding(10)
-        .background(MagiHUD.panel)
-        .overlay(Rectangle().stroke(MagiHUD.amberBorder, lineWidth: 1))
+        .aspectRatio(640.0 / 310.0, contentMode: .fit)
+        .background(EvaPalette.bg)
+        .overlay(Rectangle().stroke(EvaPalette.orangeDim, lineWidth: 1))
     }
 
-    private func triadNode(_ unit: MagiUnitSessionState) -> some View {
-        let color = MagiHUD.color(for: unit.vote)
-        return VStack(spacing: 3) {
-            Text(unit.code)
-                .font(.system(size: 10, weight: .bold, design: .monospaced))
-                .foregroundStyle(MagiHUD.text)
-                .lineLimit(1)
-            Text(unit.status == "deliberating" ? "SYNC…" : unit.vote.rawValue)
-                .font(.system(size: 10, weight: .bold, design: .monospaced))
-                .foregroundStyle(color)
-            Text(unit.vote.jpLabel)
-                .font(.system(size: 9, design: .monospaced))
-                .foregroundStyle(MagiHUD.muted)
+    private func boardCanvas(tick: Int) -> some View {
+        let bal = session?.units.balthasar
+        let cas = session?.units.casper
+        let mel = session?.units.melchior
+        let unanimous = session?.decision == .approvedUnanimous
+        let stamp = EvaPalette.stamp(for: session?.decision)
+        let codeNum: String = {
+            guard let id = session?.id, let v = Int(id.suffix(3), radix: 16) else { return "000" }
+            return String((v % 900) + 100)
+        }()
+
+        return Canvas { ctx, size in
+            let sx = size.width / 640.0
+            let sy = size.height / 310.0
+            func pt(_ x: CGFloat, _ y: CGFloat) -> CGPoint { CGPoint(x: x * sx, y: y * sy) }
+            func poly(_ pts: [(CGFloat, CGFloat)]) -> Path {
+                var p = Path()
+                guard let first = pts.first else { return p }
+                p.move(to: pt(first.0, first.1))
+                for next in pts.dropFirst() { p.addLine(to: pt(next.0, next.1)) }
+                p.closeSubpath()
+                return p
+            }
+
+            // Double teal header rules (left & right)
+            for (x1, x2) in [(16.0, 206.0), (434.0, 624.0)] {
+                var r1 = Path(); r1.move(to: pt(x1, 53)); r1.addLine(to: pt(x2, 53))
+                ctx.stroke(r1, with: .color(EvaPalette.tealRule), lineWidth: 2.2 * sy)
+                var r2 = Path(); r2.move(to: pt(x1, 59)); r2.addLine(to: pt(x2, 59))
+                ctx.stroke(r2, with: .color(EvaPalette.tealRule), lineWidth: 1.2 * sy)
+            }
+
+            // Left & right Kanji titles
+            ctx.draw(Text("提訴").font(.system(size: 30 * sy, weight: .black, design: .serif)).foregroundStyle(EvaPalette.orange),
+                     at: pt(64, 30), anchor: .center)
+            ctx.draw(Text("CODE:\(codeNum)").font(.system(size: 15 * sy, weight: .bold, design: .monospaced)).foregroundStyle(EvaPalette.orange),
+                     at: pt(18, 76), anchor: .leading)
+            ctx.draw(Text("FILE:MAGI_SYS").font(.system(size: 9.5 * sy, design: .monospaced)).foregroundStyle(EvaPalette.orange.opacity(0.8)),
+                     at: pt(18, 96), anchor: .leading)
+
+            ctx.draw(Text("決議").font(.system(size: 30 * sy, weight: .black, design: .serif)).foregroundStyle(EvaPalette.orange),
+                     at: pt(524, 30), anchor: .center)
+
+            // Status stamp box
+            let stampAlpha = (stamp.blinking && tick % 2 == 1) ? 0.45 : 1.0
+            let stampRect = CGRect(x: 458 * sx, y: 74 * sy, width: 162 * sx, height: 50 * sy)
+            ctx.fill(Path(stampRect), with: .color(stamp.color.opacity(0.14 * stampAlpha)))
+            ctx.stroke(Path(stampRect), with: .color(stamp.color.opacity(stampAlpha)), lineWidth: 1.8 * sy)
+            ctx.draw(Text(stamp.jp).font(.system(size: 20 * sy, weight: .black, design: .serif)).foregroundStyle(stamp.color.opacity(stampAlpha)),
+                     at: pt(539, 95), anchor: .center)
+            ctx.draw(Text(stamp.sub).font(.system(size: 8.5 * sy, weight: .semibold, design: .monospaced)).foregroundStyle(stamp.color.opacity(stampAlpha)),
+                     at: pt(539, 113), anchor: .center)
+
+            // Connecting orange MAGI bus bars
+            for (a, b) in [((252.0, 158.0), (218.0, 188.0)), ((388.0, 158.0), (422.0, 188.0)), ((276.0, 248.0), (364.0, 248.0))] {
+                var bar = Path(); bar.move(to: pt(a.0, a.1)); bar.addLine(to: pt(b.0, b.1))
+                ctx.stroke(bar, with: .color(EvaPalette.orange), lineWidth: 6 * sy)
+            }
+            ctx.draw(Text("MAGI").font(.system(size: 20 * sy, weight: .black, design: .serif)).foregroundStyle(EvaPalette.orange),
+                     at: pt(320, 214), anchor: .center)
+
+            // Draw the 3 MAGI unit polygons
+            let shapes: [(MagiUnitSessionState?, String, [(CGFloat, CGFloat)], CGPoint, CGRect, Int)] = [
+                (bal, "BALTHASAR·2", [(224, 10), (416, 10), (416, 138), (358, 176), (282, 176), (224, 138)], pt(320, 96), CGRect(x: 224, y: 10, width: 192, height: 166), 0),
+                (cas, "CASPER·3", [(16, 144), (196, 144), (276, 204), (276, 296), (16, 296)], pt(136, 224), CGRect(x: 16, y: 144, width: 260, height: 152), 1),
+                (mel, "MELCHIOR·1", [(444, 144), (624, 144), (624, 296), (364, 296), (364, 204)], pt(504, 224), CGRect(x: 364, y: 144, width: 260, height: 152), 2),
+            ]
+
+            for (unit, title, pts, center, bounds, seed) in shapes {
+                let path = poly(pts)
+                let fill = EvaPalette.blockFill(for: unit, unanimousApprove: unanimous)
+                ctx.fill(path, with: .color(fill))
+
+                // Anime red/dark pixel-block takeover animation while deliberating
+                if unit?.status == "deliberating" {
+                    ctx.drawLayer { layer in
+                        layer.clip(to: path)
+                        for row in 0..<5 {
+                            let phase = (tick + row * 2 + seed) % 4
+                            let xFrac: CGFloat = phase == 0 ? 0.05 : phase == 1 ? 0.28 : phase == 2 ? 0.14 : 0.42
+                            let wFrac: CGFloat = phase % 2 == 0 ? 0.56 : 0.44
+                            let rect = CGRect(
+                                x: (bounds.minX + bounds.width * xFrac) * sx,
+                                y: (bounds.minY + bounds.height * (0.08 + CGFloat(row) * 0.18)) * sy,
+                                width: bounds.width * wFrac * sx,
+                                height: bounds.height * 0.13 * sy
+                            )
+                            layer.fill(Path(rect), with: .color(phase == 3 ? EvaPalette.ink : EvaPalette.red))
+                        }
+                    }
+                }
+
+                ctx.stroke(path, with: .color(EvaPalette.orange), lineWidth: 2 * sy)
+                let labelColor = (unit == nil || unit?.status == "idle") ? EvaPalette.orange : EvaPalette.ink
+                ctx.draw(Text(title).font(.system(size: 18 * sy, weight: .heavy)).foregroundStyle(labelColor),
+                         at: center, anchor: .center)
+                let sub = unit?.status == "deliberating" ? "DELIBERATING" : unit.map { "\($0.vote.jpLabel) · \($0.vote.rawValue)" } ?? "STANDBY"
+                ctx.draw(Text(sub).font(.system(size: 10 * sy, weight: .bold, design: .monospaced)).foregroundStyle(labelColor.opacity(0.82)),
+                         at: CGPoint(x: center.x, y: center.y + 22 * sy), anchor: .center)
+            }
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 8)
-        .background(color.opacity(0.11))
-        .overlay(Rectangle().stroke(color.opacity(0.65), lineWidth: 1.2))
     }
 }
 
-private struct MagiUnitCard: View {
+private struct CleanMagiUnitCard: View {
     let unit: MagiUnitSessionState
     let onOpenThread: (String) -> Void
     @State private var selectedIndex: Int?
 
+    private var displayRounds: [MagiRoundEntry] {
+        let valid = unit.rounds.filter { $0.error == nil }
+        return valid.isEmpty ? unit.rounds : valid
+    }
+
     private var effectiveIndex: Int {
-        if let selectedIndex, unit.rounds.indices.contains(selectedIndex) { return selectedIndex }
-        return max(0, unit.rounds.count - 1)
+        if let selectedIndex, displayRounds.indices.contains(selectedIndex) { return selectedIndex }
+        return max(0, displayRounds.count - 1)
     }
 
     private var entry: MagiRoundEntry? {
-        unit.rounds.indices.contains(effectiveIndex) ? unit.rounds[effectiveIndex] : nil
+        displayRounds.indices.contains(effectiveIndex) ? displayRounds[effectiveIndex] : nil
     }
 
     var body: some View {
-        let color = MagiHUD.color(for: unit.vote)
+        let color = EvaPalette.badgeColor(for: unit.vote)
         VStack(alignment: .leading, spacing: 0) {
-            HStack(alignment: .top, spacing: 8) {
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(unit.code)
-                        .font(.system(.subheadline, design: .serif).weight(.bold))
-                        .tracking(0.8)
-                        .foregroundStyle(MagiHUD.text)
-                    Text(unit.aspect)
-                        .font(.system(size: 9.5, design: .monospaced))
-                        .foregroundStyle(MagiHUD.muted)
-                    Text("PROVIDER: \(unit.providerId.uppercased())\(unit.model.map { " / \($0)" } ?? "")")
-                        .font(.system(size: 9.5, design: .monospaced))
-                        .foregroundStyle(MagiHUD.amber)
-                }
+            HStack(spacing: 8) {
+                Text(unit.code.replacingOccurrences(of: "-", with: "·"))
+                    .font(.caption.monospaced().weight(.bold))
+                    .foregroundStyle(EvaPalette.text)
+                Text(unit.model ?? unit.providerId)
+                    .font(.caption2.monospaced())
+                    .foregroundStyle(EvaPalette.muted)
+                    .lineLimit(1)
                 Spacer(minLength: 4)
-                VStack(alignment: .trailing, spacing: 1) {
-                    Text(unit.status == "deliberating" ? "SYNCING…" : unit.vote.rawValue)
-                        .font(.caption2.monospaced().weight(.bold))
-                        .foregroundStyle(color)
-                    Text(unit.vote.jpLabel)
-                        .font(.system(size: 9, design: .monospaced))
-                        .foregroundStyle(MagiHUD.muted)
+                Text(unit.status == "deliberating" ? "…" : unit.vote.rawValue)
+                    .font(.system(size: 10, weight: .bold, design: .monospaced))
+                    .foregroundStyle(color)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .overlay(Rectangle().stroke(color, lineWidth: 1))
+                if let threadId = unit.threadId {
+                    Button { onOpenThread(threadId) } label: {
+                        Image(systemName: "arrow.up.right")
+                            .font(.caption2.weight(.semibold))
+                            .foregroundStyle(EvaPalette.muted)
+                    }
+                    .buttonStyle(.plain)
                 }
-                .padding(.horizontal, 7)
-                .padding(.vertical, 4)
-                .background(color.opacity(0.12))
-                .overlay(Rectangle().stroke(color.opacity(0.65), lineWidth: 1))
             }
-            .padding(10)
-            .background(MagiHUD.panelAlt)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 9)
 
-            // Confidence LED meter
-            HStack {
-                Text("CONFIDENCE")
-                    .font(.system(size: 9.5, design: .monospaced))
-                    .foregroundStyle(MagiHUD.muted)
-                Spacer()
-                MagiSegmentedMeter(value: entry?.confidence ?? unit.confidence, color: color)
-            }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 6)
-            .overlay(alignment: .top) { Rectangle().fill(MagiHUD.amberBorder.opacity(0.5)).frame(height: 1) }
-
-            // Round tabs
-            if unit.rounds.count > 1 {
+            if displayRounds.count > 1 {
                 HStack(spacing: 0) {
-                    ForEach(Array(unit.rounds.enumerated()), id: \.offset) { idx, r in
+                    ForEach(Array(displayRounds.enumerated()), id: \.offset) { idx, _ in
                         let active = idx == effectiveIndex
                         Button { selectedIndex = idx } label: {
-                            Text("R\(r.round) \(r.kind.uppercased())")
-                                .font(.system(size: 9.5, weight: active ? .bold : .regular, design: .monospaced))
-                                .foregroundStyle(active ? MagiHUD.amber : MagiHUD.muted)
+                            Text("R\(idx + 1)")
+                                .font(.caption2.monospaced().weight(active ? .bold : .regular))
+                                .foregroundStyle(active ? EvaPalette.orange : EvaPalette.dim)
                                 .frame(maxWidth: .infinity)
-                                .padding(.vertical, 6)
-                                .background(active ? MagiHUD.amberFaint : MagiHUD.bg)
+                                .padding(.vertical, 5)
                                 .overlay(alignment: .bottom) {
-                                    Rectangle().fill(active ? MagiHUD.amber : Color.clear).frame(height: 2)
+                                    Rectangle().fill(active ? EvaPalette.orange : Color.clear).frame(height: 2)
                                 }
                         }
                         .buttonStyle(.plain)
                     }
                 }
-                .overlay(alignment: .top) { Rectangle().fill(MagiHUD.amberBorder.opacity(0.5)).frame(height: 1) }
+                .background(EvaPalette.bg)
+                .overlay(alignment: .top) { Rectangle().fill(EvaPalette.orangeDim.opacity(0.45)).frame(height: 1) }
             }
 
-            // Position & Risk
             VStack(alignment: .leading, spacing: 8) {
                 if unit.status == "deliberating" && (entry == nil || entry?.completedAt == nil) {
-                    Text("› NEURAL SYNTHESIS IN PROGRESS…")
+                    Text("審議中 · DELIBERATING…")
                         .font(.caption.monospaced())
-                        .foregroundStyle(MagiHUD.amber)
+                        .foregroundStyle(EvaPalette.orange)
                 } else if let err = entry?.error, !err.isEmpty {
-                    Text("ERROR: \(err)")
+                    Text(err)
                         .font(.caption.monospaced())
-                        .foregroundStyle(MagiHUD.crimson)
+                        .foregroundStyle(EvaPalette.red)
                 } else if let entry {
-                    Text(entry.kind == "rebuttal" ? "› CROSS-EXAMINATION REBUTTAL" : "› CORE POSITION")
-                        .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(MagiHUD.muted)
                     Text(entry.cleanPosition)
                         .font(.subheadline)
-                        .foregroundStyle(MagiHUD.text)
+                        .foregroundStyle(EvaPalette.text)
                         .fixedSize(horizontal: false, vertical: true)
                     if !entry.riskOrCondition.isEmpty {
-                        VStack(alignment: .leading, spacing: 3) {
-                            Text("▲ KEY RISK / CONDITION")
-                                .font(.system(size: 9.5, weight: .semibold, design: .monospaced))
-                                .foregroundStyle(MagiHUD.amber)
-                            Text(entry.riskOrCondition)
-                                .font(.caption)
-                                .foregroundStyle(MagiHUD.text)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                        .padding(8)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(MagiHUD.amberFaint)
-                        .overlay(Rectangle().stroke(MagiHUD.amberBorder, lineWidth: 1))
+                        Text(entry.riskOrCondition)
+                            .font(.caption)
+                            .foregroundStyle(EvaPalette.muted)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .padding(.leading, 8)
+                            .overlay(alignment: .leading) { Rectangle().fill(EvaPalette.orange).frame(width: 2) }
                     }
                 }
             }
-            .padding(10)
-            .overlay(alignment: .top) { Rectangle().fill(MagiHUD.amberBorder.opacity(0.5)).frame(height: 1) }
-
-            if let threadId = unit.threadId {
-                HStack {
-                    Text("ID: \(threadId.prefix(12))")
-                        .font(.system(size: 9.5, design: .monospaced))
-                        .foregroundStyle(MagiHUD.dim)
-                    Spacer()
-                    Button { onOpenThread(threadId) } label: {
-                        Text("INSPECT THREAD →")
-                            .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                            .foregroundStyle(MagiHUD.amber)
-                    }
-                    .buttonStyle(.plain)
-                }
-                .padding(.horizontal, 10)
-                .padding(.vertical, 7)
-                .overlay(alignment: .top) { Rectangle().fill(MagiHUD.amberBorder.opacity(0.5)).frame(height: 1) }
-            }
+            .padding(12)
+            .overlay(alignment: .top) { Rectangle().fill(EvaPalette.orangeDim.opacity(0.45)).frame(height: 1) }
         }
-        .background(MagiHUD.panel)
-        .overlay(alignment: .leading) { Rectangle().fill(color).frame(width: 4) }
-        .overlay(Rectangle().stroke(MagiHUD.amberBorder, lineWidth: 1))
-    }
-}
-
-private struct MagiSegmentedMeter: View {
-    let value: Int?
-    let color: Color
-
-    var body: some View {
-        let segments = 14
-        let filled = value.map { Int((Double($0) / 100.0 * Double(segments)).rounded()) } ?? 0
-        HStack(spacing: 6) {
-            HStack(spacing: 2) {
-                ForEach(0..<segments, id: \.self) { i in
-                    Rectangle()
-                        .fill(i < filled ? color : MagiHUD.amberFaint)
-                        .frame(width: 5, height: 10)
-                        .overlay(Rectangle().stroke(i < filled ? color : MagiHUD.amberBorder.opacity(0.6), lineWidth: 0.75))
-                }
-            }
-            Text(value.map { "\($0)%" } ?? "--%")
-                .font(.caption2.monospaced().monospacedDigit())
-                .foregroundStyle(value == nil ? MagiHUD.dim : color)
-        }
-    }
-}
-
-private struct MagiNewMotionSheet: View {
-    let onSubmit: (String, String?, Bool) async throws -> Void
-    @Environment(\.dismiss) private var dismiss
-    @State private var motion = ""
-    @State private var context = ""
-    @State private var autoCross = true
-    @State private var submitting = false
-    @State private var error: String?
-
-    var body: some View {
-        NavigationStack {
-            Form {
-                Section("Motion") {
-                    TextField("Proposal for MELCHIOR, BALTHASAR & CASPER…", text: $motion, axis: .vertical)
-                        .lineLimit(3...6)
-                }
-                Section("Context (Optional)") {
-                    TextField("Constraints or background facts…", text: $context, axis: .vertical)
-                        .lineLimit(2...5)
-                }
-                Section {
-                    Toggle("Auto Round 2 Cross-Examination", isOn: $autoCross)
-                }
-                if let error {
-                    Section {
-                        Text(error).font(.footnote).foregroundStyle(.red)
-                    }
-                }
-            }
-            .navigationTitle("Convene MAGI")
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
-                ToolbarItem(placement: .confirmationAction) {
-                    Button(submitting ? "Convening…" : "Convene") {
-                        Task {
-                            submitting = true
-                            error = nil
-                            do {
-                                try await onSubmit(motion.trimmingCharacters(in: .whitespacesAndNewlines), context.trimmingCharacters(in: .whitespacesAndNewlines), autoCross)
-                                dismiss()
-                            } catch {
-                                self.error = error.localizedDescription
-                            }
-                            submitting = false
-                        }
-                    }
-                    .disabled(submitting || motion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                }
-            }
-        }
+        .background(EvaPalette.panel)
+        .overlay(alignment: .top) { Rectangle().fill(color).frame(height: 3) }
+        .overlay(Rectangle().stroke(EvaPalette.orangeDim, lineWidth: 1))
     }
 }
 
@@ -684,13 +692,13 @@ private struct MagiUnitConfigSheet: View {
         NavigationStack {
             Form {
                 ForEach($draft) { $unit in
-                    Section(unit.code) {
+                    Section(unit.code.replacingOccurrences(of: "-", with: "·")) {
                         Picker("Provider", selection: $unit.providerId) {
                             ForEach(providers) { p in
                                 Text(p.name).tag(p.id)
                             }
                         }
-                        TextField("Model override (optional)", text: Binding(
+                        TextField("Model (e.g. claude-opus-5-5)", text: Binding(
                             get: { unit.model ?? "" },
                             set: { unit.model = $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : $0 }
                         ))
@@ -705,9 +713,7 @@ private struct MagiUnitConfigSheet: View {
             .navigationTitle("MAGI Units")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .cancellationAction) {
-                    Button("Cancel") { dismiss() }
-                }
+                ToolbarItem(placement: .cancellationAction) { Button("Cancel") { dismiss() } }
                 ToolbarItem(placement: .confirmationAction) {
                     Button(saving ? "Saving…" : "Save") {
                         Task {
