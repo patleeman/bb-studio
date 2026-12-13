@@ -32,12 +32,18 @@ enum Route: Hashable {
     case settings
     /// The Bot's theme picker.
     case theme
+    /// Evangelion MAGI 3-unit AI council.
+    case magi
 }
 
 extension Route {
     /// A Studio add-on's BB web path: `/plugins/pages/pages/<id>` and the like.
     init?(href: String) {
         let parts = (URL(string: href)?.path() ?? href).split(separator: "/").map(String.init)
+        if parts.count >= 2, parts[0] == "plugins", parts[1] == "magi" {
+            self = .magi
+            return
+        }
         // Kinds built into Studio live under its panel: /plugins/studio/studio/<segment>/<id>.
         // A page's chat (/plugins/studio/studio/pages/<id>/chat/<thread>) opens the page.
         if parts.count == 7, parts[0] == "plugins", parts[1] == "studio", parts[2] == "studio", parts[3] == "pages", parts[5] == "chat" {

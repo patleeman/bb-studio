@@ -51,6 +51,7 @@ struct ConversationsView: View {
                 ArchivedBotsSection(store: store, open: $archivedBotsOpen)
             }
             Section {
+                HomePlaceRow(title: "MAGI Council", symbol: "triangle", id: "homeMagi") { router.path = [.magi] }
                 HomePlaceRow(title: "Archive", symbol: "archivebox", id: "homeArchive") { router.path = [.place(.archive)] }
             }
         }

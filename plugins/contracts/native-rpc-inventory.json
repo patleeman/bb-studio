@@ -1142,6 +1142,42 @@
       "coverage": "generated method"
     },
     {
+      "file": "ios/iOS/Magi/MagiClient.swift",
+      "plugin": "magi",
+      "method": "get_state",
+      "coverage": "external host plugin; contract maintained outside this repository"
+    },
+    {
+      "file": "ios/iOS/Magi/MagiClient.swift",
+      "plugin": "magi",
+      "method": "convene",
+      "coverage": "external host plugin; contract maintained outside this repository"
+    },
+    {
+      "file": "ios/iOS/Magi/MagiClient.swift",
+      "plugin": "magi",
+      "method": "cross_examine",
+      "coverage": "external host plugin; contract maintained outside this repository"
+    },
+    {
+      "file": "ios/iOS/Magi/MagiClient.swift",
+      "plugin": "magi",
+      "method": "interrogate",
+      "coverage": "external host plugin; contract maintained outside this repository"
+    },
+    {
+      "file": "ios/iOS/Magi/MagiClient.swift",
+      "plugin": "magi",
+      "method": "update_config",
+      "coverage": "external host plugin; contract maintained outside this repository"
+    },
+    {
+      "file": "ios/iOS/Magi/MagiClient.swift",
+      "plugin": "magi",
+      "method": "delete_session",
+      "coverage": "external host plugin; contract maintained outside this repository"
+    },
+    {
       "file": "ios/iOS/Studio/DesignDemo.swift",
       "plugin": "_ method: String",
       "method": "_",
