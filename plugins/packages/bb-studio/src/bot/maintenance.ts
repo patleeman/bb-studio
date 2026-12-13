@@ -273,7 +273,13 @@ export class BotMaintenance {
             }
             continue;
           }
-          const targetId = row.target === "main" ? bot.threadId : (this.deps.db.prepare("SELECT thread_id FROM bot_runners WHERE id = ?").get(row.target) as { thread_id: string | null } | undefined)?.thread_id;
+          const targetId = row.target === "main"
+            ? bot.threadId
+            : row.target.startsWith("thr_")
+              ? (row.target_thread_id ?? row.target)
+              : row.target.startsWith("thread:")
+                ? (row.target_thread_id ?? row.target.slice("thread:".length))
+                : (this.deps.db.prepare("SELECT thread_id FROM bot_runners WHERE id = ?").get(row.target) as { thread_id: string | null } | undefined)?.thread_id;
           const target = targetId ? await this.deps.sdk.threads.get({ threadId: targetId }).catch((error) => { if ((error as { status?: number }).status === 404 || /not found/i.test(String(error))) return null; throw error; }) : null;
           // One that follows the Main ("main") is never retired: a gone Main is replaced (Bots.replaceMain) and its runs go there.
           const retired = row.target !== "main" && (!target || !!target.archivedAt);

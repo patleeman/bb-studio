@@ -162,6 +162,17 @@ it("pauses stale watchers and duplicate recurring instructions", async () => {
   const x = await setup(); await x.enable(); x.rows.push(thread("main")); x.local("watch", "watcher", "active", 1, "retired"); x.local("first", "checkin"); x.local("second", "checkin");
   await x.maintenance.run("bot", { now }); expect(x.pause).toHaveBeenCalledWith("watch", "bot"); expect(x.pause).toHaveBeenCalledWith("second", "bot"); expect(x.pause).not.toHaveBeenCalledWith("first", "bot");
 });
+it("keeps check-ins targeted to live non-Main conversations active and pauses them only if archived or missing", async () => {
+  const x = await setup(); await x.enable();
+  x.rows.push(thread("main"), thread("thr_live_conv", 1), { ...thread("thr_archived_conv", 1), archivedAt: now - DAY });
+  x.local("live_conv_checkin", "checkin", "active", 1, "thr_live_conv", "daily live");
+  x.local("archived_conv_checkin", "checkin", "active", 1, "thr_archived_conv", "daily archived");
+  x.local("missing_conv_checkin", "checkin", "active", 1, "thr_missing_conv", "daily missing");
+  await x.maintenance.run("bot", { now });
+  expect(x.pause).not.toHaveBeenCalledWith("live_conv_checkin", "bot");
+  expect(x.pause).toHaveBeenCalledWith("archived_conv_checkin", "bot");
+  expect(x.pause).toHaveBeenCalledWith("missing_conv_checkin", "bot");
+});
 it("lists ten empty successful runs without pausing them", async () => {
   const x = await setup(); await x.enable(); x.rows.push(thread("main")); x.local("report", "checkin"); x.runs.push(...Array.from({ length: 10 }, () => ({ status: "succeeded", output: "[PASS]" })));
   const r = await x.maintenance.run("bot", { now }); expect(r?.suggestions.some((s) => s.text.includes("no useful output"))).toBe(true); expect(x.pause).not.toHaveBeenCalled();
