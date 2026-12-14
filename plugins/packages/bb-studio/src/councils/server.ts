@@ -384,18 +384,28 @@ export function setupCouncils({ bb, db }: SetupCouncilsDeps): { store: CouncilSt
       members: memberSpecs,
     });
 
-    await Promise.all(
-      members.map((member) =>
-        spawnMemberThread({
-          councilId: council.id,
-          councilTitle: title,
-          projectId,
-          member,
-          promptText: buildInitialPrompt(title, member, input.prompt, members),
-          rawInput: input.input,
-        }),
-      ),
-    );
+    try {
+      await Promise.all(
+        members.map((member) =>
+          spawnMemberThread({
+            councilId: council.id,
+            councilTitle: title,
+            projectId,
+            member,
+            promptText: buildInitialPrompt(title, member, input.prompt, members),
+            rawInput: input.input,
+          }),
+        ),
+      );
+    } catch (error) {
+      const created = store.deleteCouncil(council.id);
+      await Promise.all(
+        created
+          .filter((m) => m.thread_id)
+          .map((m) => bb.sdk.threads.archive({ threadId: m.thread_id! }).catch(() => {})),
+      );
+      throw error;
+    }
 
     store.touchCouncil(council.id);
     publishChanged();
