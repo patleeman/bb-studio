@@ -78,6 +78,18 @@ export const councilSummary = z.object({
 });
 export type CouncilSummary = z.infer<typeof councilSummary>;
 
+export const councilSynthesis = z.object({
+  id: z.string(),
+  councilId: z.string(),
+  roundKey: z.string(),
+  status: z.enum(["running", "ready", "error"]),
+  content: z.string().nullable(),
+  threadId: z.string().nullable(),
+  createdAt: z.number(),
+  updatedAt: z.number(),
+});
+export type CouncilSynthesis = z.infer<typeof councilSynthesis>;
+
 export const councilDetail = z.object({
   id: z.string(),
   title: z.string(),
@@ -88,6 +100,7 @@ export const councilDetail = z.object({
   createdAt: z.number(),
   updatedAt: z.number(),
   members: z.array(councilMemberState),
+  syntheses: z.array(councilSynthesis).optional(),
 });
 export type CouncilDetail = z.infer<typeof councilDetail>;
 
@@ -153,6 +166,13 @@ export const councilsContract = defineRpcContract({
     input: z.object({
       councilId: z.string().min(1),
       prompt: z.string().max(4000).optional(),
+    }),
+    output: z.object({ council: councilDetail }),
+  },
+  "councils.synthesize": {
+    input: z.object({
+      councilId: z.string().min(1),
+      force: z.boolean().optional(),
     }),
     output: z.object({ council: councilDetail }),
   },

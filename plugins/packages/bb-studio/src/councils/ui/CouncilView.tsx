@@ -1,13 +1,25 @@
 import { experimental_NewThreadComposer as NewThreadComposer, type NewThreadRequest } from "@get-bb/plugin-sdk/app";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ClipboardEvent as ReactClipboardEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+} from "react";
 import {
   Archive,
+  ArrowUp,
   ChevronDown,
   ChevronRight,
   ExternalLink,
   Maximize2,
   Minimize2,
   Plus,
+  RefreshCw,
+  Sparkles,
+  Trash2,
   Users,
   X,
 } from "lucide-react";
@@ -15,14 +27,42 @@ import { marked } from "marked";
 import { toast } from "sonner";
 import { openAppPath, Tooltip } from "../../kit/app/index";
 import { errorMessage } from "../../kit/format";
+import { Popover, PopoverContent, PopoverTrigger } from "../../kit/ui/popover";
 import { useCall, useLive } from "../../ui/live";
-import type { CouncilDetail, CouncilMemberSpec, CouncilMemberState, CouncilPreset, CouncilProviderOption } from "../contract";
-import { ActiveCouncilMembersBar, NewCouncilMembersBar } from "./CouncilMembersBar";
+import type {
+  CouncilDetail,
+  CouncilMemberSpec,
+  CouncilMemberState,
+  CouncilPreset,
+  CouncilProviderOption,
+  CouncilSynthesis,
+} from "../contract";
+import { NewCouncilMembersBar } from "./CouncilMembersBar";
 
 marked.setOptions({ breaks: true, gfm: true });
 
+const MEMBER_DOT_COLORS = [
+  "bg-emerald-400",
+  "bg-amber-400",
+  "bg-indigo-400",
+  "bg-rose-400",
+  "bg-cyan-400",
+  "bg-violet-400",
+  "bg-orange-400",
+  "bg-teal-400",
+] as const;
+
+function memberDotClass(index: number): string {
+  return MEMBER_DOT_COLORS[index % MEMBER_DOT_COLORS.length]!;
+}
+
+function cleanAssistantMarkdown(text: string): string {
+  // Strip raw `::next{...}` directive lines that agents sometimes append.
+  return text.replace(/^\s*::next\{[^\n]*\}\s*$/gmu, "").trim();
+}
+
 function renderMarkdownHtml(text: string): string {
-  const raw = marked.parse(text, { async: false });
+  const raw = marked.parse(cleanAssistantMarkdown(text), { async: false });
   return String(raw)
     .replace(/<script[\s\S]*?<\/script>/giu, "")
     .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/giu, "");
@@ -35,7 +75,7 @@ function stripCouncilWrapper(text: string): string {
     if (splitIndex > 0) return trimmed.slice(splitIndex + 2).trim();
   }
   if (trimmed.startsWith("[Council cross-check for ")) {
-    return "Cross-check round";
+    return "__CROSS_CHECK__";
   }
   return trimmed;
 }
@@ -74,67 +114,78 @@ function summarizeWorkRow(row: RawTimelineRow): string {
   return "Step";
 }
 
-function TurnStepsBlock({ threadId, row }: { threadId: string; row: RawTimelineRow }) {
+function TurnStepsPill({ threadId, rows }: { threadId: string; rows: RawTimelineRow[] }) {
   const [open, setOpen] = useState(false);
-  const [details, setDetails] = useState<RawTimelineRow[] | null>(row.children ?? null);
+  const [details, setDetails] = useState<RawTimelineRow[] | null>(null);
   const [loading, setLoading] = useState(false);
+
+  const totalSteps = rows.reduce((sum, r) => sum + (r.summaryCount ?? r.children?.length ?? 1), 0);
 
   const toggle = async () => {
     const next = !open;
     setOpen(next);
-    if (next && (!details || details.length === 0) && (row.turnId || row.id)) {
+    if (next && details === null) {
+      const inline = rows.flatMap((r) => (r.children && r.children.length > 0 ? r.children : []));
+      if (inline.length > 0) {
+        setDetails(inline);
+        return;
+      }
       setLoading(true);
       try {
-        const key = encodeURIComponent(row.turnId ?? row.id);
-        const res = await fetch(`/api/v1/threads/${encodeURIComponent(threadId)}/timeline/turn-summary-details?turnId=${key}`);
-        if (res.ok) {
-          const body = (await res.json()) as { rows?: RawTimelineRow[]; items?: RawTimelineRow[] };
-          setDetails(body.rows ?? body.items ?? []);
+        const fetched: RawTimelineRow[] = [];
+        for (const r of rows) {
+          const key = r.turnId ?? r.id;
+          if (!key) continue;
+          const res = await fetch(
+            `/api/v1/threads/${encodeURIComponent(threadId)}/timeline/turn-summary-details?turnId=${encodeURIComponent(key)}`,
+          );
+          if (res.ok) {
+            const body = (await res.json()) as { rows?: RawTimelineRow[]; items?: RawTimelineRow[] };
+            fetched.push(...(body.rows ?? body.items ?? []));
+          }
         }
+        setDetails(fetched);
       } catch {
-        // ignore
+        setDetails([]);
       } finally {
         setLoading(false);
       }
     }
   };
 
-  const label =
-    row.summary?.trim() ||
-    row.title?.trim() ||
-    (row.summaryCount ? `${row.summaryCount} step${row.summaryCount === 1 ? "" : "s"}` : "Thinking & tools");
-
   return (
-    <div className="my-1.5">
+    <div className="inline-block">
       <button
         type="button"
         onClick={() => void toggle()}
-        className="inline-flex max-w-full items-center gap-1.5 rounded-md px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground"
+        className="inline-flex items-center gap-1 rounded-md bg-foreground/[0.05] px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-foreground/[0.1] hover:text-foreground"
       >
-        {open ? <ChevronDown className="size-3 shrink-0" /> : <ChevronRight className="size-3 shrink-0" />}
-        <span className="truncate">{label}</span>
+        {open ? <ChevronDown className="size-3" /> : <ChevronRight className="size-3" />}
+        <span>
+          {totalSteps} step{totalSteps === 1 ? "" : "s"}
+        </span>
       </button>
       {open ? (
-        <div className="mt-1 ml-2 space-y-1 border-l border-border/70 pl-2.5 text-[11px] text-muted-foreground">
+        <div className="mt-2 space-y-1 border-l border-border/70 pl-2.5 text-[11px] text-muted-foreground">
           {loading ? (
-            <div className="py-1 opacity-70">Loading steps…</div>
+            <div className="py-0.5 opacity-70">Loading steps…</div>
           ) : details && details.length > 0 ? (
             details.map((child) => (
               <div key={child.id} className="space-y-0.5 py-0.5">
                 <div className="font-medium text-foreground/80">{summarizeWorkRow(child)}</div>
                 {child.text?.trim() ? (
-                  <pre className="max-h-36 overflow-auto whitespace-pre-wrap break-words rounded bg-foreground/[0.04] p-1.5 font-mono text-[10px] leading-relaxed text-muted-foreground">
-                    {child.text.trim().slice(0, 1200)}
+                  <pre className="max-h-32 overflow-auto whitespace-pre-wrap break-words rounded bg-foreground/[0.04] p-1.5 font-mono text-[10px] leading-relaxed">
+                    {child.text.trim().slice(0, 1000)}
                   </pre>
                 ) : null}
               </div>
             ))
-          ) : row.text?.trim() ? (
-            <pre className="max-h-36 overflow-auto whitespace-pre-wrap break-words rounded bg-foreground/[0.04] p-1.5 font-mono text-[10px] leading-relaxed text-muted-foreground">
-              {row.text.trim().slice(0, 1200)}
-            </pre>
           ) : (
-            <div className="py-0.5 opacity-60">No additional details.</div>
+            rows.map((r) => (
+              <div key={r.id} className="py-0.5">
+                {summarizeWorkRow(r)}
+              </div>
+            ))
           )}
         </div>
       ) : null}
@@ -142,43 +193,228 @@ function TurnStepsBlock({ threadId, row }: { threadId: string; row: RawTimelineR
   );
 }
 
+interface StreamTurn {
+  key: string;
+  kind: "user" | "divider" | "member";
+  createdAt: number;
+  text?: string;
+  member?: CouncilMemberState;
+  memberIndex?: number;
+  stepRows?: RawTimelineRow[];
+}
+
+function buildUnifiedStream(
+  members: readonly CouncilMemberState[],
+  timelinesByMember: Readonly<Record<string, RawTimelineRow[]>>,
+): StreamTurn[] {
+  const items: StreamTurn[] = [];
+  const seenUserPrompts: Array<{ normalized: string; createdAt: number }> = [];
+  const seenDividers: number[] = [];
+
+  members.forEach((member, memberIndex) => {
+    const rows = timelinesByMember[member.id] ?? [];
+    let pendingSteps: RawTimelineRow[] = [];
+
+    if (rows.length === 0 && member.latestText?.trim()) {
+      items.push({
+        key: `fallback:${member.id}`,
+        kind: "member",
+        createdAt: member.updatedAt || Date.now(),
+        text: member.latestText,
+        member,
+        memberIndex,
+        stepRows: [],
+      });
+      return;
+    }
+
+    rows.forEach((row, idx) => {
+      const ts = row.createdAt ?? member.updatedAt ?? idx;
+      if (row.kind === "turn" || row.kind === "work") {
+        pendingSteps.push(row);
+        return;
+      }
+      if (row.role === "user") {
+        pendingSteps = [];
+        const clean = stripCouncilWrapper(row.text ?? "");
+        if (!clean) return;
+        if (clean === "__CROSS_CHECK__") {
+          const dupDivider = seenDividers.some((t) => Math.abs(t - ts) < 60_000);
+          if (!dupDivider) {
+            seenDividers.push(ts);
+            items.push({ key: `div:${member.id}:${row.id}`, kind: "divider", createdAt: ts, text: "Discussion round" });
+          }
+          return;
+        }
+        const normalized = clean.replace(/\s+/gu, " ").trim().toLowerCase();
+        const dup = seenUserPrompts.some((p) => p.normalized === normalized && Math.abs(p.createdAt - ts) < 60_000);
+        if (!dup) {
+          seenUserPrompts.push({ normalized, createdAt: ts });
+          items.push({ key: `user:${member.id}:${row.id}`, kind: "user", createdAt: ts, text: clean });
+        }
+        return;
+      }
+      if (row.role === "assistant" && row.text?.trim()) {
+        items.push({
+          key: `asst:${member.id}:${row.id}`,
+          kind: "member",
+          createdAt: ts,
+          text: row.text,
+          member,
+          memberIndex,
+          stepRows: pendingSteps,
+        });
+        pendingSteps = [];
+      }
+    });
+  });
+
+  // Sort chronologically while keeping user prompt strictly before member replies from the same round.
+  return items.sort((a, b) => {
+    if (Math.abs(a.createdAt - b.createdAt) < 1500) {
+      const rank = (k: StreamTurn["kind"]) => (k === "user" ? 0 : k === "divider" ? 1 : 2);
+      const diff = rank(a.kind) - rank(b.kind);
+      if (diff !== 0) return diff;
+    }
+    if (a.createdAt !== b.createdAt) return a.createdAt - b.createdAt;
+    return (a.memberIndex ?? 0) - (b.memberIndex ?? 0);
+  });
+}
+
+function SynthesisCard({
+  synthesis,
+  canSynthesize,
+  synthesizing,
+  onSynthesize,
+}: {
+  synthesis: CouncilSynthesis | null;
+  canSynthesize: boolean;
+  synthesizing: boolean;
+  onSynthesize: () => void;
+}) {
+  if (!synthesis && !canSynthesize) return null;
+
+  const isRunning = synthesizing || synthesis?.status === "running";
+
+  return (
+    <div className="my-4 rounded-xl border border-border/80 bg-card/70 p-4 shadow-sm backdrop-blur-md">
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
+          <Sparkles className={`size-3.5 text-primary ${isRunning ? "animate-pulse" : ""}`} />
+          <span>Council Synthesis</span>
+        </div>
+        <button
+          type="button"
+          disabled={isRunning}
+          onClick={onSynthesize}
+          className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-state-hover hover:text-foreground disabled:opacity-40"
+        >
+          <RefreshCw className={`size-3 ${isRunning ? "animate-spin" : ""}`} />
+          <span>{synthesis ? "Refresh" : "Synthesize"}</span>
+        </button>
+      </div>
+      {isRunning ? (
+        <div className="flex items-center gap-2 py-1 text-xs text-muted-foreground">
+          <span className="size-2.5 animate-spin rounded-full border-[1.5px] border-primary border-r-transparent" />
+          <span>Synthesizing consensus, tensions, and recommendation…</span>
+        </div>
+      ) : synthesis?.content ? (
+        <div
+          className="prose prose-sm dark:prose-invert max-w-none break-words text-[13px] leading-relaxed text-foreground/95 [&_li]:my-1 [&_ul]:my-1 [&_ul]:pl-4"
+          dangerouslySetInnerHTML={{ __html: renderMarkdownHtml(synthesis.content) }}
+        />
+      ) : (
+        <div className="text-xs text-muted-foreground">
+          Click <span className="font-medium text-foreground">Synthesize</span> to generate a concise summary of consensus, tensions, and recommendation.
+        </div>
+      )}
+    </div>
+  );
+}
+
+function StreamMemberMessage({
+  turn,
+  onPingMember,
+}: {
+  turn: StreamTurn;
+  onPingMember: (name: string) => void;
+}) {
+  const member = turn.member!;
+  const dotClass = memberDotClass(turn.memberIndex ?? 0);
+  const cleanText = cleanAssistantMarkdown(turn.text ?? "");
+  const isLong = cleanText.length > 750;
+  const [expanded, setExpanded] = useState(!isLong);
+
+  return (
+    <div className="group py-2.5">
+      <div className="mb-1 flex items-center gap-2">
+        <span className={`size-2 shrink-0 rounded-full ${dotClass}`} />
+        <button
+          type="button"
+          onClick={() => onPingMember(member.name)}
+          title={`Ping @${member.name}`}
+          className="text-[13px] font-semibold text-foreground hover:underline"
+        >
+          {member.name}
+        </button>
+        <span className="rounded bg-foreground/[0.06] px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
+          {member.model || member.providerId}
+        </span>
+        {turn.stepRows && turn.stepRows.length > 0 && member.threadId ? (
+          <TurnStepsPill threadId={member.threadId} rows={turn.stepRows} />
+        ) : null}
+        {member.threadId ? (
+          <Tooltip label="Open full thread" side="top">
+            <button
+              type="button"
+              onClick={() => openAppPath(`/threads/${encodeURIComponent(member.threadId!)}`)}
+              className="ml-auto flex size-6 items-center justify-center rounded text-muted-foreground opacity-0 transition-opacity hover:bg-state-hover hover:text-foreground group-hover:opacity-100 focus-visible:opacity-100"
+            >
+              <ExternalLink className="size-3.5" />
+            </button>
+          </Tooltip>
+        ) : null}
+      </div>
+      <div className="pl-4">
+        <div
+          className={`prose prose-sm dark:prose-invert max-w-none break-words text-[13px] leading-relaxed text-foreground/95 [&_a]:text-primary [&_a]:underline [&_code]:rounded [&_code]:bg-foreground/[0.07] [&_code]:px-1 [&_code]:py-0.5 [&_pre]:overflow-x-auto [&_pre]:rounded-md [&_pre]:bg-foreground/[0.06] [&_pre]:p-2.5 ${
+            !expanded ? "line-clamp-6" : ""
+          }`}
+          dangerouslySetInnerHTML={{ __html: renderMarkdownHtml(cleanText) }}
+        />
+        {isLong ? (
+          <button
+            type="button"
+            onClick={() => setExpanded((v) => !v)}
+            className="mt-1 text-[11px] font-medium text-muted-foreground hover:text-foreground"
+          >
+            {expanded ? "Show less" : "Show full reply"}
+          </button>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
 function MemberColumn({
   member,
+  memberIndex,
+  rows,
   focused,
   canRemove,
   onToggleFocus,
   onRemove,
 }: {
   member: CouncilMemberState;
+  memberIndex: number;
+  rows: RawTimelineRow[];
   focused: boolean;
   canRemove: boolean;
   onToggleFocus: () => void;
   onRemove: () => void;
 }) {
-  const [rows, setRows] = useState<RawTimelineRow[]>([]);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const prevRowCount = useRef(0);
-
-  const loadTimeline = useCallback(async () => {
-    if (!member.threadId) return;
-    try {
-      const res = await fetch(`/api/v1/threads/${encodeURIComponent(member.threadId)}/timeline?segmentLimit=16`);
-      if (!res.ok) return;
-      const body = (await res.json()) as { rows?: RawTimelineRow[] };
-      if (Array.isArray(body.rows)) {
-        setRows(body.rows);
-      }
-    } catch {
-      // ignore transient network errors
-    }
-  }, [member.threadId]);
-
-  useEffect(() => {
-    void loadTimeline();
-    const intervalMs = member.status === "running" ? 2500 : 12000;
-    const timer = setInterval(() => void loadTimeline(), intervalMs);
-    return () => clearInterval(timer);
-  }, [loadTimeline, member.status, member.updatedAt]);
 
   useEffect(() => {
     if (rows.length > prevRowCount.current && scrollRef.current) {
@@ -187,27 +423,17 @@ function MemberColumn({
     prevRowCount.current = rows.length;
   }, [rows.length]);
 
-  const modelBadge = member.model ? member.model : member.providerId;
-
   return (
-    <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background/40">
+    <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background/30">
       <div className="flex h-10 shrink-0 items-center gap-2 border-b border-border/60 px-3">
         {member.status === "running" ? (
-          <span
-            role="img"
-            aria-label="Working"
-            className="size-2.5 shrink-0 animate-spin rounded-full border-[1.5px] border-success border-r-transparent"
-          />
-        ) : member.status === "needs_input" ? (
-          <span aria-label="Needs input" className="size-2 shrink-0 rounded-full bg-amber-400" />
-        ) : member.status === "error" ? (
-          <span aria-label="Error" className="size-2 shrink-0 rounded-full bg-destructive" />
+          <span className="size-2.5 shrink-0 animate-spin rounded-full border-[1.5px] border-success border-r-transparent" />
         ) : (
-          <span className="size-1.5 shrink-0 rounded-full bg-muted-foreground/40" />
+          <span className={`size-2 shrink-0 rounded-full ${memberDotClass(memberIndex)}`} />
         )}
         <span className="truncate text-[13px] font-medium text-foreground">{member.name}</span>
         <span className="truncate rounded bg-foreground/[0.06] px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
-          {modelBadge}
+          {member.model || member.providerId}
         </span>
         <div className="ml-auto flex items-center gap-0.5">
           <Tooltip label={focused ? "Show all columns" : "Focus column"} side="bottom">
@@ -257,16 +483,16 @@ function MemberColumn({
         ) : (
           rows.map((row) => {
             if (row.kind === "turn" || row.kind === "work") {
-              return <TurnStepsBlock key={row.id} threadId={member.threadId!} row={row} />;
+              return member.threadId ? <TurnStepsPill key={row.id} threadId={member.threadId} rows={[row]} /> : null;
             }
             if (row.role === "user") {
               const clean = stripCouncilWrapper(row.text ?? "");
               if (!clean) return null;
-              if (clean === "Cross-check round") {
+              if (clean === "__CROSS_CHECK__") {
                 return (
                   <div key={row.id} className="flex items-center gap-2 py-1 text-[11px] text-muted-foreground">
                     <div className="h-px flex-1 bg-border/60" />
-                    <span>Cross-check</span>
+                    <span>Discussion</span>
                     <div className="h-px flex-1 bg-border/60" />
                   </div>
                 );
@@ -291,26 +517,428 @@ function MemberColumn({
             return null;
           })
         )}
+      </div>
+    </div>
+  );
+}
 
-        {member.status === "running" ? (
-          <div className="flex items-center gap-2 pt-1 text-xs text-muted-foreground">
-            <span className="size-2 animate-pulse rounded-full bg-success" />
-            <span>Working…</span>
-          </div>
-        ) : null}
+function HeaderMembersPopover({
+  councilId,
+  members,
+  providers,
+  onRefresh,
+}: {
+  councilId: string;
+  members: CouncilMemberState[];
+  providers: CouncilProviderOption[];
+  onRefresh: () => void;
+}) {
+  const call = useCall();
+  const [newName, setNewName] = useState("");
+  const [newProvider, setNewProvider] = useState(providers[0]?.id ?? "antigravity");
+  const [newModel, setNewModel] = useState(providers[0]?.models[0] ?? "");
+  const [newInstructions, setNewInstructions] = useState("");
+  const [adding, setAdding] = useState(false);
 
-        {member.pendingInteractions && member.pendingInteractions > 0 && member.threadId ? (
-          <div className="flex items-center justify-between gap-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
-            <span>{member.name} needs your input ({member.pendingInteractions})</span>
+  const activeModels = providers.find((p) => p.id === newProvider)?.models ?? [];
+
+  const handleAdd = async () => {
+    const name = newName.trim();
+    if (!name || adding) return;
+    setAdding(true);
+    try {
+      await call("councils.memberAdd", {
+        councilId,
+        member: {
+          name,
+          providerId: newProvider,
+          model: newModel.trim() || null,
+          instructions: newInstructions.trim() || null,
+        },
+      });
+      setNewName("");
+      setNewInstructions("");
+      onRefresh();
+      toast.success(`Added ${name}`);
+    } catch (cause) {
+      toast.error(errorMessage(cause) || "Couldn't add member.");
+    } finally {
+      setAdding(false);
+    }
+  };
+
+  const handleRemove = async (member: CouncilMemberState) => {
+    try {
+      await call("councils.memberRemove", { councilId, memberId: member.id });
+      onRefresh();
+    } catch (cause) {
+      toast.error(errorMessage(cause) || "Couldn't remove member.");
+    }
+  };
+
+  return (
+    <Popover>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          className="inline-flex h-7 max-w-[260px] items-center gap-1.5 rounded-full border border-border/70 bg-card/60 px-2.5 text-xs text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground"
+        >
+          <span className="truncate">
+            {members.length} member{members.length === 1 ? "" : "s"} · {members.map((m) => m.name).join(", ")}
+          </span>
+          <ChevronDown className="size-3 shrink-0 opacity-70" />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="end" sideOffset={6} className="w-[380px] max-w-[calc(100vw-2rem)] space-y-3 p-3">
+        <div className="text-xs font-semibold text-foreground">Council members</div>
+        <div className="space-y-1">
+          {members.map((m, idx) => (
+            <div key={m.id} className="flex items-center justify-between gap-2 rounded-md bg-foreground/[0.04] px-2.5 py-1.5 text-xs">
+              <div className="flex min-w-0 items-center gap-2">
+                <span className={`size-2 shrink-0 rounded-full ${memberDotClass(idx)}`} />
+                <div className="min-w-0">
+                  <div className="truncate font-medium text-foreground">{m.name}</div>
+                  <div className="truncate text-[11px] text-muted-foreground">
+                    {m.providerId}
+                    {m.model ? ` · ${m.model}` : ""}
+                  </div>
+                </div>
+              </div>
+              {members.length > 1 ? (
+                <button
+                  type="button"
+                  onClick={() => void handleRemove(m)}
+                  aria-label={`Remove ${m.name}`}
+                  className="flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-state-hover hover:text-destructive"
+                >
+                  <Trash2 className="size-3.5" />
+                </button>
+              ) : null}
+            </div>
+          ))}
+        </div>
+
+        {members.length < 8 ? (
+          <div className="space-y-2 border-t border-border/60 pt-2.5">
+            <div className="text-[11px] font-medium text-muted-foreground">Add member</div>
+            <input
+              type="text"
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+              placeholder="Name (e.g. Security, Qwen)"
+              className="h-7 w-full rounded-md border border-border bg-background px-2 text-xs text-foreground outline-none focus:border-ring"
+            />
+            <div className="flex gap-1.5">
+              <select
+                value={newProvider}
+                onChange={(e) => {
+                  const p = providers.find((item) => item.id === e.target.value);
+                  setNewProvider(e.target.value);
+                  setNewModel(p?.models[0] ?? "");
+                }}
+                className="h-7 rounded-md border border-border bg-background px-2 text-xs text-foreground outline-none focus:border-ring"
+              >
+                {providers.map((p) => (
+                  <option key={p.id} value={p.id}>
+                    {p.name}
+                  </option>
+                ))}
+              </select>
+              {activeModels.length > 0 ? (
+                <select
+                  value={newModel}
+                  onChange={(e) => setNewModel(e.target.value)}
+                  className="h-7 min-w-0 flex-1 rounded-md border border-border bg-background px-2 text-xs text-foreground outline-none focus:border-ring"
+                >
+                  <option value="">Provider default</option>
+                  {newModel && !activeModels.includes(newModel) ? (
+                    <option value={newModel}>{newModel}</option>
+                  ) : null}
+                  {activeModels.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  type="text"
+                  value={newModel}
+                  onChange={(e) => setNewModel(e.target.value)}
+                  placeholder="Model (default)"
+                  className="h-7 flex-1 rounded-md border border-border bg-background px-2 text-xs text-foreground outline-none focus:border-ring"
+                />
+              )}
+            </div>
+            <input
+              type="text"
+              value={newInstructions}
+              onChange={(e) => setNewInstructions(e.target.value)}
+              placeholder="Optional perspective…"
+              className="h-7 w-full rounded-md border border-border bg-background px-2 text-xs text-foreground outline-none focus:border-ring"
+            />
             <button
               type="button"
-              onClick={() => openAppPath(`/threads/${encodeURIComponent(member.threadId!)}`)}
-              className="rounded bg-amber-500/20 px-2 py-0.5 font-medium hover:bg-amber-500/30"
+              disabled={!newName.trim() || adding}
+              onClick={() => void handleAdd()}
+              className="h-7 w-full rounded-md bg-foreground text-xs font-medium text-background hover:opacity-90 disabled:opacity-40"
             >
-              Open thread →
+              {adding ? "Adding…" : "Add to council"}
             </button>
           </div>
         ) : null}
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+interface AttachedImage {
+  id: string;
+  name: string;
+  dataUrl: string;
+  mimeType: string;
+}
+
+function RoomComposer({
+  members,
+  sending,
+  externalMention,
+  onClearExternalMention,
+  onSend,
+}: {
+  members: CouncilMemberState[];
+  sending: boolean;
+  externalMention: string | null;
+  onClearExternalMention: () => void;
+  onSend: (text: string, images: AttachedImage[]) => Promise<void>;
+}) {
+  const [text, setText] = useState("");
+  const [images, setImages] = useState<AttachedImage[]>([]);
+  const [mentionIndex, setMentionIndex] = useState(0);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (!externalMention) return;
+    setText((cur) => {
+      const token = `@${externalMention} `;
+      if (cur.toLowerCase().includes(token.trim().toLowerCase())) return cur;
+      return cur ? `${cur.trimEnd()} ${token}` : token;
+    });
+    textareaRef.current?.focus();
+    onClearExternalMention();
+  }, [externalMention, onClearExternalMention]);
+
+  const mentionMatch = useMemo(() => /(?:^|\s)@([A-Za-z0-9._-]*)$/u.exec(text), [text]);
+  const mentionOptions = useMemo(() => {
+    if (!mentionMatch) return [];
+    const query = (mentionMatch[1] ?? "").toLowerCase();
+    const all = [
+      { id: "all", label: "all", detail: "All members" },
+      ...members.map((m) => ({ id: m.id, label: m.name, detail: m.model || m.providerId })),
+    ];
+    return all.filter((opt) => opt.label.toLowerCase().includes(query));
+  }, [mentionMatch, members]);
+
+  const insertMention = (label: string) => {
+    if (mentionMatch) {
+      const prefix = text.slice(0, text.length - mentionMatch[1]!.length);
+      setText(`${prefix}${label} `);
+    } else {
+      setText((cur) => {
+        const token = `@${label} `;
+        return cur ? `${cur.trimEnd()} ${token}` : token;
+      });
+    }
+    setMentionIndex(0);
+    textareaRef.current?.focus();
+  };
+
+  const addFiles = (files: FileList | File[]) => {
+    for (const file of Array.from(files)) {
+      if (!file.type.startsWith("image/")) continue;
+      const reader = new FileReader();
+      reader.onload = () => {
+        if (typeof reader.result === "string") {
+          setImages((cur) => [
+            ...cur,
+            {
+              id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+              name: file.name || "image.png",
+              dataUrl: reader.result as string,
+              mimeType: file.type,
+            },
+          ]);
+        }
+      };
+      reader.readAsDataURL(file);
+    }
+  };
+
+  const handlePaste = (event: ReactClipboardEvent<HTMLTextAreaElement>) => {
+    const items = event.clipboardData?.files;
+    if (items && items.length > 0) {
+      const imgs = Array.from(items).filter((f) => f.type.startsWith("image/"));
+      if (imgs.length > 0) {
+        event.preventDefault();
+        addFiles(imgs);
+      }
+    }
+  };
+
+  const submit = async () => {
+    const clean = text.trim();
+    if ((!clean && images.length === 0) || sending) return;
+    const payloadText = clean || "See attached.";
+    const payloadImages = images;
+    setText("");
+    setImages([]);
+    try {
+      await onSend(payloadText, payloadImages);
+    } catch {
+      setText(clean);
+      setImages(payloadImages);
+    }
+  };
+
+  const onKeyDown = (event: ReactKeyboardEvent<HTMLTextAreaElement>) => {
+    if (mentionOptions.length > 0) {
+      if (event.key === "ArrowDown") {
+        event.preventDefault();
+        setMentionIndex((i) => (i + 1) % mentionOptions.length);
+        return;
+      }
+      if (event.key === "ArrowUp") {
+        event.preventDefault();
+        setMentionIndex((i) => (i - 1 + mentionOptions.length) % mentionOptions.length);
+        return;
+      }
+      if (event.key === "Tab" || (event.key === "Enter" && !event.shiftKey)) {
+        event.preventDefault();
+        const chosen = mentionOptions[mentionIndex] ?? mentionOptions[0];
+        if (chosen) insertMention(chosen.label);
+        return;
+      }
+      if (event.key === "Escape") {
+        event.preventDefault();
+        setText((cur) => cur.replace(/@[A-Za-z0-9._-]*$/u, ""));
+        return;
+      }
+    }
+    if (event.key === "Enter" && !event.shiftKey) {
+      event.preventDefault();
+      void submit();
+    }
+  };
+
+  return (
+    <div className="relative mx-auto w-full max-w-3xl">
+      {/* Upward-opening @mention popover */}
+      {mentionOptions.length > 0 ? (
+        <div
+          role="listbox"
+          className="absolute bottom-full left-0 z-30 mb-2 w-72 overflow-hidden rounded-xl border border-border bg-popover/95 p-1 shadow-xl backdrop-blur-md"
+        >
+          {mentionOptions.map((opt, idx) => (
+            <button
+              key={opt.id}
+              type="button"
+              role="option"
+              aria-selected={idx === mentionIndex}
+              onMouseDown={(e) => {
+                e.preventDefault();
+                insertMention(opt.label);
+              }}
+              className={`flex w-full items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs transition-colors ${
+                idx === mentionIndex ? "bg-state-active font-medium text-foreground" : "text-foreground hover:bg-state-hover"
+              }`}
+            >
+              <span>@{opt.label}</span>
+              <span className="text-[11px] text-muted-foreground">{opt.detail}</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
+
+      <div className="rounded-2xl border border-border bg-card/85 px-3.5 py-2.5 shadow-sm backdrop-blur-md focus-within:border-ring">
+        {images.length > 0 ? (
+          <div className="mb-2 flex flex-wrap gap-2">
+            {images.map((img) => (
+              <div key={img.id} className="relative">
+                <img src={img.dataUrl} alt={img.name} className="size-14 rounded-lg border border-border object-cover" />
+                <button
+                  type="button"
+                  onClick={() => setImages((cur) => cur.filter((x) => x.id !== img.id))}
+                  aria-label={`Remove ${img.name}`}
+                  className="absolute -top-1.5 -right-1.5 flex size-4 items-center justify-center rounded-full bg-foreground text-background"
+                >
+                  <X className="size-2.5" />
+                </button>
+              </div>
+            ))}
+          </div>
+        ) : null}
+
+        <textarea
+          ref={textareaRef}
+          value={text}
+          onChange={(e) => {
+            setText(e.target.value);
+            setMentionIndex(0);
+          }}
+          onPaste={handlePaste}
+          onKeyDown={onKeyDown}
+          rows={1}
+          placeholder="Message the council or @ping a member…"
+          className="max-h-40 min-h-[28px] w-full resize-none bg-transparent py-1 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
+        />
+
+        <div className="mt-1.5 flex items-center gap-1.5">
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/*"
+            multiple
+            className="hidden"
+            onChange={(e) => {
+              if (e.target.files) addFiles(e.target.files);
+              e.target.value = "";
+            }}
+          />
+          <Tooltip label="Attach image" side="top">
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-state-hover hover:text-foreground"
+            >
+              <Plus className="size-4" />
+            </button>
+          </Tooltip>
+
+          {/* Clickable @Member chips */}
+          <div className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto">
+            {members.map((m) => (
+              <button
+                key={m.id}
+                type="button"
+                onClick={() => insertMention(m.name)}
+                className="shrink-0 rounded-md bg-foreground/[0.06] px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-foreground/[0.12] hover:text-foreground"
+              >
+                @{m.name}
+              </button>
+            ))}
+          </div>
+
+          <button
+            type="button"
+            disabled={(!text.trim() && images.length === 0) || sending}
+            onClick={() => void submit()}
+            aria-label="Send message"
+            className="flex size-7 shrink-0 items-center justify-center rounded-full bg-foreground text-background transition-opacity hover:opacity-90 disabled:opacity-35"
+          >
+            <ArrowUp className="size-4" />
+          </button>
+        </div>
       </div>
     </div>
   );
@@ -351,25 +979,27 @@ function StandaloneNewCouncilView({
 
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col items-center justify-center px-4 py-8">
-      <div className="flex w-full max-w-3xl flex-col gap-1">
+      <div className="flex w-full max-w-3xl flex-col gap-3">
+        <div className="flex justify-center">
+          <NewCouncilMembersBar
+            presets={presets}
+            providers={providers}
+            selectedPresetId={selectedPresetId}
+            members={members}
+            onSelectPreset={(preset) => {
+              setSelectedPresetId(preset.id);
+              setMembers(preset.members);
+            }}
+            onChangeMembers={setMembers}
+            onRefreshPresets={onRefreshPresets}
+          />
+        </div>
         <NewThreadComposer
           className="studio-conversation-composer"
           layout="document"
           draftKey="studio-council-new"
           placeholder="Ask the council anything…"
           onSubmit={handleSubmit}
-        />
-        <NewCouncilMembersBar
-          presets={presets}
-          providers={providers}
-          selectedPresetId={selectedPresetId}
-          members={members}
-          onSelectPreset={(preset) => {
-            setSelectedPresetId(preset.id);
-            setMembers(preset.members);
-          }}
-          onChangeMembers={setMembers}
-          onRefreshPresets={onRefreshPresets}
         />
       </div>
     </div>
@@ -386,56 +1016,116 @@ function ActiveCouncilView({
   onRefresh: () => void;
 }) {
   const call = useCall();
+  const [layout, setLayout] = useState<"stream" | "columns">("stream");
   const [focusedMemberId, setFocusedMemberId] = useState<string | null>(null);
-  const [mobileMemberId, setMobileMemberId] = useState<string | null>(council.members[0]?.id ?? null);
-  const [selectedTargetIds, setSelectedTargetIds] = useState<string[]>([]);
-  const [crossChecking, setCrossChecking] = useState(false);
-  const [composerSeq, setComposerSeq] = useState(0);
+  const [timelinesByMember, setTimelinesByMember] = useState<Record<string, RawTimelineRow[]>>({});
+  const [sending, setSending] = useState(false);
+  const [discussing, setDiscussing] = useState(false);
+  const [synthesizing, setSynthesizing] = useState(false);
+  const [pendingPing, setPendingPing] = useState<string | null>(null);
+  const streamScrollRef = useRef<HTMLDivElement | null>(null);
+  const prevTurnCount = useRef(0);
+
+  const runningMembers = useMemo(() => council.members.filter((m) => m.status === "running"), [council.members]);
+  const anyRunning = runningMembers.length > 0;
+
+  const fetchTimelines = useCallback(async () => {
+    const entries = await Promise.all(
+      council.members.map(async (member) => {
+        if (!member.threadId) return [member.id, []] as const;
+        try {
+          const res = await fetch(`/api/v1/threads/${encodeURIComponent(member.threadId)}/timeline?segmentLimit=16`);
+          if (!res.ok) return [member.id, []] as const;
+          const body = (await res.json()) as { rows?: RawTimelineRow[] };
+          return [member.id, Array.isArray(body.rows) ? body.rows : []] as const;
+        } catch {
+          return [member.id, []] as const;
+        }
+      }),
+    );
+    setTimelinesByMember(Object.fromEntries(entries));
+  }, [council.members]);
 
   useEffect(() => {
-    if (!council.members.some((m) => m.id === mobileMemberId)) {
-      setMobileMemberId(council.members[0]?.id ?? null);
-    }
-    if (focusedMemberId && !council.members.some((m) => m.id === focusedMemberId)) {
-      setFocusedMemberId(null);
-    }
-  }, [council.members, focusedMemberId, mobileMemberId]);
+    void fetchTimelines();
+    const timer = setInterval(() => void fetchTimelines(), anyRunning ? 2500 : 12000);
+    return () => clearInterval(timer);
+  }, [fetchTimelines, anyRunning, council.updatedAt]);
 
-  const handleSubmit = async (request: NewThreadRequest) => {
-    const text = extractRequestText(request) || "See attached.";
+  const streamTurns = useMemo(
+    () => buildUnifiedStream(council.members, timelinesByMember),
+    [council.members, timelinesByMember],
+  );
+
+  useEffect(() => {
+    if (layout === "stream" && streamTurns.length > prevTurnCount.current && streamScrollRef.current) {
+      streamScrollRef.current.scrollTop = streamScrollRef.current.scrollHeight;
+    }
+    prevTurnCount.current = streamTurns.length;
+  }, [layout, streamTurns.length]);
+
+  const latestSynthesis = useMemo(() => {
+    const list = council.syntheses ?? [];
+    return list.length > 0 ? list[list.length - 1]! : null;
+  }, [council.syntheses]);
+
+  const handleSend = async (text: string, images: AttachedImage[]) => {
+    setSending(true);
     try {
+      const inputParts: unknown[] = [
+        { type: "text", text, mentions: [] },
+        ...images.map((img) => ({
+          type: "image",
+          url: img.dataUrl,
+          mimeType: img.mimeType,
+          name: img.name,
+        })),
+      ];
       await call("councils.message", {
         councilId: council.id,
         text,
-        input: request.input as unknown[],
-        targets: selectedTargetIds.length > 0 ? selectedTargetIds : undefined,
+        input: inputParts,
       });
-      setComposerSeq((n) => n + 1);
       onRefresh();
+      void fetchTimelines();
     } catch (cause) {
       toast.error(errorMessage(cause) || "Couldn't send message.");
       throw cause;
+    } finally {
+      setSending(false);
     }
   };
 
-  const handleCrossCheck = async () => {
-    if (crossChecking) return;
-    setCrossChecking(true);
+  const handleDiscuss = async () => {
+    if (discussing) return;
+    setDiscussing(true);
     try {
       await call("councils.crossCheck", { councilId: council.id });
       onRefresh();
-      toast.success("Cross-check started");
+      toast.success("Discussion round started");
     } catch (cause) {
-      toast.error(errorMessage(cause) || "Couldn't start cross-check.");
+      toast.error(errorMessage(cause) || "Couldn't start discussion round.");
     } finally {
-      setCrossChecking(false);
+      setDiscussing(false);
+    }
+  };
+
+  const handleSynthesize = async () => {
+    if (synthesizing) return;
+    setSynthesizing(true);
+    try {
+      await call("councils.synthesize", { councilId: council.id, force: true });
+      onRefresh();
+    } catch (cause) {
+      toast.error(errorMessage(cause) || "Couldn't run synthesis.");
+    } finally {
+      setSynthesizing(false);
     }
   };
 
   const handleRemoveMember = async (member: CouncilMemberState) => {
     try {
       await call("councils.memberRemove", { councilId: council.id, memberId: member.id });
-      setSelectedTargetIds((cur) => cur.filter((id) => id !== member.id));
       onRefresh();
     } catch (cause) {
       toast.error(errorMessage(cause) || "Couldn't remove member.");
@@ -451,26 +1141,73 @@ function ActiveCouncilView({
     }
   };
 
-  const runningCount = council.members.filter((m) => m.status === "running").length;
-  const visibleDesktopMembers = focusedMemberId
+  const repliedCount = council.members.filter((m) => m.latestText && m.latestText.trim().length > 0).length;
+  const visibleColumnMembers = focusedMemberId
     ? council.members.filter((m) => m.id === focusedMemberId)
     : council.members;
-  const activeMobileMember = council.members.find((m) => m.id === mobileMemberId) ?? council.members[0] ?? null;
 
   return (
     <div className="flex h-full min-h-0 flex-1 flex-col">
-      {/* Quiet thread-like top bar */}
+      {/* Quiet top header: title | Members dropdown | Stream/Columns | Discuss | Archive */}
       <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border/60 px-4">
         <Users className="size-4 shrink-0 text-muted-foreground" />
         <h1 className="min-w-0 truncate text-sm font-semibold text-foreground">{council.title}</h1>
-        {runningCount > 0 ? (
+        {anyRunning ? (
           <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-success/15 px-2 py-0.5 text-[11px] font-medium text-success">
             <span className="size-2 animate-spin rounded-full border-[1.5px] border-success border-r-transparent" />
-            {runningCount}/{council.members.length} working
+            {runningMembers.length}/{council.members.length}
           </span>
         ) : null}
 
-        <div className="ml-auto flex items-center gap-1">
+        <div className="ml-auto flex items-center gap-1.5">
+          <HeaderMembersPopover
+            councilId={council.id}
+            members={council.members}
+            providers={providers}
+            onRefresh={onRefresh}
+          />
+
+          <div
+            role="tablist"
+            aria-label="Council layout"
+            className="hidden items-center gap-0.5 rounded-full border border-border/70 bg-card/60 p-0.5 text-[11px] md:inline-flex"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={layout === "stream"}
+              onClick={() => setLayout("stream")}
+              className={`rounded-full px-2.5 py-0.5 font-medium transition-colors ${
+                layout === "stream" ? "bg-foreground text-background" : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              Stream
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={layout === "columns"}
+              onClick={() => setLayout("columns")}
+              className={`rounded-full px-2.5 py-0.5 font-medium transition-colors ${
+                layout === "columns" ? "bg-foreground text-background" : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              Columns
+            </button>
+          </div>
+
+          <Tooltip label="Have members respond to each other" side="bottom">
+            <button
+              type="button"
+              disabled={discussing || council.members.length < 2}
+              onClick={() => void handleDiscuss()}
+              className="inline-flex h-7 items-center gap-1.5 rounded-full border border-border/70 bg-card/60 px-2.5 text-xs font-medium text-foreground hover:bg-state-hover disabled:opacity-40"
+            >
+              <RefreshCw className={`size-3 ${discussing ? "animate-spin" : ""}`} />
+              <span>Discuss</span>
+            </button>
+          </Tooltip>
+
           <Tooltip label="Archive council" side="bottom">
             <button
               type="button"
@@ -480,92 +1217,111 @@ function ActiveCouncilView({
               <Archive className="size-3.5" />
             </button>
           </Tooltip>
-          <Tooltip label="New council" side="bottom">
-            <button
-              type="button"
-              onClick={() => openAppPath("/plugins/studio/studio/councils/new")}
-              className="flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-state-hover hover:text-foreground"
-            >
-              <Plus className="size-3.5" />
-            </button>
-          </Tooltip>
         </div>
       </header>
 
-      {/* Mobile / narrow segmented switcher */}
-      <div className="flex shrink-0 items-center gap-1 overflow-x-auto border-b border-border/60 px-3 py-1.5 lg:hidden">
-        {council.members.map((member) => {
-          const active = member.id === activeMobileMember?.id;
-          return (
-            <button
-              key={member.id}
-              type="button"
-              onClick={() => setMobileMemberId(member.id)}
-              className={`inline-flex shrink-0 items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-medium transition-colors ${
-                active
-                  ? "bg-state-active text-foreground"
-                  : "text-muted-foreground hover:bg-state-hover hover:text-foreground"
-              }`}
-            >
-              {member.status === "running" ? (
-                <span className="size-2 animate-spin rounded-full border-[1.5px] border-success border-r-transparent" />
-              ) : null}
-              <span>{member.name}</span>
-            </button>
-          );
-        })}
-      </div>
+      {/* Main body: Slack-style Stream (default) OR Columns */}
+      {layout === "stream" ? (
+        <div ref={streamScrollRef} className="min-h-0 flex-1 overflow-y-auto px-4 py-5">
+          <div className="mx-auto flex w-full max-w-3xl flex-col gap-1">
+            {streamTurns.map((turn) => {
+              if (turn.kind === "user") {
+                return (
+                  <div key={turn.key} className="my-2 flex justify-end">
+                    <div className="max-w-[82%] whitespace-pre-wrap break-words rounded-2xl bg-foreground/[0.08] px-4 py-2 text-[13px] leading-relaxed text-foreground">
+                      {turn.text}
+                    </div>
+                  </div>
+                );
+              }
+              if (turn.kind === "divider") {
+                return (
+                  <div key={turn.key} className="my-3 flex items-center gap-3 text-[11px] text-muted-foreground">
+                    <div className="h-px flex-1 bg-border/60" />
+                    <span>{turn.text}</span>
+                    <div className="h-px flex-1 bg-border/60" />
+                  </div>
+                );
+              }
+              return (
+                <StreamMemberMessage
+                  key={turn.key}
+                  turn={turn}
+                  onPingMember={(name) => setPendingPing(name)}
+                />
+              );
+            })}
 
-      {/* Desktop side-by-side columns */}
-      <div className="hidden min-h-0 flex-1 divide-x divide-border/60 overflow-x-auto lg:flex">
-        {visibleDesktopMembers.map((member) => (
-          <div key={member.id} className="flex min-h-0 min-w-[300px] flex-1">
-            <MemberColumn
-              member={member}
-              focused={focusedMemberId === member.id}
-              canRemove={council.members.length > 1}
-              onToggleFocus={() => setFocusedMemberId((cur) => (cur === member.id ? null : member.id))}
-              onRemove={() => void handleRemoveMember(member)}
+            {/* Pending interactions */}
+            {council.members
+              .filter((m) => m.pendingInteractions && m.pendingInteractions > 0 && m.threadId)
+              .map((m) => (
+                <div
+                  key={`pending:${m.id}`}
+                  className="my-2 flex items-center justify-between gap-2 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-200"
+                >
+                  <span>
+                    {m.name} needs your input ({m.pendingInteractions})
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => openAppPath(`/threads/${encodeURIComponent(m.threadId!)}`)}
+                    className="rounded bg-amber-500/20 px-2 py-0.5 font-medium hover:bg-amber-500/30"
+                  >
+                    Open thread →
+                  </button>
+                </div>
+              ))}
+
+            {/* Working indicator */}
+            {anyRunning ? (
+              <div className="flex items-center gap-2 py-2 pl-1 text-xs text-muted-foreground">
+                <span className="size-2 animate-pulse rounded-full bg-success" />
+                <span>
+                  {runningMembers.map((m) => m.name).join(", ")} {runningMembers.length === 1 ? "is" : "are"} thinking…
+                </span>
+              </div>
+            ) : null}
+
+            {/* Auto-synthesis card */}
+            <SynthesisCard
+              synthesis={latestSynthesis}
+              canSynthesize={!anyRunning && repliedCount >= 2}
+              synthesizing={synthesizing}
+              onSynthesize={() => void handleSynthesize()}
             />
           </div>
-        ))}
-      </div>
-
-      {/* Mobile single column */}
-      <div className="flex min-h-0 flex-1 lg:hidden">
-        {activeMobileMember ? (
-          <MemberColumn
-            member={activeMobileMember}
-            focused={false}
-            canRemove={council.members.length > 1}
-            onToggleFocus={() => {}}
-            onRemove={() => void handleRemoveMember(activeMobileMember)}
-          />
-        ) : null}
-      </div>
-
-      {/* Native BB composer + Council members bar directly underneath */}
-      <div className="shrink-0 border-t border-border/60 bg-background/80 px-4 py-3">
-        <div className="mx-auto flex max-w-3xl flex-col gap-1">
-          <NewThreadComposer
-            key={`${council.id}:${composerSeq}`}
-            className="studio-conversation-composer"
-            layout="document"
-            draftKey={`studio-council:${council.id}:${composerSeq}`}
-            placeholder="Message the council or @ping a member…"
-            onSubmit={handleSubmit}
-          />
-          <ActiveCouncilMembersBar
-            councilId={council.id}
-            members={council.members}
-            providers={providers}
-            selectedTargetIds={selectedTargetIds}
-            crossChecking={crossChecking}
-            onChangeTargets={setSelectedTargetIds}
-            onCrossCheck={() => void handleCrossCheck()}
-            onRefresh={onRefresh}
-          />
         </div>
+      ) : (
+        <div className="flex min-h-0 flex-1 divide-x divide-border/60 overflow-x-auto">
+          {visibleColumnMembers.map((member) => {
+            const idx = council.members.findIndex((m) => m.id === member.id);
+            return (
+              <div key={member.id} className="flex min-h-0 min-w-[300px] flex-1">
+                <MemberColumn
+                  member={member}
+                  memberIndex={idx >= 0 ? idx : 0}
+                  rows={timelinesByMember[member.id] ?? []}
+                  focused={focusedMemberId === member.id}
+                  canRemove={council.members.length > 1}
+                  onToggleFocus={() => setFocusedMemberId((cur) => (cur === member.id ? null : member.id))}
+                  onRemove={() => void handleRemoveMember(member)}
+                />
+              </div>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Clean room composer with upward @Member menu */}
+      <div className="shrink-0 px-4 pt-2 pb-4">
+        <RoomComposer
+          members={council.members}
+          sending={sending}
+          externalMention={pendingPing}
+          onClearExternalMention={() => setPendingPing(null)}
+          onSend={handleSend}
+        />
       </div>
     </div>
   );

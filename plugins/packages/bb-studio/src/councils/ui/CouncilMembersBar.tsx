@@ -171,68 +171,63 @@ export function NewCouncilMembersBar({
   const summary = members.length > 0 ? members.map((m) => m.name).join(", ") : "Select members";
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2 px-1 pt-1 text-xs text-muted-foreground">
-      <Popover>
-        <PopoverTrigger asChild>
+    <Popover>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          data-testid="council-members-trigger"
+          className="inline-flex h-7 max-w-full items-center gap-1.5 rounded-full border border-border/70 bg-card/60 px-3 text-xs text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground"
+        >
+          <Users className="size-3.5 shrink-0" />
+          <span className="truncate font-medium text-foreground/90">
+            {activePreset ? activePreset.name : "Council"}
+          </span>
+          <span className="truncate opacity-80">· {summary}</span>
+          <ChevronDown className="size-3 shrink-0 opacity-70" />
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="center" sideOffset={8} className="w-[460px] max-w-[calc(100vw-2rem)] space-y-3 p-3">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {presets.map((preset) => {
+            const active = preset.id === selectedPresetId;
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                onClick={() => {
+                  onSelectPreset(preset);
+                  setPresetName(preset.name);
+                }}
+                className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium transition-colors ${
+                  active
+                    ? "bg-foreground text-background"
+                    : "bg-foreground/[0.07] text-muted-foreground hover:bg-foreground/[0.12] hover:text-foreground"
+                }`}
+              >
+                {preset.name}
+              </button>
+            );
+          })}
+        </div>
+        <MemberSpecEditor members={members} providers={providers} onChange={onChangeMembers} />
+        <div className="flex items-center gap-2 border-t border-border/60 pt-2">
+          <input
+            type="text"
+            value={presetName}
+            onChange={(e) => setPresetName(e.target.value)}
+            placeholder="Save as preset name…"
+            className="h-7 flex-1 rounded-md border border-border bg-background px-2 text-xs text-foreground outline-none focus:border-ring"
+          />
           <button
             type="button"
-            data-testid="council-members-trigger"
-            className="inline-flex max-w-full items-center gap-1.5 rounded-md px-2 py-1 text-xs text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground"
+            onClick={() => void handleSavePreset()}
+            className="h-7 rounded-md bg-foreground/[0.1] px-2.5 text-xs font-medium text-foreground hover:bg-foreground/[0.16]"
           >
-            <Users className="size-3.5 shrink-0" />
-            <span className="truncate font-medium text-foreground/90">
-              {activePreset ? `${activePreset.name}:` : "Council:"}
-            </span>
-            <span className="truncate">{summary}</span>
-            <ChevronDown className="size-3 shrink-0 opacity-70" />
+            Save preset
           </button>
-        </PopoverTrigger>
-        <PopoverContent align="start" sideOffset={6} className="w-[460px] max-w-[calc(100vw-2rem)] space-y-3 p-3">
-          <div className="flex flex-wrap items-center gap-1.5">
-            {presets.map((preset) => {
-              const active = preset.id === selectedPresetId;
-              return (
-                <button
-                  key={preset.id}
-                  type="button"
-                  onClick={() => {
-                    onSelectPreset(preset);
-                    setPresetName(preset.name);
-                  }}
-                  className={`rounded-full px-2.5 py-0.5 text-[11px] font-medium transition-colors ${
-                    active
-                      ? "bg-foreground text-background"
-                      : "bg-foreground/[0.07] text-muted-foreground hover:bg-foreground/[0.12] hover:text-foreground"
-                  }`}
-                >
-                  {preset.name}
-                </button>
-              );
-            })}
-          </div>
-          <MemberSpecEditor members={members} providers={providers} onChange={onChangeMembers} />
-          <div className="flex items-center gap-2 border-t border-border/60 pt-2">
-            <input
-              type="text"
-              value={presetName}
-              onChange={(e) => setPresetName(e.target.value)}
-              placeholder="Save as preset name…"
-              className="h-7 flex-1 rounded-md border border-border bg-background px-2 text-xs text-foreground outline-none focus:border-ring"
-            />
-            <button
-              type="button"
-              onClick={() => void handleSavePreset()}
-              className="h-7 rounded-md bg-foreground/[0.1] px-2.5 text-xs font-medium text-foreground hover:bg-foreground/[0.16]"
-            >
-              Save preset
-            </button>
-          </div>
-        </PopoverContent>
-      </Popover>
-      <span className="px-1 text-[11px] opacity-70">
-        {members.length} member{members.length === 1 ? "" : "s"} reply in parallel
-      </span>
-    </div>
+        </div>
+      </PopoverContent>
+    </Popover>
   );
 }
 

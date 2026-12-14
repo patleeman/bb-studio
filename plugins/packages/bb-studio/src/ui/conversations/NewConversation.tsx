@@ -170,7 +170,7 @@ export function NewConversationPage({ botId, projectId }: { botId: string; proje
       {glass ? <StudioBar slotOnly><span hidden /></StudioBar> : <PageBar title="New" detail={botView?.name ?? "Threads"} />}
       <div className="min-h-0 flex-1 overflow-y-auto">
         <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col justify-center gap-3 px-4 pt-12 pb-[16vh]">
-          <div className="flex justify-center">
+          <div className="flex flex-wrap items-center justify-center gap-2">
             <div role="tablist" aria-label="Conversation mode" className="inline-flex items-center gap-0.5 rounded-full border border-border/70 bg-card/60 p-0.5 text-xs">
               <button
                 type="button"
@@ -199,34 +199,32 @@ export function NewConversationPage({ botId, projectId }: { botId: string; proje
                 Council
               </button>
             </div>
+            {mode === "council" ? (
+              <NewCouncilMembersBar
+                presets={councilPresets}
+                providers={councilProviders}
+                selectedPresetId={selectedPresetId}
+                members={councilMembers}
+                onSelectPreset={selectCouncilPreset}
+                onChangeMembers={setCouncilMembers}
+                onRefreshPresets={() => councilPresetsLive.refresh()}
+              />
+            ) : null}
           </div>
           {view.error && !view.data && !!bot ? <p role="alert" className="text-sm text-destructive">{view.error}</p> : null}
           {error ? <p role="alert" className="text-xs text-destructive">{error}</p> : null}
           {missing ? <p className="text-sm text-muted-foreground">No Bot</p> : (
-            <>
-              <NewThreadComposer
-                key={`${bot ?? "none"}:${selectedProjectId ?? ""}`}
-                className="studio-conversation-composer"
-                layout="document"
-                draftKey={`studio-bot-new:${bot ?? "none"}`}
-                focusRequest={focus}
-                placeholder={mode === "council" ? "Ask the council anything…" : "Ask anything…"}
-                {...(selectedProjectId ? { defaultProjectId: selectedProjectId } : {})}
-                {...(preset ? { defaultProviderId: preset.providerId, defaultModel: preset.model, ...(preset.reasoningLevel ? { defaultReasoningLevel: preset.reasoningLevel } : {}) } : {})}
-                onSubmit={submit}
-              />
-              {mode === "council" ? (
-                <NewCouncilMembersBar
-                  presets={councilPresets}
-                  providers={councilProviders}
-                  selectedPresetId={selectedPresetId}
-                  members={councilMembers}
-                  onSelectPreset={selectCouncilPreset}
-                  onChangeMembers={setCouncilMembers}
-                  onRefreshPresets={() => councilPresetsLive.refresh()}
-                />
-              ) : null}
-            </>
+            <NewThreadComposer
+              key={`${bot ?? "none"}:${selectedProjectId ?? ""}`}
+              className="studio-conversation-composer"
+              layout="document"
+              draftKey={`studio-bot-new:${bot ?? "none"}`}
+              focusRequest={focus}
+              placeholder={mode === "council" ? "Ask the council anything…" : "Ask anything…"}
+              {...(selectedProjectId ? { defaultProjectId: selectedProjectId } : {})}
+              {...(preset ? { defaultProviderId: preset.providerId, defaultModel: preset.model, ...(preset.reasoningLevel ? { defaultReasoningLevel: preset.reasoningLevel } : {}) } : {})}
+              onSubmit={submit}
+            />
           )}
         </div>
       </div>

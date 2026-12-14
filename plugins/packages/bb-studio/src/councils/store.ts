@@ -1,6 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type Database from "better-sqlite3";
-import type { CouncilMemberSpec, CouncilPreset } from "./contract";
+import type { CouncilMemberSpec, CouncilPreset, CouncilSynthesis } from "./contract";
 
 export interface StoredCouncil {
   id: string;
@@ -106,8 +106,20 @@ export class CouncilStore {
         created_at INTEGER NOT NULL,
         updated_at INTEGER NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS council_syntheses (
+        id TEXT PRIMARY KEY,
+        council_id TEXT NOT NULL,
+        round_key TEXT NOT NULL,
+        status TEXT NOT NULL,
+        content TEXT,
+        thread_id TEXT,
+        created_at INTEGER NOT NULL,
+        updated_at INTEGER NOT NULL
+      );
       CREATE INDEX IF NOT EXISTS idx_council_members_council ON council_members(council_id, position);
       CREATE INDEX IF NOT EXISTS idx_council_members_thread ON council_members(thread_id);
+      CREATE INDEX IF NOT EXISTS idx_council_syntheses_council ON council_syntheses(council_id, created_at);
+      CREATE INDEX IF NOT EXISTS idx_council_syntheses_thread ON council_syntheses(thread_id);
     `);
   }
 
@@ -311,14 +323,104 @@ export class CouncilStore {
 
   deleteCouncil(councilId: string): StoredCouncilMember[] {
     const members = this.listMembers(councilId);
+    this.db.prepare("DELETE FROM council_syntheses WHERE council_id = ?").run(councilId);
     this.db.prepare("DELETE FROM council_members WHERE council_id = ?").run(councilId);
     this.db.prepare("DELETE FROM councils WHERE id = ?").run(councilId);
     return members;
   }
 
+  councilIdForThread(threadId: string): string | null {
+    const row = this.db
+      .prepare("SELECT council_id FROM council_members WHERE thread_id = ? LIMIT 1")
+      .get(threadId) as { council_id: string } | undefined;
+    return row?.council_id ?? null;
+  }
+
   isCouncilThread(threadId: string): boolean {
-    const row = this.db.prepare("SELECT 1 FROM council_members WHERE thread_id = ? LIMIT 1").get(threadId);
-    return !!row;
+    if (this.councilIdForThread(threadId)) return true;
+    const synth = this.db.prepare("SELECT 1 FROM council_syntheses WHERE thread_id = ? LIMIT 1").get(threadId);
+    return !!synth;
+  }
+
+  listSyntheses(councilId: string): CouncilSynthesis[] {
+    const rows = this.db
+      .prepare("SELECT * FROM council_syntheses WHERE council_id = ? ORDER BY created_at ASC")
+      .all(councilId) as Array<{
+        id: string;
+        council_id: string;
+        round_key: string;
+        status: string;
+        content: string | null;
+        thread_id: string | null;
+        created_at: number;
+        updated_at: number;
+      }>;
+    return rows.map((row) => ({
+      id: row.id,
+      councilId: row.council_id,
+      roundKey: row.round_key,
+      status: (row.status === "running" || row.status === "error" ? row.status : "ready") as CouncilSynthesis["status"],
+      content: row.content,
+      threadId: row.thread_id,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    }));
+  }
+
+  findSynthesisByRoundKey(councilId: string, roundKey: string): CouncilSynthesis | null {
+    return this.listSyntheses(councilId).find((s) => s.roundKey === roundKey) ?? null;
+  }
+
+  findSynthesisByThread(threadId: string): CouncilSynthesis | null {
+    const row = this.db
+      .prepare("SELECT * FROM council_syntheses WHERE thread_id = ? LIMIT 1")
+      .get(threadId) as
+      | {
+          id: string;
+          council_id: string;
+          round_key: string;
+          status: string;
+          content: string | null;
+          thread_id: string | null;
+          created_at: number;
+          updated_at: number;
+        }
+      | undefined;
+    if (!row) return null;
+    return {
+      id: row.id,
+      councilId: row.council_id,
+      roundKey: row.round_key,
+      status: (row.status === "running" || row.status === "error" ? row.status : "ready") as CouncilSynthesis["status"],
+      content: row.content,
+      threadId: row.thread_id,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
+  }
+
+  createSynthesis(input: { councilId: string; roundKey: string; threadId: string | null }): CouncilSynthesis {
+    const now = Date.now();
+    const id = makeId("csyn");
+    this.db
+      .prepare(
+        "INSERT INTO council_syntheses (id, council_id, round_key, status, content, thread_id, created_at, updated_at) VALUES (?, ?, ?, 'running', NULL, ?, ?, ?)",
+      )
+      .run(id, input.councilId, input.roundKey, input.threadId, now, now);
+    return this.listSyntheses(input.councilId).find((s) => s.id === id)!;
+  }
+
+  updateSynthesis(id: string, patch: { status?: CouncilSynthesis["status"]; content?: string | null; threadId?: string | null }): void {
+    const now = Date.now();
+    if (patch.status !== undefined) {
+      this.db.prepare("UPDATE council_syntheses SET status = ?, updated_at = ? WHERE id = ?").run(patch.status, now, id);
+    }
+    if (patch.content !== undefined) {
+      this.db.prepare("UPDATE council_syntheses SET content = ?, updated_at = ? WHERE id = ?").run(patch.content, now, id);
+    }
+    if (patch.threadId !== undefined) {
+      this.db.prepare("UPDATE council_syntheses SET thread_id = ?, updated_at = ? WHERE id = ?").run(patch.threadId, now, id);
+    }
   }
 
   private decodePreset(row: StoredPreset): CouncilPreset {

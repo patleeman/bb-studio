@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import type Database from "better-sqlite3";
@@ -269,6 +270,7 @@ export function setupCouncils({ bb, db }: SetupCouncilsDeps): { store: CouncilSt
       createdAt: council.created_at,
       updatedAt: council.updated_at,
       members: states,
+      syntheses: store.listSyntheses(council.id),
     };
   };
 
@@ -552,15 +554,144 @@ export function setupCouncils({ bb, db }: SetupCouncilsDeps): { store: CouncilSt
     return buildDetail(store.getCouncil(council.id)!);
   };
 
-  // Push realtime updates when any council member thread changes state.
+  const synthesizeCouncil = async (councilId: string, force = false): Promise<CouncilDetail> => {
+    const council = store.getCouncil(councilId);
+    if (!council) throw new Error(`Council "${councilId}" not found.`);
+    const members = store.listMembers(council.id);
+    const states = await Promise.all(members.map((m) => readMemberLiveState(bb, m)));
+    const replied = states.filter((s) => s.latestText && s.latestText.trim().length > 0);
+    if (replied.length < (force ? 1 : 2)) {
+      return buildDetail(council);
+    }
+
+    const roundKey = createHash("sha1")
+      .update(replied.map((s) => `${s.id}:${s.latestText}`).join("\n---\n"))
+      .digest("hex")
+      .slice(0, 16);
+
+    const existing = store.findSynthesisByRoundKey(council.id, roundKey);
+    if (!force && existing && existing.status !== "error") {
+      return buildDetail(council);
+    }
+
+    const synthRecord = store.createSynthesis({ councilId: council.id, roundKey, threadId: null });
+    publishChanged();
+
+    const sections = replied.map((m) => {
+      const text = m.latestText!.trim();
+      const clipped = text.length > 5000 ? `${text.slice(0, 5000)}\n…[truncated]` : text;
+      return `### ${m.name} (${m.model || m.providerId})\n${clipped}`;
+    });
+
+    const synthPrompt = [
+      `Synthesize this council discussion on: "${council.title}"`,
+      "",
+      ...sections,
+      "",
+      "Write a tight, scannable synthesis in Markdown using ONLY these 3 bullet points (total under 120 words, direct and concrete, no preamble or filler):",
+      "- **Consensus:** Where the council agrees (1–2 sentences).",
+      "- **Key tension:** Where they disagree or highlight distinct risks (1–2 sentences).",
+      "- **Recommendation:** The sharpest bottom-line call (1–2 sentences).",
+    ].join("\n");
+
+    const preferredMember =
+      members.find((m) => m.provider_id === "antigravity") ?? members[0]!;
+    const projectId = await resolveLocalProjectId(bb, council.project_id);
+
+    try {
+      const spawned = (await bb.sdk.threads.spawn({
+        projectId,
+        title: `Synthesis — ${council.title}`,
+        providerId: preferredMember.provider_id,
+        ...(preferredMember.model ? { model: preferredMember.model } : {}),
+        visibility: "hidden",
+        environment: { type: "project-default" },
+        executionInputSources: {
+          providerId: "explicit",
+          ...(preferredMember.model ? { model: "explicit" } : {}),
+        },
+        pluginMetadata: {
+          councilId: council.id,
+          councilSynthesisId: synthRecord.id,
+        },
+        input: [{ type: "text", text: synthPrompt, mentions: [] }],
+      } as never)) as { thread?: { id?: string }; id?: string };
+      const synthThreadId = spawned.thread?.id ?? spawned.id ?? null;
+      if (synthThreadId) {
+        store.updateSynthesis(synthRecord.id, { threadId: synthThreadId });
+      } else {
+        store.updateSynthesis(synthRecord.id, { status: "error", content: "Failed to start synthesis thread." });
+      }
+    } catch (error) {
+      store.updateSynthesis(synthRecord.id, {
+        status: "error",
+        content: error instanceof Error ? error.message : String(error),
+      });
+    }
+
+    publishChanged();
+    return buildDetail(store.getCouncil(council.id)!);
+  };
+
+  // Push realtime updates when any council member or synthesis thread changes state.
+  const handleThreadIdle = async (event: { thread?: { id?: string }; lastAssistantText?: string | null }) => {
+    const threadId = event.thread?.id;
+    if (!threadId) return;
+
+    // Check if this is a synthesis thread finishing.
+    const synth = store.findSynthesisByThread(threadId);
+    if (synth) {
+      const out = await bb.sdk.threads.output({ threadId }).catch(() => null);
+      const outObj = out as { output?: string | null; text?: string | null } | null;
+      const text = (event.lastAssistantText ?? outObj?.output ?? outObj?.text ?? "").trim();
+      store.updateSynthesis(synth.id, {
+        status: text ? "ready" : "error",
+        content: text || "Synthesis returned empty output.",
+      });
+      publishChanged();
+      return;
+    }
+
+    // Check if this is a council member thread finishing — auto-synthesize once all members are idle.
+    const councilId = store.councilIdForThread(threadId);
+    if (!councilId) return;
+    publishChanged();
+    try {
+      const council = store.getCouncil(councilId);
+      if (!council || council.archived_at) return;
+      const members = store.listMembers(councilId);
+      if (members.length < 2) return;
+      const states = await Promise.all(members.map((m) => readMemberLiveState(bb, m)));
+      const anyRunning = states.some((s) => s.status === "running" || s.status === "needs_input");
+      const repliedCount = states.filter((s) => s.latestText && s.latestText.trim().length > 0).length;
+      if (!anyRunning && repliedCount >= 2) {
+        await synthesizeCouncil(councilId, false);
+      }
+    } catch {
+      // ignore background auto-synthesis errors
+    }
+  };
+
+  const handleThreadFailed = (event: { thread?: { id?: string }; error?: string }) => {
+    const threadId = event.thread?.id;
+    if (!threadId) return;
+    const synth = store.findSynthesisByThread(threadId);
+    if (synth) {
+      store.updateSynthesis(synth.id, { status: "error", content: event.error || "Synthesis failed." });
+      publishChanged();
+      return;
+    }
+    if (store.isCouncilThread(threadId)) publishChanged();
+  };
+
   const notifyIfCouncilThread = (event: { thread?: { id?: string } }) => {
     const threadId = event.thread?.id;
     if (threadId && store.isCouncilThread(threadId)) {
       publishChanged();
     }
   };
-  bb.events.on("thread.idle", notifyIfCouncilThread);
-  bb.events.on("thread.failed", notifyIfCouncilThread);
+  bb.events.on("thread.idle", (event) => void handleThreadIdle(event as never));
+  bb.events.on("thread.failed", handleThreadFailed as never);
   bb.events.on("thread.active", notifyIfCouncilThread);
   bb.events.on("interaction.pending", notifyIfCouncilThread);
 
@@ -598,6 +729,9 @@ export function setupCouncils({ bb, db }: SetupCouncilsDeps): { store: CouncilSt
     }),
     "councils.crossCheck": async (input) => ({
       council: await runCrossCheck(input),
+    }),
+    "councils.synthesize": async (input) => ({
+      council: await synthesizeCouncil(input.councilId, Boolean(input.force)),
     }),
     "councils.memberAdd": async (input) => ({
       council: await addMember(input),
