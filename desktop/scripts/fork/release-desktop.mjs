@@ -552,8 +552,8 @@ function bundleStudioPlugins(dir) {
 const REQUIRED_RUNTIME_PATHS = [
   "app/dist/index.html",
   "dist/bb-app.js",
-  "server/dist/builtin-plugins/studio/dist/server.js",
-  "server/dist/builtin-plugins/studio/dist/app.js",
+  "server/dist/builtin-plugins/bb-studio/dist/server.js",
+  "server/dist/builtin-plugins/bb-studio/dist/app.js",
 ];
 
 function missingRuntimePaths(bbAppRoot) {
