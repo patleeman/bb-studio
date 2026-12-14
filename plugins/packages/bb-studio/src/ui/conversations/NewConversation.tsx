@@ -23,7 +23,7 @@
 // main view draws no page card (START_PAGE_CSS), so the composer's own glass
 // card is alone on the scene.
 import { experimental_NewThreadComposer as NewThreadComposer, useBbNavigate, type NewThreadRequest } from "@get-bb/plugin-sdk/app";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { StudioBar } from "../../kit/app/index";
 import { PageBar } from "../page-bar";
 import { errorMessage } from "../../kit/format";
@@ -33,6 +33,10 @@ import { BACKING_SELECTORS } from "../../theme/tokens";
 import { useCall, useLive } from "../live";
 import { isSingleThreadBot } from "../../bot/single-thread";
 import { setNewPageBotPicker, useNewRequest } from "./new-page";
+
+const NewCouncilComposer = lazy(() =>
+  import("../../councils/ui/CouncilView").then((mod) => ({ default: mod.NewCouncilComposer })),
+);
 
 export const START_PAGE_ATTRIBUTE = "data-studio-start-page";
 export const START_PAGE_CSS = `${BACKING_SELECTORS.pages}:has([${START_PAGE_ATTRIBUTE}]) { background: none; -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: none; }`;
@@ -54,6 +58,7 @@ export function NewConversationPage({ botId, projectId }: { botId: string; proje
   const asked = useNewRequest();
   // Default to an unencumbered thread in Threads (null) unless a Bot's + button explicitly pre-selected one.
   const [selectedBot, setSelectedBot] = useState<string | null>(asked.botId ?? null);
+  const [mode, setMode] = useState<"thread" | "council">("thread");
   const [focus, setFocus] = useState(1);
   const pageRef = useRef<HTMLDivElement>(null);
   const spaces = useLive("bot_spaces", {}, { pollMs: 120_000 });
@@ -71,6 +76,7 @@ export function NewConversationPage({ botId, projectId }: { botId: string; proje
   }, []);
   useEffect(() => {
     setSelectedBot(asked.botId ?? null);
+    if (asked.botId) setMode("thread");
   }, [asked.n, asked.botId]);
   useEffect(() => settleFocus(), [asked.n, settleFocus]);
   const singleThreadIds = useMemo(() => new Set(bots.filter((each) => isSingleThreadBot(each)).map((each) => each.id)), [bots]);
@@ -125,21 +131,59 @@ export function NewConversationPage({ botId, projectId }: { botId: string; proje
       <style>{START_PAGE_CSS}</style>
       {glass ? <StudioBar slotOnly><span hidden /></StudioBar> : <PageBar title="New" detail={botView?.name ?? "Threads"} />}
       <div className="min-h-0 flex-1 overflow-y-auto">
-        <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col justify-center gap-2 px-4 pt-12 pb-[16vh]">
-          {view.error && !view.data && !!bot ? <p role="alert" className="text-sm text-destructive">{view.error}</p> : null}
-          {error ? <p role="alert" className="text-xs text-destructive">{error}</p> : null}
-          {missing ? <p className="text-sm text-muted-foreground">No Bot</p> : (
-            <NewThreadComposer
-              key={`${bot ?? "none"}:${selectedProjectId ?? ""}`}
-              className="studio-conversation-composer"
-              layout="document"
-              draftKey={`studio-bot-new:${bot ?? "none"}`}
-              focusRequest={focus}
-              placeholder="Ask anything…"
-              {...(selectedProjectId ? { defaultProjectId: selectedProjectId } : {})}
-              {...(preset ? { defaultProviderId: preset.providerId, defaultModel: preset.model, ...(preset.reasoningLevel ? { defaultReasoningLevel: preset.reasoningLevel } : {}) } : {})}
-              onSubmit={submit}
-            />
+        <div className="mx-auto flex min-h-full w-full max-w-3xl flex-col justify-center gap-3 px-4 pt-12 pb-[16vh]">
+          <div className="flex justify-center">
+            <div role="tablist" aria-label="Conversation mode" className="inline-flex items-center gap-0.5 rounded-full border border-border/70 bg-card/60 p-0.5 text-xs">
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === "thread"}
+                onClick={() => setMode("thread")}
+                className={`rounded-full px-3 py-1 font-medium transition-colors ${
+                  mode === "thread"
+                    ? "bg-foreground text-background"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                Thread
+              </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={mode === "council"}
+                onClick={() => setMode("council")}
+                className={`rounded-full px-3 py-1 font-medium transition-colors ${
+                  mode === "council"
+                    ? "bg-foreground text-background"
+                    : "text-muted-foreground hover:text-foreground"
+                }`}
+              >
+                Council
+              </button>
+            </div>
+          </div>
+          {mode === "council" ? (
+            <Suspense fallback={null}>
+              <NewCouncilComposer embedded />
+            </Suspense>
+          ) : (
+            <>
+              {view.error && !view.data && !!bot ? <p role="alert" className="text-sm text-destructive">{view.error}</p> : null}
+              {error ? <p role="alert" className="text-xs text-destructive">{error}</p> : null}
+              {missing ? <p className="text-sm text-muted-foreground">No Bot</p> : (
+                <NewThreadComposer
+                  key={`${bot ?? "none"}:${selectedProjectId ?? ""}`}
+                  className="studio-conversation-composer"
+                  layout="document"
+                  draftKey={`studio-bot-new:${bot ?? "none"}`}
+                  focusRequest={focus}
+                  placeholder="Ask anything…"
+                  {...(selectedProjectId ? { defaultProjectId: selectedProjectId } : {})}
+                  {...(preset ? { defaultProviderId: preset.providerId, defaultModel: preset.model, ...(preset.reasoningLevel ? { defaultReasoningLevel: preset.reasoningLevel } : {}) } : {})}
+                  onSubmit={submit}
+                />
+              )}
+            </>
           )}
         </div>
       </div>

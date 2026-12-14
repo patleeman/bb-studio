@@ -108,10 +108,6 @@ export function UnassignedThreadsSection({
     window.dispatchEvent(new PopStateEvent("popstate"));
   };
 
-  const openNewCouncil = () => {
-    openAppPath("/plugins/studio/studio/councils/new");
-  };
-
   const archiveCouncil = (councilId: string) => {
     void call("councils.archive", { councilId, archived: true }).then(
       () => councilsLive.refresh(),
@@ -372,17 +368,6 @@ export function UnassignedThreadsSection({
         data-studio-no-drag="all"
       >
         <span className="min-w-0 flex-1 truncate">Threads</span>
-        <Tooltip label="New council" side="top">
-          <button
-            type="button"
-            data-testid="unassigned-threads-new-council"
-            aria-label="New council"
-            onClick={openNewCouncil}
-            className="flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground opacity-70 outline-none hover:bg-state-hover hover:text-foreground hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            <Icon name="Users" className="size-3.5" />
-          </button>
-        </Tooltip>
         <Tooltip label="Archived threads" side="top">
           <button
             type="button"

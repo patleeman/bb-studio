@@ -20,11 +20,18 @@ function createFakeBb() {
         list: vi.fn(async () => ({ projects: [{ id: "proj_personal", sources: [] }] })),
       },
       providers: {
-        list: vi.fn(async () => ({
-          providers: [
-            { id: "codex", name: "Codex", models: ["gpt-6.3-astra"] },
-            { id: "antigravity", name: "Antigravity", models: ["claude-opus-5-5", "gemini-4-neon"] },
-          ],
+        list: vi.fn(async () => [
+          { id: "codex", name: "Codex", available: true },
+          { id: "antigravity", name: "Antigravity", available: true },
+          { id: "pi", name: "Pi", available: true },
+        ]),
+        models: vi.fn(async ({ providerId }: { providerId: string }) => ({
+          models:
+            providerId === "codex"
+              ? [{ model: "gpt-6.3-astra" }]
+              : providerId === "pi"
+                ? [{ model: "qwen4-local" }]
+                : [{ model: "claude-opus-5-5" }, { model: "gemini-4-neon" }],
         })),
       },
       threads: {

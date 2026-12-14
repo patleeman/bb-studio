@@ -156,47 +156,39 @@ async function resolveLocalProjectId(bb: BbPluginApi, explicitProjectId?: string
 }
 
 async function listProviders(bb: BbPluginApi): Promise<CouncilProviderOption[]> {
-  const merged = new Map<string, { id: string; name: string; models: Set<string> }>();
-  for (const fallback of FALLBACK_PROVIDERS) {
-    merged.set(fallback.id, {
-      id: fallback.id,
-      name: fallback.name,
-      models: new Set(fallback.models),
-    });
-  }
   try {
-    const sdkProviders = (bb.sdk as { providers?: { list?: () => Promise<unknown> } }).providers;
-    if (sdkProviders?.list) {
-      const raw = (await sdkProviders.list()) as {
-        providers?: Array<{
-          id?: string;
-          name?: string;
-          models?: Array<string | { id?: string; name?: string }>;
-        }>;
-      };
-      for (const item of raw.providers ?? []) {
-        if (!item.id) continue;
-        const entry = merged.get(item.id) ?? {
-          id: item.id,
-          name: item.name?.trim() || item.id,
-          models: new Set<string>(),
-        };
-        if (item.name?.trim()) entry.name = item.name.trim();
-        for (const model of item.models ?? []) {
-          const id = typeof model === "string" ? model : model?.id;
-          if (id?.trim()) entry.models.add(id.trim());
+    const listed = await bb.sdk.providers.list();
+    const providers = Array.isArray(listed) ? listed : [];
+    const available = providers.filter((p) => p.available !== false);
+    const results = await Promise.all(
+      available.map(async (provider) => {
+        const res = await bb.sdk.providers.models({ providerId: provider.id }).catch(() => null);
+        const rawModels = (
+          res as { models?: Array<{ id?: string; model?: string; displayName?: string }> } | null
+        )?.models ?? [];
+        const seen = new Set<string>();
+        const models: string[] = [];
+        for (const item of rawModels) {
+          const id = (item.model ?? item.id ?? "").trim();
+          if (id && !seen.has(id)) {
+            seen.add(id);
+            models.push(id);
+          }
         }
-        merged.set(item.id, entry);
-      }
-    }
+        return {
+          id: provider.id,
+          name: (provider as { displayName?: string; name?: string }).displayName?.trim() ||
+            (provider as { name?: string }).name?.trim() ||
+            provider.id,
+          models,
+        };
+      }),
+    );
+    if (results.length > 0) return results;
   } catch {
-    // Fall back to known defaults
+    // Fall back to defaults only if provider discovery fails completely
   }
-  return [...merged.values()].map((entry) => ({
-    id: entry.id,
-    name: entry.name,
-    models: [...entry.models],
-  }));
+  return FALLBACK_PROVIDERS;
 }
 
 async function readMemberLiveState(bb: BbPluginApi, member: StoredCouncilMember): Promise<CouncilMemberState> {

@@ -376,19 +376,31 @@ function MemberEditorList({ members, providers, onChange }: MemberEditorListProp
                   <option value={member.providerId}>{member.providerId}</option>
                 ) : null}
               </select>
-              <input
-                type="text"
-                list={`council-models-${member.providerId}`}
-                value={member.model ?? ""}
-                onChange={(e) => update(index, { model: e.target.value || null })}
-                placeholder="Model (default)"
-                className="h-7 min-w-[140px] flex-1 rounded-md border border-border bg-background px-2 text-xs text-foreground outline-none focus:border-ring"
-              />
-              <datalist id={`council-models-${member.providerId}`}>
-                {models.map((m) => (
-                  <option key={m} value={m} />
-                ))}
-              </datalist>
+              {models.length > 0 ? (
+                <select
+                  value={member.model ?? ""}
+                  onChange={(e) => update(index, { model: e.target.value || null })}
+                  className="h-7 min-w-[160px] flex-1 rounded-md border border-border bg-background px-2 text-xs text-foreground outline-none focus:border-ring"
+                >
+                  <option value="">Provider default</option>
+                  {member.model && !models.includes(member.model) ? (
+                    <option value={member.model}>{member.model}</option>
+                  ) : null}
+                  {models.map((m) => (
+                    <option key={m} value={m}>
+                      {m}
+                    </option>
+                  ))}
+                </select>
+              ) : (
+                <input
+                  type="text"
+                  value={member.model ?? ""}
+                  onChange={(e) => update(index, { model: e.target.value || null })}
+                  placeholder="Model (default)"
+                  className="h-7 min-w-[140px] flex-1 rounded-md border border-border bg-background px-2 text-xs text-foreground outline-none focus:border-ring"
+                />
+              )}
               {members.length > 1 ? (
                 <button
                   type="button"
@@ -424,13 +436,33 @@ function MemberEditorList({ members, providers, onChange }: MemberEditorListProp
   );
 }
 
+export function NewCouncilComposer({
+  embedded = false,
+}: {
+  embedded?: boolean;
+}) {
+  const presetsLive = useLive("councils.presets", {}, { pollMs: 60_000 });
+  const presets = presetsLive.data?.presets ?? [];
+  const providers = presetsLive.data?.providers ?? [];
+  return (
+    <NewCouncilView
+      presets={presets}
+      providers={providers}
+      embedded={embedded}
+      onRefreshPresets={() => presetsLive.refresh()}
+    />
+  );
+}
+
 function NewCouncilView({
   presets,
   providers,
+  embedded = false,
   onRefreshPresets,
 }: {
   presets: CouncilPreset[];
   providers: CouncilProviderOption[];
+  embedded?: boolean;
   onRefreshPresets: () => void;
 }) {
   const call = useCall();
@@ -500,17 +532,19 @@ function NewCouncilView({
   };
 
   return (
-    <div className="flex h-full min-h-0 flex-1 flex-col items-center justify-center px-6 py-8">
-      <div className="flex w-full max-w-2xl flex-col gap-5">
-        <div className="space-y-1 text-center">
-          <div className="mx-auto flex size-10 items-center justify-center rounded-xl bg-foreground/[0.06] text-foreground">
-            <Users className="size-5" />
+    <div className={embedded ? "flex w-full flex-col gap-4" : "flex h-full min-h-0 flex-1 flex-col items-center justify-center px-6 py-8"}>
+      <div className={embedded ? "flex w-full flex-col gap-4" : "flex w-full max-w-2xl flex-col gap-5"}>
+        {!embedded ? (
+          <div className="space-y-1 text-center">
+            <div className="mx-auto flex size-10 items-center justify-center rounded-xl bg-foreground/[0.06] text-foreground">
+              <Users className="size-5" />
+            </div>
+            <h1 className="text-lg font-semibold text-foreground">New Council</h1>
+            <p className="text-xs text-muted-foreground">
+              Ask multiple models in parallel, inspect their work side by side, and @mention or cross-check them anytime.
+            </p>
           </div>
-          <h1 className="text-lg font-semibold text-foreground">New Council</h1>
-          <p className="text-xs text-muted-foreground">
-            Ask multiple models in parallel, inspect their work side by side, and @mention or cross-check them anytime.
-          </p>
-        </div>
+        ) : null}
 
         {/* Preset pills + configure toggle */}
         <div className="flex flex-wrap items-center justify-center gap-1.5">
@@ -837,13 +871,34 @@ function ActiveCouncilView({
                     </option>
                   ))}
                 </select>
-                <input
-                  type="text"
-                  value={newMemberModel}
-                  onChange={(e) => setNewMemberModel(e.target.value)}
-                  placeholder="Model"
-                  className="h-7 flex-1 rounded-md border border-border bg-background px-2 text-xs text-foreground outline-none focus:border-ring"
-                />
+                {(() => {
+                  const activeModels = providers.find((p) => p.id === newMemberProvider)?.models ?? [];
+                  return activeModels.length > 0 ? (
+                    <select
+                      value={newMemberModel}
+                      onChange={(e) => setNewMemberModel(e.target.value)}
+                      className="h-7 min-w-0 flex-1 rounded-md border border-border bg-background px-2 text-xs text-foreground outline-none focus:border-ring"
+                    >
+                      <option value="">Provider default</option>
+                      {newMemberModel && !activeModels.includes(newMemberModel) ? (
+                        <option value={newMemberModel}>{newMemberModel}</option>
+                      ) : null}
+                      {activeModels.map((m) => (
+                        <option key={m} value={m}>
+                          {m}
+                        </option>
+                      ))}
+                    </select>
+                  ) : (
+                    <input
+                      type="text"
+                      value={newMemberModel}
+                      onChange={(e) => setNewMemberModel(e.target.value)}
+                      placeholder="Model (default)"
+                      className="h-7 flex-1 rounded-md border border-border bg-background px-2 text-xs text-foreground outline-none focus:border-ring"
+                    />
+                  );
+                })()}
               </div>
               <input
                 type="text"
