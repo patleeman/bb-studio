@@ -777,9 +777,9 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
    * aren't owned by any Bot, aren't runners/leads/reviewers/asks/helpers, sorted
    * newest first with parentThreadId for nesting.
    */
-  const unassignedThreads = async (limit?: number): Promise<{ threads: UnassignedThreadRow[]; multiHost: boolean }> => {
+  const unassignedThreads = async (limit?: number, archived = false): Promise<{ threads: UnassignedThreadRow[]; multiHost: boolean }> => {
     const cap = Math.min(Math.max(limit ?? 100, 1), 200);
-    const listed = await bb.sdk.threads.list({ archived: false, includeHidden: true, limit: cap, offset: 0 } as never).catch((error: unknown) => {
+    const listed = await bb.sdk.threads.list({ archived, includeHidden: true, limit: cap, offset: 0 } as never).catch((error: unknown) => {
       deps.log(`threads_unassigned list failed: ${error instanceof Error ? error.message : String(error)}`);
       return [];
     }) as (ThreadFacts & { deletedAt?: number | null; providerId?: string | null; model?: string | null; visibility?: string | null })[];
@@ -787,7 +787,8 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
     const mainIds = new Set(deps.bots().map((bot) => bot.threadId).filter((id): id is string => !!id));
     const kept: (ThreadFacts & { providerId?: string | null; model?: string | null })[] = [];
     for (const thread of listed) {
-      if (!thread?.id || thread.archivedAt || thread.deletedAt) continue;
+      if (!thread?.id || thread.deletedAt) continue;
+      if (archived ? !thread.archivedAt : !!thread.archivedAt) continue;
       if (thread.visibility === "hidden") continue;
       if (mainIds.has(thread.id)) continue;
       if (signals.runnerBot(thread.id) || signals.leadThreads.has(thread.id) || signals.internal.has(thread.id)) continue;
@@ -964,7 +965,7 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
       return { threadId: rec.threadId, botId: rec.botId, renamed };
     },
     bot_ask: (input: { text: string; to: { kind: "thread"; threadId: string } | { kind: "new"; botId: string | null } }) => ask(input),
-    threads_unassigned: (input: { limit?: number }) => unassignedThreads(input?.limit),
+    threads_unassigned: (input: { limit?: number; archived?: boolean }) => unassignedThreads(input?.limit, input?.archived === true),
     thread_assign_bot: (input: { threadId: string; botId: string | null }) => assignBot(input),
     thread_reparent: (input: { threadId: string; parentThreadId: string | null }) => reparentThread(input),
   };

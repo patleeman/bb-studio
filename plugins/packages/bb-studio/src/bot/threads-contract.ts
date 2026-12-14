@@ -341,7 +341,7 @@ export const botThreadsSchemas = {
   bot_library: { input: z.object({ botId: botId.optional() }), output: z.object({ botId: z.string().nullable(), items: z.array(libraryItem) }) },
   /** Unencumbered threads (no Bot assigned), newest first, with parentThreadId for nesting. */
   threads_unassigned: {
-    input: z.object({ limit: z.number().int().min(1).max(200).optional() }),
+    input: z.object({ limit: z.number().int().min(1).max(200).optional(), archived: z.boolean().optional() }),
     output: z.object({ threads: z.array(unassignedThread), multiHost: z.boolean().optional() }),
   },
   /** Assign or move a thread to a Bot, or pass botId: null to detach it back to Threads. */
