@@ -140,6 +140,7 @@ const run = (cwd, command, argv, options = {}) => {
     cwd,
     encoding: "utf8",
     env: options.env ?? childEnv(),
+    maxBuffer: 32 * 1024 * 1024,
     stdio: options.capture ? ["ignore", "pipe", "pipe"] : "inherit",
   });
   if (result.status !== 0 && !options.allowFailure) {
@@ -513,6 +514,7 @@ function build(dir, version) {
   run(desktop, "pnpm", ["run", "prepare-runtime"]);
   run(desktop, "pnpm", ["run", "build"]);
   bundleStudioPlugins(dir);
+  ensureRuntimeArtifacts(dir);
   rmSync(join(desktop, "release"), { recursive: true, force: true });
   run(desktop, process.execPath, [
     "scripts/run-electron-builder.mjs",
@@ -546,6 +548,38 @@ function bundleStudioPlugins(dir) {
     join(dir, "packages", "bb-app", "server", "dist", "builtin-plugins"),
   ]);
   console.log(`  bundled Studio from origin/main ${target.slice(0, 10)}`);
+}
+
+const REQUIRED_RUNTIME_PATHS = [
+  "app/dist/index.html",
+  "dist/bb-app.js",
+  "server/dist/builtin-plugins/bb-studio/dist/server.js",
+  "server/dist/builtin-plugins/bb-studio/dist/app.js",
+];
+
+function missingRuntimePaths(bbAppRoot) {
+  return REQUIRED_RUNTIME_PATHS.filter((rel) => {
+    const full = join(bbAppRoot, rel);
+    return !existsSync(full) || statSync(full).size === 0;
+  });
+}
+
+function ensureRuntimeArtifacts(dir) {
+  const bbAppRoot = join(dir, "packages", "bb-app");
+  let missing = missingRuntimePaths(bbAppRoot);
+  if (missing.includes("app/dist/index.html") || missing.includes("dist/bb-app.js")) {
+    console.warn(`  bb-app runtime missing (${missing.join(", ")}); rebuilding @bb/app and bb-app with --force`);
+    run(dir, "pnpm", ["exec", "turbo", "run", "build", "--filter=@bb/app", "--filter=bb-app", "--force", "--output-logs=new-only"]);
+    bundleStudioPlugins(dir);
+    missing = missingRuntimePaths(bbAppRoot);
+  }
+  if (missing.length > 0) {
+    fail(`bb-app runtime is missing required files before electron-builder: ${missing.join(", ")}`);
+  }
+  const html = readFileSync(join(bbAppRoot, "app/dist/index.html"), "utf8");
+  if (!/<html[\s>]/i.test(html)) {
+    fail("packages/bb-app/app/dist/index.html does not look like valid HTML");
+  }
 }
 
 function releaseFiles(desktop, version) {
@@ -584,7 +618,21 @@ function verifyApp(files, version) {
     if (!updateConfig.includes(line)) fail(`app-update.yml lacks "${line}"`);
   }
   console.log(`  BB Studio.app is ${version}, ${bundleId}, feed github ${feed.owner}/${feed.repo}`);
+  verifyRuntimeArtifactsInApp(files.app);
   verifyPrivacy(files.app);
+}
+
+function verifyRuntimeArtifactsInApp(app) {
+  const bbAppRoot = join(app, "Contents/Resources/app.asar.unpacked/node_modules/bb-app");
+  const missing = missingRuntimePaths(bbAppRoot);
+  if (missing.length > 0) {
+    fail(`packaged BB Studio.app is missing unpacked bb-app files: ${missing.join(", ")}`);
+  }
+  const html = readFileSync(join(bbAppRoot, "app/dist/index.html"), "utf8");
+  if (!/<html[\s>]/i.test(html)) {
+    fail("packaged BB Studio.app app/dist/index.html is invalid");
+  }
+  console.log("  packaged bb-app runtime (including app/dist/index.html and studio plugin) verified");
 }
 
 function verifyPrivacy(app) {
@@ -668,6 +716,20 @@ function sign(files, version) {
     files.app,
     files.zip,
   ]);
+  verifyZipArtifacts(files.zip);
+}
+
+function verifyZipArtifacts(zipPath) {
+  const listing = run(dirname(zipPath), "unzip", ["-Z1", zipPath], { capture: true }).stdout;
+  const entries = new Set(listing.split(/\r?\n/));
+  const required = REQUIRED_RUNTIME_PATHS.map(
+    (rel) => `BB Studio.app/Contents/Resources/app.asar.unpacked/node_modules/bb-app/${rel}`,
+  );
+  const missing = required.filter((entry) => !entries.has(entry));
+  if (missing.length > 0) {
+    fail(`release zip ${basename(zipPath)} is missing required entries: ${missing.join(", ")}`);
+  }
+  console.log(`  verified ${basename(zipPath)} contains bb-app/app/dist/index.html and studio plugin`);
 }
 
 async function feed(files, version) {
