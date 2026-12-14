@@ -17,7 +17,7 @@ function createFakeBb() {
   const bb = {
     sdk: {
       projects: {
-        list: vi.fn(async () => ({ projects: [{ id: "proj_personal", sources: [] }] })),
+        list: vi.fn(async () => [{ id: "proj_personal", kind: "personal", sources: [] }]),
       },
       providers: {
         list: vi.fn(async () => [
@@ -48,13 +48,15 @@ function createFakeBb() {
           return { ok: true };
         }),
         get: vi.fn(async ({ threadId }: { threadId: string }) => ({
-          thread: { id: threadId, status: statuses.get(threadId) ?? "idle", updatedAt: Date.now() },
+          id: threadId,
+          status: statuses.get(threadId) ?? "idle",
+          updatedAt: Date.now(),
         })),
         output: vi.fn(async ({ threadId }: { threadId: string }) => ({
-          text: outputs.get(threadId) ?? "",
+          output: outputs.get(threadId) ?? "",
         })),
         interactions: {
-          list: vi.fn(async () => ({ interactions: [] })),
+          list: vi.fn(async () => []),
         },
         archive: vi.fn(async ({ threadId }: { threadId: string }) => {
           archived.push(threadId);

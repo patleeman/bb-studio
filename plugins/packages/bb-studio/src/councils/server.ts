@@ -133,26 +133,22 @@ function buildCrossCheckPrompt(
   return lines.join("\n");
 }
 
-async function resolveLocalProjectId(bb: BbPluginApi, explicitProjectId?: string | null): Promise<string | null> {
+async function resolveLocalProjectId(bb: BbPluginApi, explicitProjectId?: string | null): Promise<string> {
   if (explicitProjectId?.trim()) return explicitProjectId.trim();
   try {
-    const listed = (await bb.sdk.projects.list()) as {
-      projects?: Array<{ id: string; sources?: Array<{ path?: string | null }> }>;
-    };
-    const projects = listed.projects ?? [];
-    const personal = projects.find((p) => p.id === "proj_personal");
-    if (personal) {
-      const sources = personal.sources ?? [];
-      if (sources.length === 0 || sources.some((s) => s.path && existsSync(s.path))) {
-        return personal.id;
-      }
-    }
+    const raw = await bb.sdk.projects.list({ includePersonal: true } as never);
+    const projects = Array.isArray(raw)
+      ? (raw as Array<{ id: string; kind?: string; sources?: Array<{ path?: string | null }> }>)
+      : ((raw as { projects?: Array<{ id: string; kind?: string; sources?: Array<{ path?: string | null }> }> })?.projects ?? []);
+    const personal = projects.find((p) => p.kind === "personal" || p.id === "proj_personal");
+    if (personal) return personal.id;
     const local = projects.find((p) => (p.sources ?? []).some((s) => s.path && existsSync(s.path)));
     if (local) return local.id;
-    return projects[0]?.id ?? null;
+    if (projects[0]?.id) return projects[0].id;
   } catch {
-    return null;
+    // fall through
   }
+  return "proj_personal";
 }
 
 async function listProviders(bb: BbPluginApi): Promise<CouncilProviderOption[]> {
@@ -217,13 +213,15 @@ async function readMemberLiveState(bb: BbPluginApi, member: StoredCouncilMember)
     bb.sdk.threads.interactions.list({ threadId }).catch(() => null),
   ]);
 
-  const thread = (threadRes as { thread?: { status?: string; updatedAt?: number } } | null)?.thread;
-  const output = outputRes as { text?: string | null; lastAssistantText?: string | null } | null;
-  const interactions = (
-    interactionsRes as { interactions?: Array<{ status?: string | null }> } | null
-  )?.interactions ?? [];
-  const pendingCount = interactions.filter((item) => !item.status || item.status === "pending").length;
-  const latestText = (output?.text ?? output?.lastAssistantText ?? null) || null;
+  const thread =
+    (threadRes as { thread?: { status?: string; updatedAt?: number } } | null)?.thread ??
+    (threadRes as { status?: string; updatedAt?: number } | null);
+  const outputObj = outputRes as { output?: string | null; text?: string | null; lastAssistantText?: string | null } | null;
+  const interactions = Array.isArray(interactionsRes)
+    ? (interactionsRes as Array<{ status?: string | null }>)
+    : ((interactionsRes as { interactions?: Array<{ status?: string | null }> } | null)?.interactions ?? []);
+  const pendingCount = interactions.filter((item) => !item.status || item.status === "pending" || item.status === "resolving").length;
+  const latestText = (outputObj?.output ?? outputObj?.text ?? outputObj?.lastAssistantText ?? null) || null;
 
   return {
     id: member.id,
