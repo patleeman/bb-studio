@@ -10,10 +10,11 @@ import type { authContract } from "../auth/contract";
 import type { accountsContract } from "../accounts/contract";
 import type { reactionsRpcContract } from "../reactions/contract";
 import type { needsYouClientContract } from "../needs-you/contract";
+import type { councilsContract } from "../councils/contract";
 import { useRealtime, useRealtimeConnectionState, useRpc, type PluginRpcCallArgs, type PluginRpcResult } from "@get-bb/plugin-sdk/app";
 import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 
-type Contract = typeof rpcContract & typeof scheduledContract & typeof workContract & typeof tasksContract & typeof authContract & typeof accountsContract & typeof needsYouClientContract & typeof reactionsRpcContract;
+type Contract = typeof rpcContract & typeof scheduledContract & typeof workContract & typeof tasksContract & typeof authContract & typeof accountsContract & typeof needsYouClientContract & typeof reactionsRpcContract & typeof councilsContract;
 export type Method = keyof Contract;
 export type RpcInput<M extends Method> = PluginRpcCallArgs<Contract[M]>[0];
 type Call = <M extends Method>(method: M, input: RpcInput<M>) => Promise<PluginRpcResult<Contract[M]>>;

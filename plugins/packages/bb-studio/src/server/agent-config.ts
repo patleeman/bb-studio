@@ -5,6 +5,7 @@ import { AREA_TOOLS } from "../areas/register";
 import { ARTIFACT_TOOLS } from "../artifacts/server";
 import type { Bots } from "../bot/bot";
 import { BOT_TELL_TOOLS } from "../bot/tell-tools";
+import { COUNCIL_TOOLS } from "../councils/server";
 import { DATASET_REVIEW_TOOLS } from "../dataset-review/shared";
 import type { SideThreads } from "../bot/side-threads";
 import { conversationInstructions } from "../bot/threads";
@@ -244,7 +245,7 @@ export async function setupAgentConfig({
   const conversationTools = (off: ReadonlySet<string>): string[] => {
     const kindTools = BUILTIN_KINDS.filter((each) => !off.has(each.kind)).flatMap((each) => [...(KIND_TOOLS[each.kind] ?? [])]);
     const apps = ITEM_TYPES.some((each) => each.family === "app" && !off.has(each.kind)) ? APP_TOOLS : [];
-    return [...kindTools, ...apps, ...CODE_TOOLS, ...WORKBENCH_TOOLS, ...BOT_TOOLS, ...BOT_TELL_TOOLS, ...DATASET_REVIEW_TOOLS, ...AREA_TOOLS, ...FLUID_THREAD_TOOLS, ...MESSAGE_REACTION_TOOLS, ...IMAGE_GEN_TOOLS, ...BOT_OWN_TOOLS, ...CONVERSATION_TOOLS, ...THEME_TOOLS, ...PRESENCE_TOOLS];
+    return [...kindTools, ...apps, ...CODE_TOOLS, ...WORKBENCH_TOOLS, ...BOT_TOOLS, ...BOT_TELL_TOOLS, ...COUNCIL_TOOLS, ...DATASET_REVIEW_TOOLS, ...AREA_TOOLS, ...FLUID_THREAD_TOOLS, ...MESSAGE_REACTION_TOOLS, ...IMAGE_GEN_TOOLS, ...BOT_OWN_TOOLS, ...CONVERSATION_TOOLS, ...THEME_TOOLS, ...PRESENCE_TOOLS];
   };
   const configureStudio = (context: Parameters<Parameters<typeof bb.agents.configure>[0]>[0]) => {
     if (Date.now() - getRoutesCheckedAt() > 30_000) void refreshRoutes();
@@ -286,7 +287,7 @@ export async function setupAgentConfig({
     // A runner is told its job and how to report; it reports with runner_report only.
     const runner = bot ? null : runners.forThread(context.thread.id, context.pluginMetadata);
     const which = bot ? conversationNote(context.thread.id) : "";
-    const full = [...tools, ...BOT_TOOLS, ...BOT_TELL_TOOLS, ...DATASET_REVIEW_TOOLS, ...AREA_TOOLS, ...FLUID_THREAD_TOOLS, ...MESSAGE_REACTION_TOOLS, ...IMAGE_GEN_TOOLS, ...(bot ? [...BOT_OWN_TOOLS, ...CONVERSATION_TOOLS, ...THEME_TOOLS, ...PRESENCE_TOOLS] : []), ...(own ? MAIN_TOOLS : []), ...(runner ? RUNNER_TOOLS : [])];
+    const full = [...tools, ...BOT_TOOLS, ...BOT_TELL_TOOLS, ...COUNCIL_TOOLS, ...DATASET_REVIEW_TOOLS, ...AREA_TOOLS, ...FLUID_THREAD_TOOLS, ...MESSAGE_REACTION_TOOLS, ...IMAGE_GEN_TOOLS, ...(bot ? [...BOT_OWN_TOOLS, ...CONVERSATION_TOOLS, ...THEME_TOOLS, ...PRESENCE_TOOLS] : []), ...(own ? MAIN_TOOLS : []), ...(runner ? RUNNER_TOOLS : [])];
     const kind: ScopeKind = own ? "main" : runner ? "runner" : bot ? "conversation" : isLead(context.thread.id) ? "lead" : conversation?.kind === "worker" ? "worker" : "conversation";
     const lean = leanFor(leanModes.current, context.provider.id, context.provider.model);
     if (context.provider.id === CHATGPT_DOT_PROVIDER_ID) {

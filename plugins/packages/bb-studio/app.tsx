@@ -182,6 +182,7 @@ const MemoryView = lazy(() => import("./src/memory/ui/MemoryView"));
 const OlderPage = lazy(() => import("./src/ui/conversations/OlderPage"));
 const SkillsPage = lazy(() => import("./src/ui/skills/SkillsPage"));
 const DatasetReviewView = lazy(() => import("./src/dataset-review/ui/DatasetReviewView"));
+const CouncilView = lazy(() => import("./src/councils/ui/CouncilView"));
 
 /** The Studio app: links in it open as Studio tabs (src/ui/studio-open.tsx). */
 function StudioRoot({ subPath }: { subPath: string }) {
@@ -196,6 +197,11 @@ function StudioRootView({ subPath }: { subPath: string }) {
   if (path === SETUP_SUBPATH) return <SetupPage />;
   // Dataset reviews: `/plugins/studio/studio/reviews/<reviewId>`.
   if (path.startsWith(`${REVIEWS_SUBPATH}/`)) return <Suspense fallback={null}><DatasetReviewView reviewId={decodeSegment(path.slice(REVIEWS_SUBPATH.length + 1))} /></Suspense>;
+  // Councils: `/plugins/studio/studio/councils/new` or `/plugins/studio/studio/councils/<councilId>`.
+  if (path === "councils" || path.startsWith("councils/")) {
+    const rest = path === "councils" ? "new" : decodeSegment(path.slice("councils/".length));
+    return <Suspense fallback={null}><CouncilView councilId={rest || "new"} /></Suspense>;
+  }
   // The Bot page: the selected Bot's Info, or the create flow; its chat and
   // threads open as BB threads, with the Bots list in BB's sidebar.
   if (path === BOT_SUBPATH || path.startsWith(`${BOT_SUBPATH}/`)) return <BotPanel />;

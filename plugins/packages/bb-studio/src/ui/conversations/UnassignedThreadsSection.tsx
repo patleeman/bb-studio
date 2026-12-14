@@ -1,14 +1,15 @@
 import { useSdk } from "@get-bb/plugin-sdk/app";
-import { useMemo, useState, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent } from "react";
+import { useEffect, useMemo, useState, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent } from "react";
 import type { BotSpace, UnassignedThreadRow } from "../../bot/threads-contract";
 import { isSingleThreadBot } from "../../bot/single-thread";
-import { Icon, Tooltip } from "../../kit/app/index";
+import { Icon, openAppPath, Tooltip } from "../../kit/app/index";
 import { threadDragItem, writeDragItem } from "../../kit/app/item-drag";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuSub, ContextMenuSubContent, ContextMenuSubTrigger, ContextMenuTrigger } from "../../kit/ui/context-menu";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "../../kit/ui/dropdown-menu";
 import { errorMessage } from "../../kit/format";
 import { toast } from "sonner";
-import { useLive } from "../live";
+import { useCall, useLive } from "../live";
+import type { CouncilSummary } from "../../councils/contract";
 import { shortAge, shortMachineName } from "./model";
 
 export const THREAD_MOVE_DRAG_TYPE = "application/x-bb-studio-thread-id";
@@ -80,18 +81,49 @@ export function UnassignedThreadsSection({
   onReparent,
 }: UnassignedThreadsSectionProps) {
   const sdk = useSdk();
+  const call = useCall();
+  const [pathname, setPathname] = useState(() => (typeof window !== "undefined" ? window.location.pathname : ""));
+  useEffect(() => {
+    const sync = () => setPathname(window.location.pathname);
+    window.addEventListener("popstate", sync);
+    return () => window.removeEventListener("popstate", sync);
+  }, []);
   const live = useLive("threads_unassigned", {}, { pollMs: 30_000 });
+  const councilsLive = useLive("councils.list", {}, { pollMs: 15_000 });
   const rows = live.data?.threads ?? [];
+  const councils = councilsLive.data?.councils ?? [];
   const multiHost = !!live.data?.multiHost;
   const tree = useMemo(() => buildUnassignedTree(rows), [rows]);
   const assignableBots = useMemo(() => bots.filter((each) => !isSingleThreadBot(each)), [bots]);
   const [headerDropActive, setHeaderDropActive] = useState(false);
   const [rowDropTarget, setRowDropTarget] = useState<string | null>(null);
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+  const activeCouncilId = useMemo(() => {
+    const match = /\/plugins\/studio\/studio\/councils\/([^/?#]+)/u.exec(pathname);
+    return match ? decodeURIComponent(match[1]!) : null;
+  }, [pathname]);
 
   const openArchivedPage = () => {
     window.history.pushState({}, "", "/archived");
     window.dispatchEvent(new PopStateEvent("popstate"));
+  };
+
+  const openNewCouncil = () => {
+    openAppPath("/plugins/studio/studio/councils/new");
+  };
+
+  const archiveCouncil = (councilId: string) => {
+    void call("councils.archive", { councilId, archived: true }).then(
+      () => councilsLive.refresh(),
+      (cause: unknown) => toast.error(errorMessage(cause) || "Couldn't archive council."),
+    );
+  };
+
+  const deleteCouncil = (councilId: string) => {
+    void call("councils.delete", { councilId }).then(
+      () => councilsLive.refresh(),
+      (cause: unknown) => toast.error(errorMessage(cause) || "Couldn't delete council."),
+    );
   };
 
   const handleHeaderDragOver = (event: ReactDragEvent<HTMLDivElement>) => {
@@ -268,6 +300,67 @@ export function UnassignedThreadsSection({
     );
   };
 
+  const renderCouncilRow = (council: CouncilSummary) => {
+    const selected = council.id === activeCouncilId;
+    const menuKey = `council:${council.id}`;
+    const menuOpen = openMenuId === menuKey;
+    return (
+      <div key={council.id} className="group/thread relative flex items-center">
+        <button
+          type="button"
+          data-testid="council-sidebar-row"
+          data-council-id={council.id}
+          data-sidebar-nav-item=""
+          aria-current={selected ? "page" : undefined}
+          onClick={() => openAppPath(`/plugins/studio/studio/councils/${encodeURIComponent(council.id)}`)}
+          className={`flex h-7 w-full min-w-0 items-center gap-1.5 rounded-md px-2 text-left text-[13px] text-foreground outline-none hover:bg-state-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-[current=page]:bg-state-active ${menuOpen ? "bg-state-hover pr-12" : "group-hover/thread:pr-12 group-focus-within/thread:pr-12"}`}
+        >
+          {council.runningCount > 0 ? (
+            <span role="img" aria-label="Working" className="size-2.5 shrink-0 animate-spin rounded-full border-[1.5px] border-success border-r-transparent" />
+          ) : council.needsInputCount > 0 ? (
+            <span role="img" aria-label="Needs input" className="size-2 shrink-0 rounded-full bg-amber-400" />
+          ) : (
+            <Icon name="Users" className="size-3.5 shrink-0 text-muted-foreground" />
+          )}
+          <span className="min-w-0 flex-1 truncate">{council.title}</span>
+          <span className={`shrink-0 text-[11px] tabular-nums ${INK_55} ${menuOpen ? "opacity-100" : "opacity-0 group-hover/thread:opacity-100 group-focus-within/thread:opacity-100"}`}>
+            {shortAge(council.updatedAt, now)}
+          </span>
+        </button>
+        <span className={`absolute right-1 flex items-center gap-0.5 ${menuOpen ? "opacity-100" : "opacity-0 group-hover/thread:opacity-100 group-focus-within/thread:opacity-100"}`} data-studio-no-drag="all">
+          <Tooltip label="Archive" side="top">
+            <button
+              type="button"
+              aria-label={`Archive ${council.title}`}
+              onClick={(event) => { event.stopPropagation(); archiveCouncil(council.id); }}
+              className="flex size-5 items-center justify-center rounded text-muted-foreground outline-none hover:bg-state-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <Icon name="Archive" className="size-3.5" />
+            </button>
+          </Tooltip>
+          <DropdownMenu open={menuOpen} onOpenChange={(open) => setOpenMenuId(open ? menuKey : null)}>
+            <Tooltip label="More actions" side="top">
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  aria-label={`More actions for ${council.title}`}
+                  onClick={(event) => event.stopPropagation()}
+                  className="flex size-5 items-center justify-center rounded text-muted-foreground outline-none hover:bg-state-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <Icon name="MoreHorizontal" className="size-3.5" />
+                </button>
+              </DropdownMenuTrigger>
+            </Tooltip>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem onSelect={() => archiveCouncil(council.id)}>Archive</DropdownMenuItem>
+              <DropdownMenuItem variant="destructive" onSelect={() => deleteCouncil(council.id)}>Delete</DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </span>
+      </div>
+    );
+  };
+
   return (
     <section aria-label="Threads" data-testid="unassigned-threads-section" className="mt-2 flex flex-col">
       <div
@@ -279,6 +372,17 @@ export function UnassignedThreadsSection({
         data-studio-no-drag="all"
       >
         <span className="min-w-0 flex-1 truncate">Threads</span>
+        <Tooltip label="New council" side="top">
+          <button
+            type="button"
+            data-testid="unassigned-threads-new-council"
+            aria-label="New council"
+            onClick={openNewCouncil}
+            className="flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground opacity-70 outline-none hover:bg-state-hover hover:text-foreground hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring"
+          >
+            <Icon name="Users" className="size-3.5" />
+          </button>
+        </Tooltip>
         <Tooltip label="Archived threads" side="top">
           <button
             type="button"
@@ -302,8 +406,9 @@ export function UnassignedThreadsSection({
           </button>
         </Tooltip>
       </div>
-      {tree.length > 0 ? (
+      {councils.length > 0 || tree.length > 0 ? (
         <div data-testid="unassigned-threads-list" className="flex flex-col">
+          {councils.map((council) => renderCouncilRow(council))}
           {tree.map((node) => renderNode(node, 0))}
         </div>
       ) : null}

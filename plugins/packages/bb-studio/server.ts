@@ -37,6 +37,7 @@ import { setupMessageReactions } from "./src/reactions/badges-server";
 import { registerImageGenTool } from "./src/image-gen";
 import { registerBotTellTools } from "./src/bot/tell-tools";
 import { setupDatasetReview } from "./src/dataset-review/server";
+import { setupCouncils } from "./src/councils/server";
 import { registerWindowRelay } from "./src/windows/server";
 
 export default async function plugin(bb: BbPluginApi) {
@@ -287,6 +288,7 @@ export default async function plugin(bb: BbPluginApi) {
     callerBotId: selfBot,
   });
   datasetReview.registerTool();
+  setupCouncils({ bb, db });
 
   agentConfig.registerMergedTools();
 
