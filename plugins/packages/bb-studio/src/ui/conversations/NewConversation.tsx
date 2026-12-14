@@ -23,8 +23,8 @@
 // main view draws no page card (START_PAGE_CSS), so the composer's own glass
 // card is alone on the scene.
 import { experimental_NewThreadComposer as NewThreadComposer, useBbNavigate, type NewThreadRequest } from "@get-bb/plugin-sdk/app";
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { StudioBar } from "../../kit/app/index";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { openAppPath, StudioBar } from "../../kit/app/index";
 import { PageBar } from "../page-bar";
 import { errorMessage } from "../../kit/format";
 import { toReasoningLevel } from "../../kit/reasoning";
@@ -33,10 +33,8 @@ import { BACKING_SELECTORS } from "../../theme/tokens";
 import { useCall, useLive } from "../live";
 import { isSingleThreadBot } from "../../bot/single-thread";
 import { setNewPageBotPicker, useNewRequest } from "./new-page";
-
-const NewCouncilComposer = lazy(() =>
-  import("../../councils/ui/CouncilView").then((mod) => ({ default: mod.NewCouncilComposer })),
-);
+import { NewCouncilMembersBar } from "../../councils/ui/CouncilMembersBar";
+import type { CouncilMemberSpec, CouncilPreset } from "../../councils/contract";
 
 export const START_PAGE_ATTRIBUTE = "data-studio-start-page";
 export const START_PAGE_CSS = `${BACKING_SELECTORS.pages}:has([${START_PAGE_ATTRIBUTE}]) { background: none; -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: none; }`;
@@ -109,8 +107,48 @@ export function NewConversationPage({ botId, projectId }: { botId: string; proje
   const preset = bot && botView?.id === bot ? botView.defaultModel ?? null : null;
   const glass = useGlass();
 
+  // Council presets & members (loaded only when Council mode is active).
+  const councilPresetsLive = useLive("councils.presets", {}, { enabled: mode === "council", pollMs: 60_000 });
+  const councilPresets = useMemo(() => councilPresetsLive.data?.presets ?? [], [councilPresetsLive.data]);
+  const councilProviders = useMemo(() => councilPresetsLive.data?.providers ?? [], [councilPresetsLive.data]);
+  const defaultCouncilPreset = useMemo(
+    () => councilPresets.find((p) => p.isDefault) ?? councilPresets[0] ?? null,
+    [councilPresets],
+  );
+  const [selectedPresetId, setSelectedPresetId] = useState<string | null>(null);
+  const [councilMembers, setCouncilMembers] = useState<CouncilMemberSpec[]>([]);
+  useEffect(() => {
+    if (councilMembers.length === 0 && defaultCouncilPreset) {
+      setSelectedPresetId(defaultCouncilPreset.id);
+      setCouncilMembers(defaultCouncilPreset.members);
+    }
+  }, [defaultCouncilPreset, councilMembers.length]);
+
+  const selectCouncilPreset = (nextPreset: CouncilPreset) => {
+    setSelectedPresetId(nextPreset.id);
+    setCouncilMembers(nextPreset.members);
+  };
+
   const submit = async (request: NewThreadRequest) => {
     setError(null);
+    if (mode === "council") {
+      try {
+        const prompt = requestText(request) || "See attached.";
+        const res = await call("councils.convene", {
+          prompt,
+          input: request.input as unknown[],
+          presetId: selectedPresetId ?? undefined,
+          members: councilMembers.length > 0 ? councilMembers : undefined,
+          projectId: request.projectId ?? selectedProjectId ?? null,
+          botId: bot,
+        });
+        openAppPath(`/plugins/studio/studio/councils/${encodeURIComponent(res.council.id)}`);
+      } catch (cause) {
+        setError(errorMessage(cause));
+        throw cause;
+      }
+      return;
+    }
     try {
       let finalRequest = { ...request, reasoningLevel: toReasoningLevel(request.reasoningLevel) };
       if (bot !== null && !targetThreadsReady) {
@@ -162,27 +200,32 @@ export function NewConversationPage({ botId, projectId }: { botId: string; proje
               </button>
             </div>
           </div>
-          {mode === "council" ? (
-            <Suspense fallback={null}>
-              <NewCouncilComposer embedded />
-            </Suspense>
-          ) : (
+          {view.error && !view.data && !!bot ? <p role="alert" className="text-sm text-destructive">{view.error}</p> : null}
+          {error ? <p role="alert" className="text-xs text-destructive">{error}</p> : null}
+          {missing ? <p className="text-sm text-muted-foreground">No Bot</p> : (
             <>
-              {view.error && !view.data && !!bot ? <p role="alert" className="text-sm text-destructive">{view.error}</p> : null}
-              {error ? <p role="alert" className="text-xs text-destructive">{error}</p> : null}
-              {missing ? <p className="text-sm text-muted-foreground">No Bot</p> : (
-                <NewThreadComposer
-                  key={`${bot ?? "none"}:${selectedProjectId ?? ""}`}
-                  className="studio-conversation-composer"
-                  layout="document"
-                  draftKey={`studio-bot-new:${bot ?? "none"}`}
-                  focusRequest={focus}
-                  placeholder="Ask anything…"
-                  {...(selectedProjectId ? { defaultProjectId: selectedProjectId } : {})}
-                  {...(preset ? { defaultProviderId: preset.providerId, defaultModel: preset.model, ...(preset.reasoningLevel ? { defaultReasoningLevel: preset.reasoningLevel } : {}) } : {})}
-                  onSubmit={submit}
+              <NewThreadComposer
+                key={`${bot ?? "none"}:${selectedProjectId ?? ""}`}
+                className="studio-conversation-composer"
+                layout="document"
+                draftKey={`studio-bot-new:${bot ?? "none"}`}
+                focusRequest={focus}
+                placeholder={mode === "council" ? "Ask the council anything…" : "Ask anything…"}
+                {...(selectedProjectId ? { defaultProjectId: selectedProjectId } : {})}
+                {...(preset ? { defaultProviderId: preset.providerId, defaultModel: preset.model, ...(preset.reasoningLevel ? { defaultReasoningLevel: preset.reasoningLevel } : {}) } : {})}
+                onSubmit={submit}
+              />
+              {mode === "council" ? (
+                <NewCouncilMembersBar
+                  presets={councilPresets}
+                  providers={councilProviders}
+                  selectedPresetId={selectedPresetId}
+                  members={councilMembers}
+                  onSelectPreset={selectCouncilPreset}
+                  onChangeMembers={setCouncilMembers}
+                  onRefreshPresets={() => councilPresetsLive.refresh()}
                 />
-              )}
+              ) : null}
             </>
           )}
         </div>

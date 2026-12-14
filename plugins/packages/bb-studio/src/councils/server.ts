@@ -300,12 +300,20 @@ export function setupCouncils({ bb, db }: SetupCouncilsDeps): { store: CouncilSt
     };
   };
 
+  const buildThreadInput = (promptText: string, rawInput?: unknown[]) => {
+    const attachments = Array.isArray(rawInput)
+      ? rawInput.filter((part) => part && typeof part === "object" && (part as { type?: string }).type !== "text")
+      : [];
+    return [{ type: "text", text: promptText, mentions: [] }, ...attachments];
+  };
+
   const spawnMemberThread = async (args: {
     councilId: string;
     councilTitle: string;
     projectId: string | null;
     member: StoredCouncilMember;
     promptText: string;
+    rawInput?: unknown[];
   }): Promise<string> => {
     const spawnPayload: Record<string, unknown> = {
       title: `${args.councilTitle} — ${args.member.name}`,
@@ -322,7 +330,7 @@ export function setupCouncils({ bb, db }: SetupCouncilsDeps): { store: CouncilSt
         councilMemberId: args.member.id,
         councilMemberName: args.member.name,
       },
-      input: [{ type: "text", text: args.promptText, mentions: [] }],
+      input: buildThreadInput(args.promptText, args.rawInput),
     };
     if (args.projectId) spawnPayload.projectId = args.projectId;
     if (args.member.model) spawnPayload.model = args.member.model;
@@ -343,6 +351,7 @@ export function setupCouncils({ bb, db }: SetupCouncilsDeps): { store: CouncilSt
   const conveneCouncil = async (input: {
     title?: string;
     prompt: string;
+    input?: unknown[];
     presetId?: string;
     members?: CouncilMemberSpec[];
     projectId?: string | null;
@@ -385,6 +394,7 @@ export function setupCouncils({ bb, db }: SetupCouncilsDeps): { store: CouncilSt
           projectId,
           member,
           promptText: buildInitialPrompt(title, member, input.prompt, members),
+          rawInput: input.input,
         }),
       ),
     );
@@ -397,6 +407,7 @@ export function setupCouncils({ bb, db }: SetupCouncilsDeps): { store: CouncilSt
   const sendMessage = async (input: {
     councilId: string;
     text: string;
+    input?: unknown[];
     targets?: string[];
   }): Promise<CouncilDetail> => {
     const council = store.getCouncil(input.councilId);
@@ -417,13 +428,14 @@ export function setupCouncils({ bb, db }: SetupCouncilsDeps): { store: CouncilSt
             projectId: council.project_id,
             member,
             promptText: buildInitialPrompt(council.title, member, input.text, members),
+            rawInput: input.input,
           });
           return;
         }
         await bb.sdk.threads.send({
           threadId: member.thread_id,
           mode: "auto",
-          input: [{ type: "text", text: input.text, mentions: [] }],
+          input: buildThreadInput(input.text, input.input) as never,
         });
       }),
     );

@@ -132,6 +132,7 @@ export const councilsContract = defineRpcContract({
     input: z.object({
       title: z.string().trim().max(160).optional(),
       prompt: z.string().trim().min(1).max(40_000),
+      input: z.array(z.any()).optional(),
       presetId: z.string().optional(),
       members: z.array(councilMemberSpec).min(1).max(8).optional(),
       projectId: z.string().nullable().optional(),
@@ -143,6 +144,7 @@ export const councilsContract = defineRpcContract({
     input: z.object({
       councilId: z.string().min(1),
       text: z.string().trim().min(1).max(40_000),
+      input: z.array(z.any()).optional(),
       targets: z.array(z.string()).optional(),
     }),
     output: z.object({ council: councilDetail }),
