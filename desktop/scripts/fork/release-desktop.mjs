@@ -140,6 +140,7 @@ const run = (cwd, command, argv, options = {}) => {
     cwd,
     encoding: "utf8",
     env: options.env ?? childEnv(),
+    maxBuffer: 32 * 1024 * 1024,
     stdio: options.capture ? ["ignore", "pipe", "pipe"] : "inherit",
   });
   if (result.status !== 0 && !options.allowFailure) {
