@@ -63,9 +63,13 @@ describe("this window's mode", () => {
 });
 
 describe("listSwitch", () => {
-  it("switches to the page's list and remembers the user's choice", () => {
+  it("switches from automatic to the page's list and respects explicit non-Studio choices", () => {
     expect(listSwitch(AUTO, BOT, null)).toEqual({ set: BOT, save: AUTO });
-    expect(listSwitch("other/list", STUDIO, null)).toEqual({ set: STUDIO, save: "other/list" });
+    expect(listSwitch(AUTO, STUDIO, null)).toEqual({ set: STUDIO, save: AUTO });
+    expect(listSwitch(NATIVE, BOT, null)).toEqual({});
+    expect(listSwitch(NATIVE, STUDIO, null)).toEqual({});
+    expect(listSwitch("other/list", STUDIO, null)).toEqual({});
+    expect(listSwitch("other/list", BOT, null)).toEqual({});
     expect(listSwitch(BOT, BOT, "other/list")).toEqual({});
     expect(listSwitch(STUDIO, STUDIO, null)).toEqual({});
   });
@@ -152,11 +156,11 @@ describe("syncThreadList", () => {
     await syncThreadList(x.sdk, "/plugins/studio/studio");
     expect(readLastBotThread()).toBe("thr_runner");
   });
-  it("shows the Bots list everywhere but the Studio panel, and remembers the user's list", async () => {
-    const x = fake({ [KEY]: "other/list" });
+  it("shows the Bots list everywhere but the Studio panel when on automatic", async () => {
+    const x = fake({ [KEY]: AUTO });
     await syncThreadList(x.sdk, "/");
     expect(x.values[KEY]).toBe(BOT);
-    expect(localStorage.getItem(SAVED_KEY)).toBe("other/list");
+    expect(localStorage.getItem(SAVED_KEY)).toBe(AUTO);
     await syncThreadList(x.sdk, "/plugins/studio/studio");
     expect(x.values[KEY]).toBe(STUDIO);
     for (const path of ["/threads/thr_1", "/projects/proj_1/threads/thr_2", "/plugins/pages/pages", "/settings"]) {
@@ -164,10 +168,20 @@ describe("syncThreadList", () => {
       expect(x.values[KEY]).toBe(BOT);
     }
     expect(x.set).toHaveBeenCalledTimes(3);
-    expect(localStorage.getItem(SAVED_KEY)).toBe("other/list");
+    expect(localStorage.getItem(SAVED_KEY)).toBe(AUTO);
+  });
+  it("respects an explicit user-selected thread list (BB built-in or another plugin)", async () => {
+    for (const chosen of [NATIVE, "other/list"]) {
+      const x = fake({ [KEY]: chosen });
+      for (const path of ["/", "/threads/thr_1", "/plugins/studio/studio", "/plugins/studio/studio/bot"]) {
+        await syncThreadList(x.sdk, path);
+        expect(x.values[KEY]).toBe(chosen);
+      }
+      expect(x.set).not.toHaveBeenCalled();
+    }
   });
   it("folds calls during a write into one pass with the latest route", async () => {
-    const x = fake({ [KEY]: NATIVE });
+    const x = fake({ [KEY]: AUTO });
     const first = syncThreadList(x.sdk, "/plugins/studio/studio/bot");
     void syncThreadList(x.sdk, "/plugins/studio/studio");
     void syncThreadList(x.sdk, "/plugins/studio/studio/browse");

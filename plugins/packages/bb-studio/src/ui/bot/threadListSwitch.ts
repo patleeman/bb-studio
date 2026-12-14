@@ -1,10 +1,9 @@
-// Which list BB's sidebar shows. Studio switches the global UI preference
-// `sidebar.threadListProvider` to its Studio list (StudioSidebar,
-// `studio/studio-items`) on the Studio panel /plugins/studio/studio, and to its
-// Bots list (BotSidebar, `studio/bot`) everywhere else. The Bots list also
-// lists every thread, so it stands in for BB's list. Each window keeps its
-// mode in sessionStorage. "__automatic__" would pick a Studio list everywhere
-// (it picks the first non-bundled one), so it is replaced too.
+// Which list BB's sidebar shows. While `sidebar.threadListProvider` is on
+// Automatic (`__automatic__`) or one of Studio's own lists, Studio switches
+// between its Studio list (StudioSidebar, `studio/studio-items`) on the Studio
+// panel /plugins/studio/studio and its Bots list (BotSidebar, `studio/bot`)
+// everywhere else. If the user explicitly selected BB's built-in thread list
+// or another plugin's list, Studio respects that choice and leaves it alone.
 //
 // The window also remembers the last thread it showed in "bots" mode; the
 // rail's Bot item lands there (BotHome's useBotLanding).
@@ -160,8 +159,11 @@ export interface ListSwitch {
 export function listSwitch(current: string, want: string | null, saved: string | null, automatic: string = NATIVE_LIST_PROVIDER): ListSwitch {
   if (want) {
     if (current === want) return {};
-    // From one Studio list to the other, keep the user's choice remembered.
-    return STUDIO_LISTS.has(current) ? { set: want } : { set: want, save: current };
+    // Only manage the preference while it is on Automatic or one of Studio's own lists.
+    // Respect any explicit user choice (BB's built-in thread list or another plugin's).
+    if (current === AUTOMATIC_PROVIDER) return { set: want, save: current };
+    if (STUDIO_LISTS.has(current)) return { set: want };
+    return {};
   }
   if (STUDIO_LISTS.has(current)) {
     const back = saved && saved !== AUTOMATIC_PROVIDER && !STUDIO_LISTS.has(saved) ? saved : NATIVE_LIST_PROVIDER;
