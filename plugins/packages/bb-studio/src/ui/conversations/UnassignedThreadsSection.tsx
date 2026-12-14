@@ -80,17 +80,19 @@ export function UnassignedThreadsSection({
   onReparent,
 }: UnassignedThreadsSectionProps) {
   const sdk = useSdk();
-  const [archivedOpen, setArchivedOpen] = useState(false);
   const live = useLive("threads_unassigned", {}, { pollMs: 30_000 });
-  const archivedLive = useLive("threads_unassigned", { archived: true }, { enabled: archivedOpen, pollMs: 30_000 });
   const rows = live.data?.threads ?? [];
-  const archivedRows = archivedLive.data?.threads ?? [];
   const multiHost = !!live.data?.multiHost;
   const tree = useMemo(() => buildUnassignedTree(rows), [rows]);
   const assignableBots = useMemo(() => bots.filter((each) => !isSingleThreadBot(each)), [bots]);
   const [headerDropActive, setHeaderDropActive] = useState(false);
   const [rowDropTarget, setRowDropTarget] = useState<string | null>(null);
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+
+  const openArchivedPage = () => {
+    window.history.pushState({}, "", "/archived");
+    window.dispatchEvent(new PopStateEvent("popstate"));
+  };
 
   const handleHeaderDragOver = (event: ReactDragEvent<HTMLDivElement>) => {
     if (!isThreadMoveDrag(event.dataTransfer, draggingThreadId)) return;
@@ -114,21 +116,14 @@ export function UnassignedThreadsSection({
 
   const archiveThread = (threadId: string) => {
     void sdk.threads.archive({ threadId }).then(
-      () => { live.refresh(); archivedLive.refresh(); },
+      () => live.refresh(),
       (cause: unknown) => toast.error(errorMessage(cause) || "Couldn't archive thread."),
-    );
-  };
-
-  const unarchiveThread = (threadId: string) => {
-    void sdk.threads.unarchive({ threadId }).then(
-      () => { live.refresh(); archivedLive.refresh(); },
-      (cause: unknown) => toast.error(errorMessage(cause) || "Couldn't restore thread."),
     );
   };
 
   const deleteThread = (threadId: string) => {
     void sdk.threads.delete({ threadId, childThreadsConfirmed: true }).then(
-      () => { live.refresh(); archivedLive.refresh(); },
+      () => live.refresh(),
       (cause: unknown) => toast.error(errorMessage(cause) || "Couldn't delete thread."),
     );
   };
@@ -284,14 +279,13 @@ export function UnassignedThreadsSection({
         data-studio-no-drag="all"
       >
         <span className="min-w-0 flex-1 truncate">Threads</span>
-        <Tooltip label={archivedOpen ? "Hide archived threads" : "Archived threads"} side="top">
+        <Tooltip label="Archived threads" side="top">
           <button
             type="button"
             data-testid="unassigned-threads-archived-toggle"
-            aria-label={archivedOpen ? "Hide archived threads" : "Archived threads"}
-            aria-expanded={archivedOpen}
-            onClick={() => setArchivedOpen((open) => !open)}
-            className={`flex size-6 shrink-0 items-center justify-center rounded outline-none hover:bg-state-hover hover:text-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring ${archivedOpen ? "bg-state-hover text-foreground opacity-100" : "text-muted-foreground opacity-70 hover:opacity-100"}`}
+            aria-label="Archived threads"
+            onClick={openArchivedPage}
+            className="flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground opacity-70 outline-none hover:bg-state-hover hover:text-foreground hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring"
           >
             <Icon name="Archive" className="size-3.5" />
           </button>
@@ -311,68 +305,6 @@ export function UnassignedThreadsSection({
       {tree.length > 0 ? (
         <div data-testid="unassigned-threads-list" className="flex flex-col">
           {tree.map((node) => renderNode(node, 0))}
-        </div>
-      ) : null}
-      {archivedOpen ? (
-        <div data-testid="unassigned-threads-archived-list" className="mt-1 flex flex-col border-t border-border/50 pt-1">
-          <div className="px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
-            Archived{archivedLive.loading ? "…" : archivedRows.length > 0 ? ` (${archivedRows.length})` : ""}
-          </div>
-          {!archivedLive.loading && archivedRows.length === 0 ? (
-            <div className="px-2 py-1 text-[12px] text-muted-foreground/70">No archived threads</div>
-          ) : null}
-          {archivedRows.map((row) => {
-            const selected = row.threadId === activeThreadId;
-            return (
-              <ContextMenu key={row.threadId}>
-                <ContextMenuTrigger asChild>
-                  <div className="group/archived relative flex items-center">
-                    <button
-                      type="button"
-                      data-testid="unassigned-archived-thread-row"
-                      data-thread-id={row.threadId}
-                      aria-current={selected ? "page" : undefined}
-                      onClick={(event) => onOpenThread(row.threadId, row.projectId, event)}
-                      className="flex h-7 w-full min-w-0 items-center gap-1.5 rounded-md px-2 text-left text-[12.5px] text-muted-foreground outline-none hover:bg-state-hover hover:text-foreground group-hover/archived:pr-12 group-focus-within/archived:pr-12 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-[current=page]:bg-state-active aria-[current=page]:text-foreground"
-                    >
-                      <span className="min-w-0 flex-1 truncate">{row.title}</span>
-                      <span className={`shrink-0 text-[11px] tabular-nums ${INK_55} opacity-0 group-hover/archived:opacity-100 group-focus-within/archived:opacity-100`}>
-                        {shortAge(row.updatedAt, now)}
-                      </span>
-                    </button>
-                    <span className="absolute right-1 flex items-center gap-0.5 opacity-0 group-hover/archived:opacity-100 group-focus-within/archived:opacity-100" data-studio-no-drag="all">
-                      <Tooltip label="Restore" side="top">
-                        <button
-                          type="button"
-                          data-testid="unassigned-thread-unarchive"
-                          aria-label={`Restore ${row.title}`}
-                          onClick={(event) => { event.stopPropagation(); unarchiveThread(row.threadId); }}
-                          className="flex size-5 items-center justify-center rounded text-muted-foreground outline-none hover:bg-state-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-                        >
-                          <Icon name="ArchiveRestore" className="size-3.5" />
-                        </button>
-                      </Tooltip>
-                      <Tooltip label="Delete" side="top">
-                        <button
-                          type="button"
-                          data-testid="unassigned-archived-thread-delete"
-                          aria-label={`Delete ${row.title}`}
-                          onClick={(event) => { event.stopPropagation(); deleteThread(row.threadId); }}
-                          className="flex size-5 items-center justify-center rounded text-muted-foreground outline-none hover:bg-destructive/15 hover:text-destructive focus-visible:ring-2 focus-visible:ring-ring"
-                        >
-                          <Icon name="Trash2" className="size-3.5" />
-                        </button>
-                      </Tooltip>
-                    </span>
-                  </div>
-                </ContextMenuTrigger>
-                <ContextMenuContent>
-                  <ContextMenuItem onSelect={() => unarchiveThread(row.threadId)}>Restore</ContextMenuItem>
-                  <ContextMenuItem onSelect={() => deleteThread(row.threadId)} className="text-destructive focus:bg-destructive/15 focus:text-destructive">Delete</ContextMenuItem>
-                </ContextMenuContent>
-              </ContextMenu>
-            );
-          })}
         </div>
       ) : null}
     </section>
