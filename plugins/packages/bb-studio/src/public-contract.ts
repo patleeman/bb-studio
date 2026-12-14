@@ -19,8 +19,9 @@ import { workspaceRpcContract as workspace } from "./workbench-agent/contract";
 import { botThreadsEvents } from "./bot/threads-contract";
 import { needsYouClientContract as needsYou } from "./needs-you/contract";
 import { messageReactionsEvents, reactionsRpcContract as reactions } from "./reactions/contract";
-export const contractParts = { scheduled, code, decisions, studio, artifacts, drawings, designs, recordings, pages, notes, settings, memory, links, tasks, work, workspace, needsYou, reactions };
-export const rpcContract = defineRpcContract({ ...scheduled, ...code, ...decisions, ...studio, ...artifacts, ...drawings, ...designs, ...recordings, ...pages, ...notes, ...settings, ...memory, ...links, ...tasks, ...work, ...workspace, ...needsYou, ...reactions });
+import { councilsContract as councils } from "./councils/contract";
+export const contractParts = { scheduled, code, decisions, studio, artifacts, drawings, designs, recordings, pages, notes, settings, memory, links, tasks, work, workspace, needsYou, reactions, councils };
+export const rpcContract = defineRpcContract({ ...scheduled, ...code, ...decisions, ...studio, ...artifacts, ...drawings, ...designs, ...recordings, ...pages, ...notes, ...settings, ...memory, ...links, ...tasks, ...work, ...workspace, ...needsYou, ...reactions, ...councils });
 export const realtimeEvents = { ...botThreadsEvents, ...workspaceEvents, ...messageReactionsEvents };
 
 export const swiftPinned = {

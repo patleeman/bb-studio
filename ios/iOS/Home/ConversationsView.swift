@@ -17,6 +17,7 @@ struct ConversationsView: View {
     @EnvironmentObject private var app: AppModel
     @State private var removed: Set<String> = []
     @StateObject private var unassigned = UnassignedThreadsStore()
+    @StateObject private var councils = CouncilsStore()
     @State private var archivedBotsOpen = false
     @State private var reorderingBots = false
 
@@ -38,11 +39,15 @@ struct ConversationsView: View {
             }
             HomeThreadsSection(
                 store: unassigned,
+                councils: councils,
                 bots: assignableBots,
                 currentThreadId: router.conversation,
                 threadStates: badge.threadStates,
                 onNew: { router.newConversation(botId: nil) },
                 onOpen: { router.path = [.thread(id: $0)] },
+                onOpenCouncil: { router.path = [.council(id: $0)] },
+                onArchiveCouncil: { id in Task { await councils.archive(id, client: app.client) } },
+                onDeleteCouncil: { id in Task { await councils.delete(id, client: app.client) } },
                 onAssignBot: { threadId, targetBotId in assignBot(threadId, to: targetBotId) },
                 onReparent: { threadId, parentId in reparent(threadId, under: parentId) },
                 onArchive: { archiveUnassigned($0) }
@@ -62,12 +67,14 @@ struct ConversationsView: View {
             await store.refresh()
             await store.loadArchivedBots()
             await unassigned.load(client: app.client)
+            await councils.load(client: app.client)
             await AppBadge.update(app.client)
         }
         .onAppear { syncWatched() }
         .task {
             await store.loadArchivedBots()
             await unassigned.load(client: app.client)
+            await councils.load(client: app.client)
             await AppBadge.update(app.client)
         }
         .onChange(of: bots.map(\.id)) { _, _ in syncWatched() }
@@ -1340,11 +1347,15 @@ final class UnassignedThreadsStore: ObservableObject {
 
 private struct HomeThreadsSection: View {
     @ObservedObject var store: UnassignedThreadsStore
+    @ObservedObject var councils: CouncilsStore
     let bots: [BotSpace]
     let currentThreadId: String?
     var threadStates: [String: ThreadLiveState] = [:]
     let onNew: () -> Void
     let onOpen: (String) -> Void
+    let onOpenCouncil: (String) -> Void
+    let onArchiveCouncil: (String) -> Void
+    let onDeleteCouncil: (String) -> Void
     let onAssignBot: (String, String?) -> Void
     let onReparent: (String, String?) -> Void
     let onArchive: (String) -> Void
@@ -1376,6 +1387,51 @@ private struct HomeThreadsSection: View {
 
     var body: some View {
         Section {
+            ForEach(councils.councils) { council in
+                Button {
+                    onOpenCouncil(council.id)
+                } label: {
+                    HStack(spacing: 8) {
+                        if council.needsInputCount > 0 {
+                            NeedsYouDot()
+                        } else {
+                            Image(systemName: "person.2")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Text(council.title)
+                            .font(.subheadline)
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        Spacer(minLength: 4)
+                        if council.runningCount > 0 {
+                            RunningGlyph()
+                        }
+                    }
+                    .contentShape(.rect)
+                }
+                .buttonStyle(.plain)
+                .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                    Button {
+                        onArchiveCouncil(council.id)
+                    } label: {
+                        Label("Archive", systemImage: "archivebox")
+                    }
+                    .tint(.orange)
+                }
+                .contextMenu {
+                    Button {
+                        onArchiveCouncil(council.id)
+                    } label: {
+                        Label("Archive", systemImage: "archivebox")
+                    }
+                    Button(role: .destructive) {
+                        onDeleteCouncil(council.id)
+                    } label: {
+                        Label("Delete", systemImage: "trash")
+                    }
+                }
+            }
             ForEach(orderedRows, id: \.thread.threadId) { item in
                 let thread = item.thread
                 let state = threadStates[thread.threadId]

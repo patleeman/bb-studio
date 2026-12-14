@@ -1106,6 +1106,84 @@
       "coverage": "generated method"
     },
     {
+      "file": "ios/iOS/Councils/CouncilsClient.swift",
+      "plugin": "studio",
+      "method": "councils.presets",
+      "coverage": "literal method checked against contract"
+    },
+    {
+      "file": "ios/iOS/Councils/CouncilsClient.swift",
+      "plugin": "studio",
+      "method": "councils.presetSave",
+      "coverage": "literal method checked against contract"
+    },
+    {
+      "file": "ios/iOS/Councils/CouncilsClient.swift",
+      "plugin": "studio",
+      "method": "councils.list",
+      "coverage": "literal method checked against contract"
+    },
+    {
+      "file": "ios/iOS/Councils/CouncilsClient.swift",
+      "plugin": "studio",
+      "method": "councils.get",
+      "coverage": "literal method checked against contract"
+    },
+    {
+      "file": "ios/iOS/Councils/CouncilsClient.swift",
+      "plugin": "studio",
+      "method": "councils.convene",
+      "coverage": "literal method checked against contract"
+    },
+    {
+      "file": "ios/iOS/Councils/CouncilsClient.swift",
+      "plugin": "studio",
+      "method": "councils.message",
+      "coverage": "literal method checked against contract"
+    },
+    {
+      "file": "ios/iOS/Councils/CouncilsClient.swift",
+      "plugin": "studio",
+      "method": "councils.crossCheck",
+      "coverage": "literal method checked against contract"
+    },
+    {
+      "file": "ios/iOS/Councils/CouncilsClient.swift",
+      "plugin": "studio",
+      "method": "councils.synthesize",
+      "coverage": "literal method checked against contract"
+    },
+    {
+      "file": "ios/iOS/Councils/CouncilsClient.swift",
+      "plugin": "studio",
+      "method": "councils.memberAdd",
+      "coverage": "literal method checked against contract"
+    },
+    {
+      "file": "ios/iOS/Councils/CouncilsClient.swift",
+      "plugin": "studio",
+      "method": "councils.memberRemove",
+      "coverage": "literal method checked against contract"
+    },
+    {
+      "file": "ios/iOS/Councils/CouncilsClient.swift",
+      "plugin": "studio",
+      "method": "councils.stop",
+      "coverage": "literal method checked against contract"
+    },
+    {
+      "file": "ios/iOS/Councils/CouncilsClient.swift",
+      "plugin": "studio",
+      "method": "councils.archive",
+      "coverage": "literal method checked against contract"
+    },
+    {
+      "file": "ios/iOS/Councils/CouncilsClient.swift",
+      "plugin": "studio",
+      "method": "councils.delete",
+      "coverage": "literal method checked against contract"
+    },
+    {
       "file": "ios/iOS/Home/BotControls.swift",
       "plugin": "studio",
       "method": "method",

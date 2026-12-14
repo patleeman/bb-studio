@@ -350,6 +350,7 @@ private struct ShellNoBotDestination: View {
         switch route {
         case .conversation(let id), .thread(let id): ConversationScreen(threadId: id)
         case .studio: StudioView()
+        case .council(let id): CouncilView(councilId: id).id(id)
         case .settings: SettingsView()
         case .newConversation(let text, _): NewThreadView(text: text, keepsDraft: true)
         default: RouteDestination(route: route)
@@ -413,6 +414,7 @@ struct ShellDestination: View {
                 BotTheme.choose(themeId, bot: bot, router: router, store: store, app: app)
             }
         case .studio: StudioView()
+        case .council(let id): CouncilView(councilId: id).id(id)
         case .settings: SettingsView()
         case .memorySkill(let botId, let name): MemorySkillRoute(botId: botId, name: name)
         case .memoryNewSkill(let botId): NewSkillScreen(store: MemoryStore.shared(botId: botId, client: app.client))

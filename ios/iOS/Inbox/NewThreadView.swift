@@ -63,6 +63,13 @@ struct NewThreadView: View {
     @State private var modelId = ""
     @State private var reasoning = ""
     @State private var permissionMode = ""
+    // Council mode state
+    @State private var councilMode = false
+    @State private var councilPresets: [CouncilPreset] = []
+    @State private var councilProviders: [CouncilProviderOption] = []
+    @State private var selectedCouncilPresetId: String?
+    @State private var councilMembers: [CouncilMemberSpec] = []
+    @State private var councilPickerOpen = false
 
     init(text: String = "", botId: String? = nil, explicitBot: Bool = false, keepsDraft: Bool = false, autoFocus: Bool = true, started: ((String, String?) -> Void)? = nil) {
         _text = State(initialValue: text)
@@ -90,8 +97,23 @@ struct NewThreadView: View {
             .contentShape(.rect)
             .onTapGesture { focused = false }
             .safeAreaInset(edge: .bottom, spacing: 0) { composer }
-            .navigationTitle(bot == nil ? "New thread" : "New conversation")
+            .navigationTitle(councilMode ? "New council" : (bot == nil ? "New thread" : "New conversation"))
             .navigationBarTitleDisplayMode(.inline)
+            .sheet(isPresented: $councilPickerOpen) {
+                CouncilPresetPickerSheet(
+                    presets: councilPresets,
+                    providers: councilProviders,
+                    selectedPresetId: $selectedCouncilPresetId,
+                    members: $councilMembers,
+                    onSavedPreset: { Task { await loadCouncilPresets() } }
+                )
+                .environmentObject(app)
+            }
+            .task(id: councilMode) {
+                if councilMode && councilPresets.isEmpty {
+                    await loadCouncilPresets()
+                }
+            }
             .onAppear {
                 sanitizeSingleThreadBot()
                 restoreDraft()
@@ -234,15 +256,25 @@ struct NewThreadView: View {
     private var composer: some View {
         VStack(alignment: .leading, spacing: 8) {
             if let error { Text(error).font(.footnote).foregroundStyle(.red) }
-            if !pickableBots.isEmpty {
+            if !pickableBots.isEmpty || councilMode {
                 NewThreadChips {
-                    withChip
+                    if !councilMode && !pickableBots.isEmpty {
+                        withChip
+                    }
+                    councilModeChip
+                    if councilMode {
+                        councilMembersChip
+                    }
+                }
+            } else {
+                NewThreadChips {
+                    councilModeChip
                 }
             }
             TalkIndicator(talk: talk)
             ComposerBar(
                 text: $text, focused: $focused, attachments: $attachments,
-                placeholder: TalkIndicator.placeholder(talk) ?? (bot.map { "Message \($0.name)" } ?? "Ask anything…"),
+                placeholder: TalkIndicator.placeholder(talk) ?? (councilMode ? "Ask the council anything…" : (bot.map { "Message \($0.name)" } ?? "Ask anything…")),
                 dictate: { talk.startDictation() }, talk: talk, clear: true, dictation: dictation,
                 compact: true, micTint: look.micTint, attaches: true, shiftTab: nil
             ) {
@@ -271,8 +303,60 @@ struct NewThreadView: View {
     /// A message, a project and a model: a provider's models still loading
     /// (or failed) leave none to name, and BB takes no empty model.
     private var canStart: Bool {
+        if councilMode {
+            return !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && !starter.busy && !dictation.blocksSend
+        }
         return (!text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !attachments.isEmpty) && !projectId.isEmpty && !starter.busy
             && !dictation.blocksSend && choice.model != nil
+    }
+
+    private var councilModeChip: some View {
+        Button {
+            withAnimation(.snappy) { councilMode.toggle() }
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: councilMode ? "person.2.fill" : "person.2")
+                    .font(.caption)
+                Text("Council")
+                    .lineLimit(1)
+            }
+            .font(.subheadline)
+            .foregroundStyle(councilMode ? Color(uiColor: .systemBackground) : .primary)
+            .padding(.horizontal, 12)
+            .frame(height: 32)
+            .background(councilMode ? AnyShapeStyle(.primary) : AnyShapeStyle(.fill.tertiary), in: .capsule)
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(councilMode ? "Council mode active" : "Switch to Council mode")
+    }
+
+    private var councilMembersChip: some View {
+        let names = councilMembers.map(\.name).joined(separator: ", ")
+        let label = names.isEmpty ? "Configure" : names
+        return Button {
+            councilPickerOpen = true
+        } label: {
+            HStack(spacing: 5) {
+                Text(label).lineLimit(1)
+                Image(systemName: "chevron.down").font(.caption2).foregroundStyle(.secondary)
+            }
+            .font(.subheadline)
+            .foregroundStyle(.primary)
+            .padding(.horizontal, 12)
+            .frame(height: 32)
+            .background(.fill.tertiary, in: .capsule)
+        }
+        .buttonStyle(.plain)
+    }
+
+    private func loadCouncilPresets() async {
+        guard let res = try? await client.councilPresets() else { return }
+        councilPresets = res.presets
+        councilProviders = res.providers
+        if councilMembers.isEmpty, let def = res.presets.first(where: \.isDefault) ?? res.presets.first {
+            selectedCouncilPresetId = def.id
+            councilMembers = def.members
+        }
     }
 
     /// Compact inline bot picker: any active Bot, or `Plain thread` (`botId: null`).
@@ -538,6 +622,26 @@ struct NewThreadView: View {
 
     /// Whether the conversation started; a failure leaves Send to try again.
     private func create() async -> Bool {
+        if councilMode {
+            let prompt = text.trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !prompt.isEmpty else { return false }
+            do {
+                let council = try await client.councilConvene(
+                    prompt: prompt,
+                    presetId: selectedCouncilPresetId,
+                    members: councilMembers.isEmpty ? nil : councilMembers,
+                    projectId: projectId.isEmpty ? nil : projectId,
+                    botId: bot?.id
+                )
+                sent = true
+                dismiss()
+                Router.shared.path = [.council(id: council.id)]
+                return true
+            } catch {
+                self.error = BBClient.describe(error, server: client.baseURL)
+                return false
+            }
+        }
         let botId = bot?.id
         let draftBot = draftBotId
         if botId == nil { savedProjectId = projectId }

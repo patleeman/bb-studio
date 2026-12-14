@@ -142,7 +142,7 @@ struct RouteDestination: View {
     var body: some View {
         switch route {
         case .page: threadsAndTools.studioStar(route)
-        case .thread, .pages, .automations, .automation, .botAutomation, .usage, .archived: threadsAndTools
+        case .thread, .pages, .automations, .automation, .botAutomation, .usage, .archived, .council: threadsAndTools
         default: studioItems.studioStar(route)
         }
     }
@@ -157,6 +157,7 @@ struct RouteDestination: View {
         case .botAutomation(let botId, let automation, let active): BotAutomationDetail(automation: automation, botId: botId, active: active).id(automation.id)
         case .usage: UsageView()
         case .archived: ArchivedView()
+        case .council(let id): CouncilView(councilId: id).id(id)
         default: EmptyView()
         }
     }
