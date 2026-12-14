@@ -1,7 +1,23 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import {
+  Archive,
+  ArrowUp,
+  ChevronDown,
+  ChevronRight,
+  ExternalLink,
+  Maximize2,
+  Minimize2,
+  Plus,
+  RefreshCw,
+  SlidersHorizontal,
+  Trash2,
+  UserPlus,
+  Users,
+  X,
+} from "lucide-react";
 import { marked } from "marked";
 import { toast } from "sonner";
-import { Icon, openAppPath, Tooltip } from "../../kit/app/index";
+import { openAppPath, Tooltip } from "../../kit/app/index";
 import { errorMessage } from "../../kit/format";
 import { Popover, PopoverContent, PopoverTrigger } from "../../kit/ui/popover";
 import { useCall, useLive } from "../../ui/live";
@@ -93,7 +109,7 @@ function TurnStepsBlock({ threadId, row }: { threadId: string; row: RawTimelineR
         onClick={() => void toggle()}
         className="inline-flex max-w-full items-center gap-1.5 rounded-md px-2 py-1 text-[11px] text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground"
       >
-        <Icon name={open ? "ChevronDown" : "ChevronRight"} className="size-3 shrink-0" />
+        {open ? <ChevronDown className="size-3 shrink-0" /> : <ChevronRight className="size-3 shrink-0" />}
         <span className="truncate">{label}</span>
       </button>
       {open ? (
@@ -199,7 +215,7 @@ function MemberColumn({
               onClick={onToggleFocus}
               className="flex size-6 items-center justify-center rounded text-muted-foreground hover:bg-state-hover hover:text-foreground"
             >
-              <Icon name={focused ? "Minimize2" : "Maximize2"} className="size-3.5" />
+              {focused ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}
             </button>
           </Tooltip>
           {member.threadId ? (
@@ -209,7 +225,7 @@ function MemberColumn({
                 onClick={() => openAppPath(`/threads/${encodeURIComponent(member.threadId!)}`)}
                 className="flex size-6 items-center justify-center rounded text-muted-foreground hover:bg-state-hover hover:text-foreground"
               >
-                <Icon name="ExternalLink" className="size-3.5" />
+                <ExternalLink className="size-3.5" />
               </button>
             </Tooltip>
           ) : null}
@@ -220,7 +236,7 @@ function MemberColumn({
                 onClick={onRemove}
                 className="flex size-6 items-center justify-center rounded text-muted-foreground hover:bg-state-hover hover:text-destructive"
               >
-                <Icon name="X" className="size-3.5" />
+                <X className="size-3.5" />
               </button>
             </Tooltip>
           ) : null}
@@ -380,7 +396,7 @@ function MemberEditorList({ members, providers, onChange }: MemberEditorListProp
                   aria-label={`Remove ${member.name}`}
                   className="flex size-7 items-center justify-center rounded text-muted-foreground hover:bg-state-hover hover:text-destructive"
                 >
-                  <Icon name="Trash2" className="size-3.5" />
+                  <Trash2 className="size-3.5" />
                 </button>
               ) : null}
             </div>
@@ -400,7 +416,7 @@ function MemberEditorList({ members, providers, onChange }: MemberEditorListProp
           onClick={add}
           className="inline-flex items-center gap-1 rounded-md border border-dashed border-border px-2.5 py-1 text-xs text-muted-foreground hover:bg-state-hover hover:text-foreground"
         >
-          <Icon name="Plus" className="size-3.5" />
+          <Plus className="size-3.5" />
           Add member
         </button>
       ) : null}
@@ -488,7 +504,7 @@ function NewCouncilView({
       <div className="flex w-full max-w-2xl flex-col gap-5">
         <div className="space-y-1 text-center">
           <div className="mx-auto flex size-10 items-center justify-center rounded-xl bg-foreground/[0.06] text-foreground">
-            <Icon name="Users" className="size-5" />
+            <Users className="size-5" />
           </div>
           <h1 className="text-lg font-semibold text-foreground">New Council</h1>
           <p className="text-xs text-muted-foreground">
@@ -520,7 +536,7 @@ function NewCouncilView({
             onClick={() => setEditingMembers((v) => !v)}
             className="inline-flex items-center gap-1 rounded-full border border-border px-2.5 py-1 text-xs text-muted-foreground hover:bg-state-hover hover:text-foreground"
           >
-            <Icon name="SlidersHorizontal" className="size-3" />
+            <SlidersHorizontal className="size-3" />
             {editingMembers ? "Done" : `Configure (${members.length})`}
           </button>
         </div>
@@ -582,7 +598,7 @@ function NewCouncilView({
               className="inline-flex items-center gap-1.5 rounded-full bg-foreground px-3.5 py-1.5 text-xs font-medium text-background transition-opacity hover:opacity-90 disabled:opacity-40"
             >
               {submitting ? "Starting…" : "Start council"}
-              <Icon name="ArrowUp" className="size-3.5" />
+              <ArrowUp className="size-3.5" />
             </button>
           </div>
         </div>
@@ -764,7 +780,7 @@ function ActiveCouncilView({
     <div className="flex h-full min-h-0 flex-1 flex-col">
       {/* Top council bar */}
       <header className="flex h-12 shrink-0 items-center gap-2 border-b border-border/60 px-4">
-        <Icon name="Users" className="size-4 shrink-0 text-muted-foreground" />
+        <Users className="size-4 shrink-0 text-muted-foreground" />
         <h1 className="min-w-0 truncate text-sm font-semibold text-foreground">{council.title}</h1>
         {runningCount > 0 ? (
           <span className="inline-flex shrink-0 items-center gap-1.5 rounded-full bg-success/15 px-2 py-0.5 text-[11px] font-medium text-success">
@@ -781,7 +797,7 @@ function ActiveCouncilView({
               onClick={() => void handleCrossCheck()}
               className="inline-flex h-7 items-center gap-1.5 rounded-md border border-border px-2.5 text-xs font-medium text-foreground hover:bg-state-hover disabled:opacity-40"
             >
-              <Icon name="RefreshCw" className={`size-3.5 ${crossChecking ? "animate-spin" : ""}`} />
+              <RefreshCw className={`size-3.5 ${crossChecking ? "animate-spin" : ""}`} />
               Cross-check
             </button>
           </Tooltip>
@@ -792,7 +808,7 @@ function ActiveCouncilView({
                 type="button"
                 className="inline-flex h-7 items-center gap-1 rounded-md border border-border px-2.5 text-xs font-medium text-foreground hover:bg-state-hover"
               >
-                <Icon name="UserPlus" className="size-3.5" />
+                <UserPlus className="size-3.5" />
                 Add
               </button>
             </PopoverTrigger>
@@ -853,7 +869,7 @@ function ActiveCouncilView({
               onClick={() => void handleArchive()}
               className="flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-state-hover hover:text-foreground"
             >
-              <Icon name="Archive" className="size-3.5" />
+              <Archive className="size-3.5" />
             </button>
           </Tooltip>
           <Tooltip label="New council" side="bottom">
@@ -862,7 +878,7 @@ function ActiveCouncilView({
               onClick={() => openAppPath("/plugins/studio/studio/councils/new")}
               className="flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-state-hover hover:text-foreground"
             >
-              <Icon name="Plus" className="size-3.5" />
+              <Plus className="size-3.5" />
             </button>
           </Tooltip>
         </div>
@@ -978,7 +994,7 @@ function ActiveCouncilView({
                 aria-label="Send message"
                 className="flex size-8 shrink-0 items-center justify-center rounded-full bg-foreground text-background transition-opacity hover:opacity-90 disabled:opacity-35"
               >
-                <Icon name="ArrowUp" className="size-4" />
+                <ArrowUp className="size-4" />
               </button>
             </div>
           </div>
