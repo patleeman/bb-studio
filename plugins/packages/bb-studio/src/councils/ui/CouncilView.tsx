@@ -10,15 +10,18 @@ import {
 } from "react";
 import {
   Archive,
-  ArrowUp,
   ChevronDown,
   ChevronRight,
+  CornerDownLeft,
   ExternalLink,
+  Loader2,
   Maximize2,
+  Mic,
   Minimize2,
   Plus,
   RefreshCw,
   Sparkles,
+  Square,
   Trash2,
   Users,
   X,
@@ -699,24 +702,50 @@ interface AttachedImage {
   mimeType: string;
 }
 
+interface QueuedFollowup {
+  id: string;
+  text: string;
+  createdAt: number;
+}
+
 function RoomComposer({
   members,
   sending,
+  anyRunning,
+  queuedFollowups,
   externalMention,
   onClearExternalMention,
   onSend,
+  onStop,
 }: {
   members: CouncilMemberState[];
   sending: boolean;
+  anyRunning: boolean;
+  queuedFollowups: QueuedFollowup[];
   externalMention: string | null;
   onClearExternalMention: () => void;
-  onSend: (text: string, images: AttachedImage[]) => Promise<void>;
+  onSend: (text: string, images: AttachedImage[], mode: "auto" | "queue-if-active") => Promise<void>;
+  onStop: () => Promise<void>;
 }) {
+  const call = useCall();
   const [text, setText] = useState("");
   const [images, setImages] = useState<AttachedImage[]>([]);
   const [mentionIndex, setMentionIndex] = useState(0);
+  const [dictating, setDictating] = useState(false);
+  const [transcribing, setTranscribing] = useState(false);
+  const [stopping, setStopping] = useState(false);
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const recorderRef = useRef<MediaRecorder | null>(null);
+  const chunksRef = useRef<Blob[]>([]);
+
+  // Auto-grow textarea height smoothly like BB's native composer.
+  useEffect(() => {
+    const el = textareaRef.current;
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.min(Math.max(el.scrollHeight, 44), 200)}px`;
+  }, [text]);
 
   useEffect(() => {
     if (!externalMention) return;
@@ -728,6 +757,15 @@ function RoomComposer({
     textareaRef.current?.focus();
     onClearExternalMention();
   }, [externalMention, onClearExternalMention]);
+
+  useEffect(() => {
+    return () => {
+      if (recorderRef.current && recorderRef.current.state !== "inactive") {
+        recorderRef.current.stop();
+        recorderRef.current.stream.getTracks().forEach((t) => t.stop());
+      }
+    };
+  }, []);
 
   const mentionMatch = useMemo(() => /(?:^|\s)@([A-Za-z0-9._-]*)$/u.exec(text), [text]);
   const mentionOptions = useMemo(() => {
@@ -752,6 +790,64 @@ function RoomComposer({
     }
     setMentionIndex(0);
     textareaRef.current?.focus();
+  };
+
+  const toggleDictation = async () => {
+    if (transcribing) return;
+    if (dictating && recorderRef.current) {
+      recorderRef.current.stop();
+      setDictating(false);
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const mimeType = MediaRecorder.isTypeSupported("audio/webm;codecs=opus")
+        ? "audio/webm;codecs=opus"
+        : MediaRecorder.isTypeSupported("audio/webm")
+          ? "audio/webm"
+          : "audio/mp4";
+      const recorder = new MediaRecorder(stream, { mimeType });
+      chunksRef.current = [];
+      recorder.ondataavailable = (event) => {
+        if (event.data.size > 0) chunksRef.current.push(event.data);
+      };
+      recorder.onstop = async () => {
+        stream.getTracks().forEach((track) => track.stop());
+        const blob = new Blob(chunksRef.current, { type: mimeType });
+        chunksRef.current = [];
+        if (blob.size < 256) return;
+        setTranscribing(true);
+        try {
+          const base64 = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => {
+              const res = typeof reader.result === "string" ? reader.result : "";
+              const idx = res.indexOf(",");
+              resolve(idx >= 0 ? res.slice(idx + 1) : res);
+            };
+            reader.onerror = () => reject(reader.error);
+            reader.readAsDataURL(blob);
+          });
+          const { text: spoken } = await call("councils.transcribe", {
+            audioBase64: base64,
+            mimeType,
+          });
+          if (spoken.trim()) {
+            setText((cur) => (cur.trim() ? `${cur.trimEnd()} ${spoken.trim()}` : spoken.trim()));
+            textareaRef.current?.focus();
+          }
+        } catch (cause) {
+          toast.error(errorMessage(cause) || "Dictation failed.");
+        } finally {
+          setTranscribing(false);
+        }
+      };
+      recorderRef.current = recorder;
+      recorder.start();
+      setDictating(true);
+    } catch (cause) {
+      toast.error(errorMessage(cause) || "Microphone access denied.");
+    }
   };
 
   const addFiles = (files: FileList | File[]) => {
@@ -794,10 +890,20 @@ function RoomComposer({
     setText("");
     setImages([]);
     try {
-      await onSend(payloadText, payloadImages);
+      await onSend(payloadText, payloadImages, anyRunning ? "queue-if-active" : "auto");
     } catch {
       setText(clean);
       setImages(payloadImages);
+    }
+  };
+
+  const handleStopClick = async () => {
+    if (stopping) return;
+    setStopping(true);
+    try {
+      await onStop();
+    } finally {
+      setStopping(false);
     }
   };
 
@@ -831,13 +937,29 @@ function RoomComposer({
     }
   };
 
+  const hasContent = text.trim().length > 0 || images.length > 0;
+
   return (
     <div className="relative mx-auto w-full max-w-3xl">
+      {/* Queued follow-ups strip */}
+      {queuedFollowups.length > 0 ? (
+        <div className="mb-2 space-y-1 rounded-xl border border-white/[0.08] bg-black/45 px-3 py-2 text-xs backdrop-blur-md">
+          <div className="text-[10px] font-medium tracking-wide text-muted-foreground uppercase">
+            Queued follow-up{queuedFollowups.length > 1 ? `s (${queuedFollowups.length})` : ""}
+          </div>
+          {queuedFollowups.map((item) => (
+            <div key={item.id} className="truncate text-foreground/85">
+              {item.text}
+            </div>
+          ))}
+        </div>
+      ) : null}
+
       {/* Upward-opening @mention popover */}
       {mentionOptions.length > 0 ? (
         <div
           role="listbox"
-          className="absolute bottom-full left-0 z-30 mb-2 w-72 overflow-hidden rounded-xl border border-border bg-popover/95 p-1 shadow-xl backdrop-blur-md"
+          className="absolute bottom-full left-0 z-30 mb-2 w-72 overflow-hidden rounded-xl border border-white/[0.1] bg-popover/95 p-1 shadow-xl backdrop-blur-xl"
         >
           {mentionOptions.map((opt, idx) => (
             <button
@@ -860,25 +982,8 @@ function RoomComposer({
         </div>
       ) : null}
 
-      <div className="rounded-2xl border border-border bg-card/85 px-3.5 py-2.5 shadow-sm backdrop-blur-md focus-within:border-ring">
-        {images.length > 0 ? (
-          <div className="mb-2 flex flex-wrap gap-2">
-            {images.map((img) => (
-              <div key={img.id} className="relative">
-                <img src={img.dataUrl} alt={img.name} className="size-14 rounded-lg border border-border object-cover" />
-                <button
-                  type="button"
-                  onClick={() => setImages((cur) => cur.filter((x) => x.id !== img.id))}
-                  aria-label={`Remove ${img.name}`}
-                  className="absolute -top-1.5 -right-1.5 flex size-4 items-center justify-center rounded-full bg-foreground text-background"
-                >
-                  <X className="size-2.5" />
-                </button>
-              </div>
-            ))}
-          </div>
-        ) : null}
-
+      {/* Native BB-style glass composer card */}
+      <div className="rounded-xl border border-white/[0.1] bg-black/50 px-3.5 pt-3 pb-2.5 shadow-lg backdrop-blur-xl transition-colors focus-within:border-white/[0.2]">
         <textarea
           ref={textareaRef}
           value={text}
@@ -889,11 +994,29 @@ function RoomComposer({
           onPaste={handlePaste}
           onKeyDown={onKeyDown}
           rows={1}
-          placeholder="Message the council or @ping a member…"
-          className="max-h-40 min-h-[28px] w-full resize-none bg-transparent py-1 text-sm text-foreground placeholder:text-muted-foreground focus:outline-none"
+          placeholder={anyRunning ? "Queue a follow-up or @ping a member…" : "Follow up or @ping a member…"}
+          className="max-h-[200px] min-h-[44px] w-full resize-none bg-transparent text-[14px] leading-relaxed text-foreground placeholder:text-muted-foreground/75 focus:outline-none"
         />
 
-        <div className="mt-1.5 flex items-center gap-1.5">
+        {images.length > 0 ? (
+          <div className="mt-2 mb-1 flex flex-wrap gap-2">
+            {images.map((img) => (
+              <div key={img.id} className="relative">
+                <img src={img.dataUrl} alt={img.name} className="h-14 w-20 rounded-lg border border-white/[0.12] object-cover" />
+                <button
+                  type="button"
+                  onClick={() => setImages((cur) => cur.filter((x) => x.id !== img.id))}
+                  aria-label={`Remove ${img.name}`}
+                  className="absolute -top-1.5 -right-1.5 flex size-4 items-center justify-center rounded-full bg-black/80 text-white ring-1 ring-white/20 hover:bg-black"
+                >
+                  <X className="size-2.5" />
+                </button>
+              </div>
+            ))}
+          </div>
+        ) : null}
+
+        <div className="mt-2 flex items-center gap-1.5">
           <input
             ref={fileInputRef}
             type="file"
@@ -909,7 +1032,7 @@ function RoomComposer({
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-state-hover hover:text-foreground"
+              className="flex size-7 items-center justify-center rounded-md text-muted-foreground hover:bg-white/[0.08] hover:text-foreground"
             >
               <Plus className="size-4" />
             </button>
@@ -922,22 +1045,81 @@ function RoomComposer({
                 key={m.id}
                 type="button"
                 onClick={() => insertMention(m.name)}
-                className="shrink-0 rounded-md bg-foreground/[0.06] px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-foreground/[0.12] hover:text-foreground"
+                className="shrink-0 rounded-md bg-white/[0.05] px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-white/[0.11] hover:text-foreground"
               >
                 @{m.name}
               </button>
             ))}
           </div>
 
-          <button
-            type="button"
-            disabled={(!text.trim() && images.length === 0) || sending}
-            onClick={() => void submit()}
-            aria-label="Send message"
-            className="flex size-7 shrink-0 items-center justify-center rounded-full bg-foreground text-background transition-opacity hover:opacity-90 disabled:opacity-35"
-          >
-            <ArrowUp className="size-4" />
-          </button>
+          {/* Dictation mic button — always visible next to Send/Stop */}
+          <Tooltip label={dictating ? "Stop dictation" : transcribing ? "Transcribing…" : "Dictate"} side="top">
+            <button
+              type="button"
+              disabled={transcribing}
+              onClick={() => void toggleDictation()}
+              aria-label={dictating ? "Stop dictation" : "Dictate"}
+              className={`flex size-7 shrink-0 items-center justify-center rounded-md transition-colors ${
+                dictating
+                  ? "bg-red-500/20 text-red-400 hover:bg-red-500/30"
+                  : "text-muted-foreground hover:bg-white/[0.08] hover:text-foreground"
+              }`}
+            >
+              {transcribing ? (
+                <Loader2 className="size-4 animate-spin" />
+              ) : dictating ? (
+                <span className="size-2.5 animate-pulse rounded-full bg-red-400" />
+              ) : (
+                <Mic className="size-4" />
+              )}
+            </button>
+          </Tooltip>
+
+          {/* Stop button when running */}
+          {anyRunning && !hasContent ? (
+            <Tooltip label="Stop all members" side="top">
+              <button
+                type="button"
+                disabled={stopping}
+                onClick={() => void handleStopClick()}
+                aria-label="Stop council"
+                className="flex h-7 w-9 shrink-0 items-center justify-center rounded-lg bg-white/90 text-black transition-opacity hover:bg-white disabled:opacity-40"
+              >
+                <Square className="size-3 fill-current" />
+              </button>
+            </Tooltip>
+          ) : (
+            <div className="flex items-center gap-1">
+              {anyRunning ? (
+                <Tooltip label="Stop all members" side="top">
+                  <button
+                    type="button"
+                    disabled={stopping}
+                    onClick={() => void handleStopClick()}
+                    aria-label="Stop council"
+                    className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-white/[0.08] hover:text-foreground"
+                  >
+                    <Square className="size-3 fill-current" />
+                  </button>
+                </Tooltip>
+              ) : null}
+              <Tooltip label={anyRunning ? "Queue follow-up" : "Send"} side="top">
+                <button
+                  type="button"
+                  disabled={!hasContent || sending}
+                  onClick={() => void submit()}
+                  aria-label={anyRunning ? "Queue follow-up" : "Send message"}
+                  className={`flex h-7 w-9 shrink-0 items-center justify-center rounded-lg transition-all ${
+                    hasContent && !sending
+                      ? "bg-white text-black hover:bg-white/90"
+                      : "bg-white/[0.14] text-white/45"
+                  }`}
+                >
+                  <CornerDownLeft className="size-3.5" />
+                </button>
+              </Tooltip>
+            </div>
+          )}
         </div>
       </div>
     </div>
@@ -1023,11 +1205,19 @@ function ActiveCouncilView({
   const [discussing, setDiscussing] = useState(false);
   const [synthesizing, setSynthesizing] = useState(false);
   const [pendingPing, setPendingPing] = useState<string | null>(null);
+  const [queuedFollowups, setQueuedFollowups] = useState<QueuedFollowup[]>([]);
   const streamScrollRef = useRef<HTMLDivElement | null>(null);
   const prevTurnCount = useRef(0);
 
   const runningMembers = useMemo(() => council.members.filter((m) => m.status === "running"), [council.members]);
   const anyRunning = runningMembers.length > 0;
+
+  // Clear optimistic queued banners once all members finish or pick them up.
+  useEffect(() => {
+    if (!anyRunning && queuedFollowups.length > 0) {
+      setQueuedFollowups([]);
+    }
+  }, [anyRunning, queuedFollowups.length]);
 
   const fetchTimelines = useCallback(async () => {
     const entries = await Promise.all(
@@ -1069,8 +1259,11 @@ function ActiveCouncilView({
     return list.length > 0 ? list[list.length - 1]! : null;
   }, [council.syntheses]);
 
-  const handleSend = async (text: string, images: AttachedImage[]) => {
+  const handleSend = async (text: string, images: AttachedImage[], mode: "auto" | "queue-if-active") => {
     setSending(true);
+    if (mode === "queue-if-active") {
+      setQueuedFollowups((cur) => [...cur, { id: `${Date.now()}`, text, createdAt: Date.now() }]);
+    }
     try {
       const inputParts: unknown[] = [
         { type: "text", text, mentions: [] },
@@ -1085,14 +1278,28 @@ function ActiveCouncilView({
         councilId: council.id,
         text,
         input: inputParts,
+        mode,
       });
       onRefresh();
       void fetchTimelines();
     } catch (cause) {
+      if (mode === "queue-if-active") {
+        setQueuedFollowups((cur) => cur.slice(0, -1));
+      }
       toast.error(errorMessage(cause) || "Couldn't send message.");
       throw cause;
     } finally {
       setSending(false);
+    }
+  };
+
+  const handleStop = async () => {
+    try {
+      await call("councils.stop", { councilId: council.id });
+      setQueuedFollowups([]);
+      onRefresh();
+    } catch (cause) {
+      toast.error(errorMessage(cause) || "Couldn't stop council.");
     }
   };
 
@@ -1313,14 +1520,17 @@ function ActiveCouncilView({
         </div>
       )}
 
-      {/* Clean room composer with upward @Member menu */}
+      {/* Clean room composer with upward @Member menu, dictation, queue, and stop */}
       <div className="shrink-0 px-4 pt-2 pb-4">
         <RoomComposer
           members={council.members}
           sending={sending}
+          anyRunning={anyRunning}
+          queuedFollowups={queuedFollowups}
           externalMention={pendingPing}
           onClearExternalMention={() => setPendingPing(null)}
           onSend={handleSend}
+          onStop={handleStop}
         />
       </div>
     </div>

@@ -159,8 +159,20 @@ export const councilsContract = defineRpcContract({
       text: z.string().trim().min(1).max(40_000),
       input: z.array(z.any()).optional(),
       targets: z.array(z.string()).optional(),
+      mode: z.enum(["auto", "queue-if-active", "steer"]).optional(),
     }),
     output: z.object({ council: councilDetail }),
+  },
+  "councils.stop": {
+    input: z.object({ councilId: z.string().min(1) }),
+    output: z.object({ council: councilDetail }),
+  },
+  "councils.transcribe": {
+    input: z.object({
+      audioBase64: z.string().min(1),
+      mimeType: z.string().min(1).max(100),
+    }),
+    output: z.object({ text: z.string() }),
   },
   "councils.crossCheck": {
     input: z.object({

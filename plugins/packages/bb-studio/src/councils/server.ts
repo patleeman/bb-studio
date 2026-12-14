@@ -419,6 +419,7 @@ export function setupCouncils({ bb, db }: SetupCouncilsDeps): { store: CouncilSt
     text: string;
     input?: unknown[];
     targets?: string[];
+    mode?: "auto" | "queue-if-active" | "steer";
   }): Promise<CouncilDetail> => {
     const council = store.getCouncil(input.councilId);
     if (!council) throw new Error(`Council "${input.councilId}" not found.`);
@@ -444,13 +445,30 @@ export function setupCouncils({ bb, db }: SetupCouncilsDeps): { store: CouncilSt
         }
         await bb.sdk.threads.send({
           threadId: member.thread_id,
-          mode: "auto",
+          mode: (input.mode ?? "auto") as never,
           input: buildThreadInput(input.text, input.input) as never,
         });
       }),
     );
 
     store.touchCouncil(council.id);
+    publishChanged();
+    return buildDetail(store.getCouncil(council.id)!);
+  };
+
+  const stopCouncil = async (councilId: string): Promise<CouncilDetail> => {
+    const council = store.getCouncil(councilId);
+    if (!council) throw new Error(`Council "${councilId}" not found.`);
+    const members = store.listMembers(council.id);
+    await Promise.all(
+      members
+        .filter((m) => m.thread_id)
+        .map((m) =>
+          (bb.sdk.threads as { interrupt?: (args: { threadId: string }) => Promise<unknown> })
+            .interrupt?.({ threadId: m.thread_id! })
+            .catch(() => {}),
+        ),
+    );
     publishChanged();
     return buildDetail(store.getCouncil(council.id)!);
   };
@@ -727,6 +745,16 @@ export function setupCouncils({ bb, db }: SetupCouncilsDeps): { store: CouncilSt
     "councils.message": async (input) => ({
       council: await sendMessage(input),
     }),
+    "councils.stop": async (input) => ({
+      council: await stopCouncil(input.councilId),
+    }),
+    "councils.transcribe": async (input) => {
+      const bytes = Buffer.from(input.audioBase64, "base64");
+      const ext = input.mimeType.includes("mp4") ? "m4a" : input.mimeType.includes("ogg") ? "ogg" : "webm";
+      const file = new File([bytes], `dictation.${ext}`, { type: input.mimeType });
+      const result = await bb.sdk.system.transcribeVoice({ file });
+      return { text: (result?.text ?? "").trim() };
+    },
     "councils.crossCheck": async (input) => ({
       council: await runCrossCheck(input),
     }),
