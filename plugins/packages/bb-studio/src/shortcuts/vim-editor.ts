@@ -122,34 +122,85 @@ function dispatchInput(el: HTMLElement): void {
   el.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
-function setNormalCaret(el: HTMLTextAreaElement | HTMLInputElement, pos: number): void {
-  const clamped = Math.max(0, Math.min(el.value.length, pos));
-  const end = clamped < el.value.length && el.value[clamped] !== "\n" ? clamped + 1 : clamped;
-  el.setSelectionRange(clamped, end);
+interface TextSnapshot {
+  value: string;
+  pos: number;
 }
 
-function setNativeValue(el: HTMLTextAreaElement | HTMLInputElement, value: string, start: number, end?: number, blockCaret = true): void {
+const textareaHistory = new WeakMap<HTMLTextAreaElement | HTMLInputElement, { undo: TextSnapshot[]; redo: TextSnapshot[] }>();
+
+function pushUndoSnapshot(el: HTMLTextAreaElement | HTMLInputElement): void {
+  let hist = textareaHistory.get(el);
+  if (!hist) {
+    hist = { undo: [], redo: [] };
+    textareaHistory.set(el, hist);
+  }
+  const snap: TextSnapshot = { value: el.value, pos: el.selectionStart ?? 0 };
+  const top = hist.undo[hist.undo.length - 1];
+  if (!top || top.value !== snap.value) {
+    hist.undo.push(snap);
+    if (hist.undo.length > 50) hist.undo.shift();
+  }
+  hist.redo = [];
+}
+
+function setNormalCaret(el: HTMLTextAreaElement | HTMLInputElement, pos: number): void {
+  const clamped = Math.max(0, Math.min(el.value.length, pos));
+  el.setSelectionRange(clamped, clamped);
+}
+
+function applyRawValue(el: HTMLTextAreaElement | HTMLInputElement, value: string, start: number, end = start): void {
   const proto = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
   const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
   if (setter) setter.call(el, value);
   else el.value = value;
-  if (end !== undefined) {
-    el.setSelectionRange(start, end);
-  } else if (blockCaret) {
-    setNormalCaret(el, start);
-  } else {
-    el.setSelectionRange(start, start);
-  }
+  el.setSelectionRange(start, end);
   dispatchInput(el);
 }
 
-/** Applies the Normal-mode block-caret highlight on a textarea/input at its current cursor position. */
-export function applyNormalBlockCaret(el: HTMLElement | null): void {
-  if (!el || !isTextarea(el)) return;
-  setNormalCaret(el, el.selectionStart ?? 0);
+function setNativeValue(el: HTMLTextAreaElement | HTMLInputElement, value: string, start: number, end?: number): void {
+  pushUndoSnapshot(el);
+  const clamped = Math.max(0, Math.min(value.length, start));
+  applyRawValue(el, value, clamped, end ?? clamped);
 }
 
-/** Collapses the block caret back to a single insertion point (for Insert mode). */
+/** Undoes the last Vim edit in a textarea/input. Returns true if an undo step was applied. */
+export function undoEditorVim(el: HTMLElement | null): boolean {
+  if (!el) return false;
+  if (isTextarea(el)) {
+    const hist = textareaHistory.get(el);
+    const prev = hist?.undo.pop();
+    if (!prev) return false;
+    hist!.redo.push({ value: el.value, pos: el.selectionStart ?? 0 });
+    applyRawValue(el, prev.value, Math.min(prev.pos, prev.value.length));
+    return true;
+  }
+  if (el.isContentEditable) {
+    document.execCommand("undo");
+    return true;
+  }
+  return false;
+}
+
+/** Redoes the last undone Vim edit in a textarea/input. Returns true if a redo step was applied. */
+export function redoEditorVim(el: HTMLElement | null): boolean {
+  if (!el) return false;
+  if (isTextarea(el)) {
+    const hist = textareaHistory.get(el);
+    const next = hist?.redo.pop();
+    if (!next) return false;
+    hist!.undo.push({ value: el.value, pos: el.selectionStart ?? 0 });
+    applyRawValue(el, next.value, Math.min(next.pos, next.value.length));
+    return true;
+  }
+  if (el.isContentEditable) {
+    document.execCommand("redo");
+    return true;
+  }
+  return false;
+}
+
+/** Ensures a collapsed selection when transitioning between Visual/Normal/Insert modes. */
 export function collapseBlockCaret(el: HTMLElement | null): void {
   if (!el || !isTextarea(el)) return;
   const pos = el.selectionStart ?? 0;
@@ -761,6 +812,9 @@ function handleTextareaVim(
         const lo = lineBounds(text, Math.min(anchor, nextPos)).start;
         const hi = lineBounds(text, Math.max(anchor, nextPos)).end;
         el.setSelectionRange(lo, hi, nextPos < anchor ? "backward" : "forward");
+      } else if (nextPos === anchor && key === "h" && anchor > 0) {
+        // v selects [anchor, anchor+1]; pressing h should extend backward to [anchor-1, anchor+1] instead of collapsing to 0
+        el.setSelectionRange(anchor - 1, Math.min(text.length, anchor + 1), "backward");
       } else if (nextPos < anchor) {
         el.setSelectionRange(nextPos, anchor, "backward");
       } else {
@@ -833,6 +887,13 @@ function handleTextareaVim(
       : (lastFind.kind === "f" ? "F" : lastFind.kind === "F" ? "f" : lastFind.kind === "t" ? "T" : "t");
     const target = findCharOnLine(text, selStart, kind, lastFind.ch, count);
     if (target !== null) setNormalCaret(el, target);
+    return { handled: true };
+  }
+
+  // Undo (u)
+  if (key === "u") {
+    countDigits = "";
+    undoEditorVim(el);
     return { handled: true };
   }
 
@@ -1331,9 +1392,19 @@ export function applySedReplace(el: HTMLElement, command: string): { ok: true; c
     });
 
   if (isTextarea(el)) {
-    const isVisual = command.trim().startsWith("'<,'>");
-    const a = isVisual ? Math.min(el.selectionStart ?? 0, el.selectionEnd ?? 0) : 0;
-    const b = isVisual ? Math.max(el.selectionStart ?? 0, el.selectionEnd ?? 0) : el.value.length;
+    const trimmedCmd = command.trim();
+    const isVisual = trimmedCmd.startsWith("'<,'>");
+    const isGlobal = trimmedCmd.startsWith("%");
+    let a = 0;
+    let b = el.value.length;
+    if (isVisual) {
+      a = Math.min(el.selectionStart ?? 0, el.selectionEnd ?? 0);
+      b = Math.max(el.selectionStart ?? 0, el.selectionEnd ?? 0);
+    } else if (!isGlobal) {
+      const bounds = lineBounds(el.value, el.selectionStart ?? 0);
+      a = bounds.start;
+      b = bounds.end;
+    }
     const target = el.value.slice(a, b);
     const replaced = replaceWithCount(target);
     if (count > 0) {

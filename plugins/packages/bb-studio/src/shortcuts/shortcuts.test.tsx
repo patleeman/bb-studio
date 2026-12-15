@@ -412,18 +412,15 @@ it("supports Vim #2 (., r, ~, J, %, viw, showcmd), #3 (? search & sidebar /), #4
     composer.dispatchEvent(new KeyboardEvent("keydown", { key: "w", bubbles: true }));
     expect(getVimRegister("a")).toBe("hHllo ");
 
-    // Macro recording & replay: qa -> x -> q -> @a
+    // Real textarea undo (u) and redo (Ctrl+r)!
+    const beforeDel = composer.value;
     composer.setSelectionRange(0, 0);
-    composer.dispatchEvent(new KeyboardEvent("keydown", { key: "q", bubbles: true }));
-    composer.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true }));
-    expect(getVimState().recordingMacro).toBe("a");
     composer.dispatchEvent(new KeyboardEvent("keydown", { key: "x", bubbles: true }));
-    composer.dispatchEvent(new KeyboardEvent("keydown", { key: "q", bubbles: true }));
-    expect(getVimState().recordingMacro).toBeNull();
-    const afterFirst = composer.value;
-    composer.dispatchEvent(new KeyboardEvent("keydown", { key: "@", bubbles: true }));
-    composer.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true }));
-    expect(composer.value).toBe(afterFirst.slice(1));
+    expect(composer.value).toBe(beforeDel.slice(1));
+    composer.dispatchEvent(new KeyboardEvent("keydown", { key: "u", bubbles: true }));
+    expect(composer.value).toBe(beforeDel);
+    composer.dispatchEvent(new KeyboardEvent("keydown", { key: "r", ctrlKey: true, bubbles: true }));
+    expect(composer.value).toBe(beforeDel.slice(1));
 
     // Sidebar / search focuses matching thread
     runVimSidebarSearch("beta", 1);
@@ -439,7 +436,23 @@ it("supports Vim #2 (., r, ~, J, %, viw, showcmd), #3 (? search & sidebar /), #4
     wbEditor.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     expect(getVimState()).toMatchObject({ mode: "normal", pane: "workbench", inComposer: false });
 
-    // Ctrl+w > widens Workbench pane
+    // xterm.js terminal inside Workbench is a hard passthrough (Esc & Ctrl+h are NEVER stolen!)
+    const xtermWrap = document.createElement("div");
+    xtermWrap.className = "xterm";
+    const xtermInput = document.createElement("textarea");
+    xtermWrap.appendChild(xtermInput);
+    workbench.appendChild(xtermWrap);
+    xtermInput.focus();
+    const termEsc = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    xtermInput.dispatchEvent(termEsc);
+    expect(termEsc.defaultPrevented).toBe(false);
+    const termCtrlH = new KeyboardEvent("keydown", { key: "h", ctrlKey: true, bubbles: true, cancelable: true });
+    xtermInput.dispatchEvent(termCtrlH);
+    expect(termCtrlH.defaultPrevented).toBe(false);
+
+    // Ctrl+ArrowLeft hops cleanly out of xterm to Chat, then Ctrl+w > widens Workbench pane
+    xtermInput.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", ctrlKey: true, bubbles: true }));
+    expect(getVimState()).toMatchObject({ mode: "normal", pane: "chat" });
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "w", ctrlKey: true, bubbles: true }));
     expect(getVimState().pendingCmd).toBe("^W");
     window.dispatchEvent(new KeyboardEvent("keydown", { key: ">", bubbles: true }));
@@ -505,14 +518,15 @@ it("supports jump list (Ctrl+o/i, Ctrl+^), thread marks (m/'), block caret, , re
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "t", bubbles: true }));
     expect(activeId).toBe("thr_two");
 
-    // Block caret in Normal mode (highlights 1 char), collapses on `i`
+    // Normal mode keeps selection collapsed (no fake 1-char selection breaking Cmd+C/Cmd+X/drag)
     composer.focus();
     composer.setSelectionRange(2, 2);
     composer.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
     expect(composer.selectionStart).toBe(2);
-    expect(composer.selectionEnd).toBe(3);
+    expect(composer.selectionEnd).toBe(2);
+    expect(composer.getAttribute("data-studio-vim-caret")).toBe("normal");
 
-    // f n -> ; -> , reverses back
+    // f e -> ; -> , reverses back
     composer.dispatchEvent(new KeyboardEvent("keydown", { key: "f", bubbles: true }));
     composer.dispatchEvent(new KeyboardEvent("keydown", { key: "e", bubbles: true }));
     const firstE = composer.selectionStart;
@@ -522,7 +536,7 @@ it("supports jump list (Ctrl+o/i, Ctrl+^), thread marks (m/'), block caret, , re
     expect(composer.selectionStart).toBe(firstE);
 
     // * searches word under cursor in transcript
-    composer.setSelectionRange(2, 3); // on "needle"
+    composer.setSelectionRange(2, 2); // on "needle"
     composer.dispatchEvent(new KeyboardEvent("keydown", { key: "*", bubbles: true }));
     expect(row.getAttribute("data-studio-vim-row")).toBe("true");
 
@@ -540,7 +554,7 @@ it("supports jump list (Ctrl+o/i, Ctrl+^), thread marks (m/'), block caret, , re
     expect(zEv.defaultPrevented).toBe(true);
     expect(composer.value).toBe("a needle");
 
-    composer.setSelectionRange(4, 5);
+    composer.setSelectionRange(4, 4);
     const bsEv = new KeyboardEvent("keydown", { key: "Backspace", bubbles: true, cancelable: true });
     composer.dispatchEvent(bsEv);
     expect(bsEv.defaultPrevented).toBe(true);
@@ -550,15 +564,6 @@ it("supports jump list (Ctrl+o/i, Ctrl+^), thread marks (m/'), block caret, , re
     composer.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
     expect(getVimState()).toMatchObject({ mode: "insert", inComposer: true });
 
-    // Cmd+V in Normal mode collapses 1-char block caret and enters Insert so paste won't overwrite char
-    composer.setSelectionRange(2, 2);
-    composer.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    expect(composer.selectionEnd).toBe(3);
-    composer.dispatchEvent(new KeyboardEvent("keydown", { key: "v", metaKey: true, bubbles: true }));
-    expect(getVimState().mode).toBe("insert");
-    expect(composer.selectionStart).toBe(2);
-    expect(composer.selectionEnd).toBe(2);
-
     // Enter on a focused button in Chat Normal mode is NEVER hijacked to focus composer
     const actionBtn = document.createElement("button");
     actionBtn.textContent = "Approve";
@@ -567,6 +572,45 @@ it("supports jump list (Ctrl+o/i, Ctrl+^), thread marks (m/'), block caret, , re
     const enterBtnEv = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
     actionBtn.dispatchEvent(enterBtnEv);
     expect(enterBtnEv.defaultPrevented).toBe(false);
+
+    // Clicking non-focusable chat text while Sidebar is active switches pane back to Chat
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "h", bubbles: true }));
+    expect(getVimState().pane).toBe("sidebar");
+    row.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    expect(getVimState().pane).toBe("chat");
+
+    // :q in Workbench with real [data-tab-pill] closes the tab and NEVER archives the thread!
+    const archiveSpy = vi.fn();
+    setSidebarShortcutActions({
+      focusSidebar: () => {},
+      stepThread: () => {},
+      openPage: () => {},
+      activeThreadId: () => activeId,
+      archiveThread: archiveSpy,
+    });
+    const wb = document.createElement("div");
+    wb.setAttribute("data-sidebar-split-container", "");
+    const pill = document.createElement("div");
+    pill.setAttribute("data-tab-pill", "");
+    const pillBtn = document.createElement("button");
+    pillBtn.setAttribute("aria-pressed", "true");
+    const closeBtn = document.createElement("button");
+    closeBtn.setAttribute("data-tab-pill-close", "");
+    const closeSpy = vi.fn();
+    closeBtn.addEventListener("click", closeSpy);
+    pill.append(pillBtn, closeBtn);
+    wb.appendChild(pill);
+    host.appendChild(wb);
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "l", bubbles: true }));
+    expect(getVimState().pane).toBe("workbench");
+    executeVimCommand("q");
+    expect(closeSpy).toHaveBeenCalledTimes(1);
+    expect(archiveSpy).not.toHaveBeenCalled();
+
+    // Even if tab has no close button (fixed tab), :q in Workbench NEVER archives the thread!
+    closeBtn.remove();
+    executeVimCommand("q");
+    expect(archiveSpy).not.toHaveBeenCalled();
   } finally {
     dispose();
     setSidebarShortcutActions(null);

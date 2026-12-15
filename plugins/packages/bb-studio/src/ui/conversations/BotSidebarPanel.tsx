@@ -1135,6 +1135,7 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
   }, [modifierHeld, bots, collapsed, openNests]);
 
   const handleSidebarKeyDown = useCallback((event: ReactKeyboardEvent<HTMLElement>) => {
+    if (event.defaultPrevented) return;
     const root = navRef.current;
     if (!root) return;
     const target = event.target as HTMLElement | null;

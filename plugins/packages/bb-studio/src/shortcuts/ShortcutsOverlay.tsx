@@ -6,7 +6,7 @@ import { useCall, useLive } from "../ui/live";
 import { toast } from "sonner";
 import { useStudioSettings } from "../settings/ui/use-settings";
 import { filterShortcuts, isMacPlatform, SHORTCUT_CATEGORIES, type ShortcutCategory } from "./catalog";
-import { closeShortcutsModal, closeThreadPicker, installThreeZoneKeyboard, useShortcutsModalOpen, useThreadPicker, type ThreadPickerState } from "./state";
+import { closeShortcutsModal, closeThreadPicker, installThreeZoneKeyboard, installWorkbenchTabCycleShortcut, useShortcutsModalOpen, useThreadPicker, type ThreadPickerState } from "./state";
 import {
   cancelVimPrompt,
   closeVimEmojiPicker,
@@ -332,18 +332,20 @@ function VimCommandBar({
       cancelVimPrompt();
       return;
     }
-    // Tab / Shift+Tab wildmenu completion!
-    if (mode === "command" && event.key === "Tab" && completions.length > 0) {
+    // Tab / Shift+Tab wildmenu completion (always preventDefault so Tab never blurs & closes the bar!)
+    if (mode === "command" && event.key === "Tab") {
       event.preventDefault();
       event.stopPropagation();
-      const delta = event.shiftKey ? -1 : 1;
-      const nextIdx =
-        selectedCompletion < 0
-          ? (delta > 0 ? 0 : completions.length - 1)
-          : (selectedCompletion + delta + completions.length) % completions.length;
-      setSelectedCompletion(nextIdx);
-      const item = completions[nextIdx];
-      if (item) setValue(item.insertText);
+      if (completions.length > 0) {
+        const delta = event.shiftKey ? -1 : 1;
+        const nextIdx =
+          selectedCompletion < 0
+            ? (delta > 0 ? 0 : completions.length - 1)
+            : (selectedCompletion + delta + completions.length) % completions.length;
+        setSelectedCompletion(nextIdx);
+        const item = completions[nextIdx];
+        if (item) setValue(item.insertText);
+      }
       return;
     }
     if (event.key === "Enter") {
@@ -351,16 +353,14 @@ function VimCommandBar({
       event.stopPropagation();
       if (mode === "command") {
         const picked = selectedCompletion >= 0 ? completions[selectedCompletion] : undefined;
-        if (picked?.run) {
-          cancelVimPrompt(false);
-          picked.run();
-        } else if (picked && picked.insertText.endsWith(" ")) {
+        if (picked && !picked.run && picked.insertText.endsWith(" ")) {
           // Command expects an argument (e.g. `:b `, `:theme `, `:set `) — drill into its completions!
           setValue(picked.insertText);
           setCompletionQuery(picked.insertText);
           setSelectedCompletion(-1);
         } else {
-          executeVimCommand(value);
+          // Always route through executeVimCommand so history, status flash, and focus restoration work uniformly!
+          executeVimCommand(picked ? picked.insertText : value);
         }
       } else if (searchScope === "sidebar") {
         runVimSidebarSearch(value, searchDirection);
@@ -419,8 +419,7 @@ function VimCommandBar({
               onMouseDown={(e) => {
                 e.preventDefault();
                 if (item.run) {
-                  cancelVimPrompt(false);
-                  item.run();
+                  executeVimCommand(item.insertText);
                 } else {
                   setValue(item.insertText);
                   setCompletionQuery(item.insertText);
@@ -531,14 +530,6 @@ function VimStatusPill() {
         <span className="uppercase text-muted-foreground">
           {vim.inComposer ? (vim.pane === "workbench" ? "WB EDITOR" : "COMPOSER") : vim.pane}
         </span>
-        {vim.recordingMacro ? (
-          <>
-            <span className="text-muted-foreground/60">·</span>
-            <span data-testid="vim-recording" className="normal-case text-rose-400">
-              recording @{vim.recordingMacro}
-            </span>
-          </>
-        ) : null}
         {vim.pendingCmd ? (
           <>
             <span className="text-muted-foreground/60">·</span>
@@ -563,7 +554,11 @@ export function ShortcutsOverlay() {
   const picker = useThreadPicker();
   const { values, set } = useStudioSettings();
   const vimEnabled = values?.vimMode === true;
-  useEffect(() => installThreeZoneKeyboard(), []);
+  useEffect(() => installWorkbenchTabCycleShortcut(), []);
+  useEffect(() => {
+    if (vimEnabled) return;
+    return installThreeZoneKeyboard();
+  }, [vimEnabled]);
   useEffect(() => {
     setVimDisableHandler(() => { void set({ vimMode: false }); });
     setVimSettingsBridge({

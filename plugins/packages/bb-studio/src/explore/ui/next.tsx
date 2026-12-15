@@ -90,7 +90,7 @@ export function NextDirective({ attributes, message }: PluginMessageDirectivePro
     activeCardRegistry.set(threadId, entry);
 
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.metaKey || event.ctrlKey || event.altKey) return;
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
       if (activeCardRegistry.get(threadId)?.id !== messageId) return;
       if (isEditableElement(event.target) || isEditableElement(document.activeElement)) return;
       const digit = Number(event.key);

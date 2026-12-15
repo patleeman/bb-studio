@@ -63,17 +63,49 @@ export function focusComposerElement(): boolean {
   return true;
 }
 
-/** Finds the active Workbench (secondary panel) container in BB's DOM. */
+function isElementVisible(el: HTMLElement): boolean {
+  if (el.hasAttribute("hidden") || el.getAttribute("aria-hidden") === "true" || el.getAttribute("data-state") === "closed") {
+    return false;
+  }
+  const style = typeof window !== "undefined" ? window.getComputedStyle(el) : null;
+  if (style && (style.display === "none" || style.visibility === "hidden")) return false;
+  if (el.offsetParent !== null) return true;
+  if (el.getBoundingClientRect().width > 0) return true;
+  // In layoutless test environments (happy-dom/jsdom), all rects are 0x0 — fall back to DOM/CSS visibility.
+  return typeof document !== "undefined" && document.body.getBoundingClientRect().width === 0;
+}
+
+/** Finds the active, visible Workbench (secondary panel) container in BB's DOM. Returns null if collapsed/closed. */
 export function findWorkbenchContainer(): HTMLElement | null {
   if (typeof document === "undefined") return null;
   const candidates = document.querySelectorAll<HTMLElement>(
     '[data-sidebar-split-container], [data-testid="secondary-panel-shelf"], [data-slot="secondary-panel"], [data-secondary-panel], [data-workbench-panel]',
   );
   for (const el of candidates) {
-    // Prefer a visible container (when panel is collapsed/hidden, offsetParent is null or width is 0)
-    if (el.offsetParent !== null || el.getBoundingClientRect().width > 0) return el;
+    if (isElementVisible(el)) return el;
   }
-  return candidates[0] ?? null;
+  return null;
+}
+
+/** Returns visible Workbench tab pills (real desktop `[data-tab-pill]` or fallback `[role="tab"]`). */
+export function getWorkbenchTabButtons(panel: HTMLElement | null = findWorkbenchContainer()): Array<{ root: HTMLElement; button: HTMLElement; isActive: boolean }> {
+  if (!panel) return [];
+  const pills = Array.from(panel.querySelectorAll<HTMLElement>("[data-tab-pill]")).filter((el) => isElementVisible(el));
+  if (pills.length > 0) {
+    return pills.map((pill) => {
+      const btn = pill.querySelector<HTMLElement>('button[aria-pressed], button:not([data-tab-pill-close])') ?? pill;
+      const isActive = btn.getAttribute("aria-pressed") === "true" || pill.getAttribute("data-active") === "true";
+      return { root: pill, button: btn, isActive };
+    });
+  }
+  const fallback = Array.from(
+    panel.querySelectorAll<HTMLElement>('[data-testid="secondary-panel-tab-strip"] [role="tab"], [role="tab"], [data-workbench-tab]'),
+  ).filter((el) => isElementVisible(el));
+  return fallback.map((el) => ({
+    root: el,
+    button: el,
+    isActive: el.getAttribute("aria-selected") === "true" || el.getAttribute("data-state") === "active" || el.getAttribute("data-active") === "true",
+  }));
 }
 
 /** Moves keyboard focus into the Workbench panel container (non-editable, so Normal mode / Esc never traps focus in an input). */
@@ -156,13 +188,11 @@ export function focusChatBrowseElement(): boolean {
 
 /** Cycles active Workbench tabs with ⌘⇧[ / ⌘⇧] by activating the adjacent tab in the panel tab strip. */
 export function cycleWorkbenchTab(delta: -1 | 1): boolean {
-  const panel = findWorkbenchContainer();
-  if (!panel) return false;
-  const tabs = Array.from(panel.querySelectorAll<HTMLElement>('[data-testid="secondary-panel-tab-strip"] [role="tab"], [role="tab"], [data-workbench-tab]')).filter((el) => el.offsetParent !== null);
+  const tabs = getWorkbenchTabButtons();
   if (tabs.length < 2) return false;
-  const current = tabs.findIndex((el) => el.getAttribute("aria-selected") === "true" || el.getAttribute("data-state") === "active" || el.getAttribute("data-active") === "true");
+  const current = tabs.findIndex((t) => t.isActive);
   const nextIdx = current < 0 ? 0 : (current + delta + tabs.length) % tabs.length;
-  tabs[nextIdx]?.click();
+  tabs[nextIdx]?.button.click();
   return true;
 }
 
@@ -177,30 +207,44 @@ export function detectFocusZone(target: EventTarget | null): FocusZone {
   return "chat";
 }
 
-function hasOpenOverlay(): boolean {
+/** Single shared overlay check for both 3-zone keyboard and Vim mode (ignores hidden/closed dialogs). */
+export function hasOpenOverlay(): boolean {
   if (typeof document === "undefined") return false;
-  return Boolean(
-    document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"], [data-testid="shortcuts-modal"], [data-testid="thread-picker-modal"]'),
+  const nodes = document.querySelectorAll<HTMLElement>(
+    '[role="dialog"], [role="alertdialog"], [role="menu"], [data-radix-popper-content-wrapper], [cmdk-root], [data-testid="shortcuts-modal"], [data-testid="thread-quick-pick"]',
   );
+  for (const el of nodes) {
+    if (isElementVisible(el)) return true;
+  }
+  return false;
+}
+
+/** Always-on ⌘⇧[ / ⌘⇧] Workbench tab cycling (works whether Vim mode is on or off). */
+export function installWorkbenchTabCycleShortcut(): () => void {
+  if (typeof window === "undefined") return () => {};
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
+    const mod = event.metaKey || event.ctrlKey;
+    if (mod && event.shiftKey && !event.altKey && (event.key === "[" || event.key === "]" || event.code === "BracketLeft" || event.code === "BracketRight")) {
+      const delta = (event.key === "[" || event.code === "BracketLeft") ? -1 : 1;
+      if (cycleWorkbenchTab(delta)) {
+        event.preventDefault();
+      }
+    }
+  };
+  window.addEventListener("keydown", onKeyDown);
+  return () => window.removeEventListener("keydown", onKeyDown);
 }
 
 /**
- * Installs the 3-zone keyboard controller (Sidebar ↔ Chat ↔ Workbench + Esc-to-browse + ⌘⇧[/] tabs).
+ * Installs the 3-zone keyboard controller (Sidebar ↔ Chat ↔ Workbench + Esc-to-browse).
+ * Mounted only when Vim mode is OFF so there is never a competing keyboard controller.
  */
 export function installThreeZoneKeyboard(): () => void {
   if (typeof window === "undefined") return () => {};
   const onKeyDown = (event: KeyboardEvent) => {
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
     const mod = event.metaKey || event.ctrlKey;
-
-    // ⌘⇧[ / ⌘⇧] → Previous / Next Workbench tab
-    if (mod && event.shiftKey && !event.altKey && (event.key === "[" || event.key === "]" || event.code === "BracketLeft" || event.code === "BracketRight")) {
-      const delta = (event.key === "[" || event.code === "BracketLeft") ? -1 : 1;
-      if (cycleWorkbenchTab(delta)) {
-        event.preventDefault();
-        return;
-      }
-    }
 
     if (hasOpenOverlay()) return;
 

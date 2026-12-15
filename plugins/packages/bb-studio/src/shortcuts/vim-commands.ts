@@ -72,6 +72,7 @@ const STATIC_COMMANDS: readonly { cmd: string; detail: string; keywords?: string
   { cmd: "s/", detail: "Search & replace in composer (:s/old/new/g)", keywords: "sed substitute replace regex" },
   { cmd: "%s/", detail: "Replace all in composer (:%s/old/new/g)", keywords: "sed substitute replace all" },
   { cmd: "w", detail: "Send composer message", keywords: "write send submit" },
+  { cmd: "wq", detail: "Send composer message", keywords: "write quit send submit" },
   { cmd: "q", detail: "Close active Workbench tab (or archive thread)", keywords: "quit close tab" },
   { cmd: "new", detail: "New thread or Council", keywords: "create conversation council" },
   { cmd: "new-bot", detail: "Create a new Bot", keywords: "bot create agent" },
@@ -366,14 +367,6 @@ export function runExtendedVimCommand(cmd: string, ctx: ExtendedCommandContext):
   }
   if (v === "vim" && (argLower === "off" || argLower === "0" || argLower === "false")) {
     ctx.disableVim?.();
-    return true;
-  }
-
-  // Bare thread name fallback (e.g. `:bufo` jumps straight to matching thread!)
-  const fallbackThread = readSidebarThreads().find((t) => fuzzyMatch(t.title, cmd));
-  if (fallbackThread) {
-    fallbackThread.element.click();
-    ctx.flash(`Switched to ${fallbackThread.title}`);
     return true;
   }
 
