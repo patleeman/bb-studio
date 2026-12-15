@@ -459,23 +459,30 @@ struct Directive {
         return parseReactions(raw)
     }
 
-    /// Pages' Next row, `::next{reply="👍 Ship it" btw="🐛 I noticed …" do="📄 Write up the plan as a page"}`:
-    /// quick replies, requests, and notes on what the agent noticed. Replies and
-    /// requests draft as "emoji label". Notes (`btw`, or the older
-    /// `explore="🐛 Label — why"`) show as written. Parsed as Pages' next.ts does.
+    /// Pages' Next row, `::next{summary="…" result="…" reply="👍 Ship it" btw="🐛 I noticed … -> Fix it ; Spin off" do="📄 Write up the plan as a page"}`:
+    /// briefing header, quick replies, requests, and notes on what the agent noticed.
+    /// Replies and requests draft as "emoji label". Notes (`btw`, or the older
+    /// `explore="🐛 Label — why"`) show as written with quick-select action buttons.
     struct Next: Equatable {
+        var summary: String? = nil
+        var result: String? = nil
         var reply: [String]
         var ask: [String]
         var notes: [Note] = []
-        var isEmpty: Bool { reply.isEmpty && ask.isEmpty && notes.isEmpty }
+        var isEmpty: Bool { summary == nil && result == nil && reply.isEmpty && ask.isEmpty && notes.isEmpty }
     }
 
-    /// A note back to the user: one or two sentences, with their emoji.
+    /// A note back to the user: one or two sentences, with their emoji and optional quick-select actions.
     struct Note: Equatable, Hashable {
         var emoji: String
         var text: String
-        /// 🐛 notes look broken or risky, so they offer Fix this.
+        var actions: [String] = []
+        /// 🐛 notes look broken or risky, so they default to Fix it.
         var isBug: Bool { emoji == "🐛" }
+        var resolvedActions: [String] {
+            if !actions.isEmpty { return actions }
+            return isBug ? ["Fix it", "Spin off thread"] : ["Follow up", "Spin off thread"]
+        }
     }
 
     static func next(in text: String) -> Next {
@@ -485,25 +492,59 @@ struct Directive {
     static func next(from directive: Directive?) -> Next {
         guard let directive, directive.name == "next" else { return Next(reply: [], ask: []) }
         let notes = parseNotes(directive.attributes["btw"], max: 3)
-        return Next(reply: parseNextItems(directive.attributes["reply"], max: 5),
+        let summary = parseBriefingText(directive.attributes["summary"], max: 160)
+        let result = parseBriefingText(directive.attributes["result"], max: 240)
+        return Next(
+            summary: summary,
+            result: result,
+            reply: parseNextItems(directive.attributes["reply"], max: 5),
             ask: parseNextItems(directive.attributes["do"], max: 3),
-            notes: notes.isEmpty ? parseNotes(directive.attributes["explore"], max: 4) : notes)
+            notes: notes.isEmpty ? parseNotes(directive.attributes["explore"], max: 4) : notes
+        )
     }
 
-    /// `|`-separated notes: an optional emoji (🔎 without one) and up to 280
-    /// characters of text, cut at a word. Repeats drop.
+    private static func parseBriefingText(_ raw: String?, max: Int) -> String? {
+        guard let raw else { return nil }
+        let cleaned = clean(String(raw.prefix(1_000)))
+        guard !cleaned.isEmpty else { return nil }
+        return cutLabel(cleaned, max: max)
+    }
+
+    /// `|`-separated notes: an optional emoji (🔎 without one), up to 280
+    /// characters of text, and optional trailing `-> Action 1 ; Action 2`. Repeats drop.
     static func parseNotes(_ raw: String?, max: Int) -> [Note] {
         guard let raw else { return [] }
         var seen = Set<String>()
         var notes: [Note] = []
         for part in String(raw.prefix(4_000)).components(separatedBy: "|") {
-            guard let (emoji, rest) = splitEmoji(clean(part)) else { continue }
+            let split = splitBtwActions(part)
+            guard let (emoji, rest) = splitEmoji(clean(split.note)) else { continue }
             let text = cutLabel(rest, max: 280)
             guard !text.isEmpty, seen.insert(text.lowercased()).inserted else { continue }
-            notes.append(Note(emoji: emoji, text: text))
+            notes.append(Note(emoji: emoji, text: text, actions: split.actions))
             if notes.count >= max { break }
         }
         return notes
+    }
+
+    private static func splitBtwActions(_ part: String) -> (note: String, actions: [String]) {
+        let arrowRange = part.range(of: "->", options: .backwards)
+        let fatArrowRange = part.range(of: "=>", options: .backwards)
+        let sep: Range<String.Index>?
+        switch (arrowRange, fatArrowRange) {
+        case let (a?, b?): sep = a.lowerBound > b.lowerBound ? a : b
+        case let (a?, nil): sep = a
+        case let (nil, b?): sep = b
+        case (nil, nil): sep = nil
+        }
+        guard let sep else { return (part, []) }
+        let notePart = String(part[..<sep.lowerBound])
+        let actionsPart = String(part[sep.upperBound...])
+        let actions = actionsPart
+            .components(separatedBy: ";")
+            .map { cutLabel(clean($0), max: 60) }
+            .filter { !$0.isEmpty }
+        return (notePart, Array(actions.prefix(2)))
     }
 
     /// Control characters, quotes and braces become spaces; runs of space collapse.

@@ -482,45 +482,109 @@ struct ImageViewer: View {
     }
 }
 
-/// Pages' Next row as a "What next?" card, as in BB web: labeled rows of
-/// replies, requests, and notes on what the agent noticed. Every tap drafts
-/// text into the composer.
+/// Pages' Next row as a two-tier briefing card, matching BB web:
+/// muted eyebrow summary + crisp result at the top, full-width reply/request
+/// chips in the middle, and a quiet tinted By the way footer with inline action chips.
 struct NextCard: View {
     let next: Directive.Next
     let react: (String) -> Void
+    @State private var taps = 0
+
+    private var hasBriefing: Bool { next.summary != nil || next.result != nil }
+    private var hasActions: Bool { !next.reply.isEmpty || !next.ask.isEmpty }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Text("What next?")
-                .font(.caption.weight(.medium))
-                .foregroundStyle(.secondary)
-            if !next.reply.isEmpty {
-                section("Reply") { ReactionChips(items: next.reply, react: react) }
-            }
-            if !next.ask.isEmpty {
-                section("Ask for") { ReactionChips(items: next.ask, request: true, react: react) }
-            }
-            if !next.notes.isEmpty {
-                section("By the way") {
-                    ReactionChips(items: Self.noteChips(for: next.notes), request: true, react: react)
+        VStack(alignment: .leading, spacing: 0) {
+            if hasBriefing {
+                VStack(alignment: .leading, spacing: 4) {
+                    if let summary = next.summary {
+                        Text(summary)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("next-summary")
+                    }
+                    if let result = next.result {
+                        Text(result)
+                            .font(.subheadline.weight(.medium))
+                            .foregroundStyle(.primary)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("next-result")
+                    }
                 }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+            } else {
+                Text("What next?")
+                    .font(.caption.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .padding(.horizontal, 12)
+                    .padding(.top, 10)
+                    .padding(.bottom, 6)
+            }
+
+            if hasActions {
+                if hasBriefing { Divider() }
+                VStack(alignment: .leading, spacing: 8) {
+                    if !next.reply.isEmpty {
+                        ReactionChips(items: next.reply, react: react)
+                    }
+                    if !next.ask.isEmpty {
+                        ReactionChips(items: next.ask, request: true, react: react)
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 10)
+            }
+
+            if !next.notes.isEmpty {
+                Divider()
+                VStack(alignment: .leading, spacing: 8) {
+                    ForEach(next.notes, id: \.self) { note in
+                        VStack(alignment: .leading, spacing: 6) {
+                            HStack(alignment: .top, spacing: 6) {
+                                Text(note.emoji)
+                                    .font(.caption)
+                                Text(note.text)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            FlowLayout(spacing: 6) {
+                                ForEach(note.resolvedActions, id: \.self) { action in
+                                    Button {
+                                        taps += 1
+                                        react("\(action): \(note.text)")
+                                    } label: {
+                                        Text(action)
+                                            .font(.caption.weight(.medium))
+                                            .foregroundStyle(.primary)
+                                            .padding(.horizontal, 9)
+                                            .padding(.vertical, 5)
+                                            .background(.fill.tertiary, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
+                                            .overlay(
+                                                RoundedRectangle(cornerRadius: 7, style: .continuous)
+                                                    .strokeBorder(.separator, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                                            )
+                                    }
+                                    .buttonStyle(.plain)
+                                    .accessibilityIdentifier("next-btw-action")
+                                }
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 9)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .background(Color.primary.opacity(0.03))
+                .sensoryFeedback(.selection, trigger: taps)
             }
         }
-        .padding(12)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .overlay(RoundedRectangle(cornerRadius: 12).strokeBorder(.separator))
+        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).strokeBorder(.separator))
         .accessibilityIdentifier("next-card")
-    }
-
-    /// A short label over each row, saying what its buttons are for.
-    private func section(_ title: String, @ViewBuilder content: () -> some View) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title)
-                .font(.caption2)
-                .foregroundStyle(.secondary)
-                .accessibilityAddTraits(.isHeader)
-            content()
-        }
     }
 
     /// Chip labels and draft text for By the way notes, matching BB web.

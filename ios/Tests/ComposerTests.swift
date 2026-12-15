@@ -114,6 +114,17 @@ final class ComposerTests: XCTestCase {
         ])
     }
 
+    func testNextCardBriefingAndBtwActions() {
+        let next = Directive.next(in: "::next{summary=\"You asked to test the new card\" result=\"Shipped the two-tier briefing layout\" reply=\"👍 Looks good\" btw=\"💡 Update a -> b mapping -> Update mapping ; Ignore|🐛 Cache misses on restart\"}")
+        XCTAssertEqual(next.summary, "You asked to test the new card")
+        XCTAssertEqual(next.result, "Shipped the two-tier briefing layout")
+        XCTAssertEqual(next.notes.count, 2)
+        XCTAssertEqual(next.notes[0].text, "Update a -> b mapping")
+        XCTAssertEqual(next.notes[0].resolvedActions, ["Update mapping", "Ignore"])
+        XCTAssertEqual(next.notes[1].text, "Cache misses on restart")
+        XCTAssertEqual(next.notes[1].resolvedActions, ["Fix it", "Spin off thread"])
+    }
+
     func testCommandAndReactionParsing() {
         XCTAssertEqual(CommandSuggestions.query(in: "/review"), "review")
         XCTAssertEqual(CommandSuggestions.query(in: "Please /review"), "review")
