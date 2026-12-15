@@ -49,19 +49,6 @@ final class TalkRecorder: ObservableObject {
     private var keepingAwake = false
     private static var activeKeepAwakeCount = 0
 
-    deinit {
-        if keepingAwake {
-            Task { @MainActor in
-                TalkRecorder.activeKeepAwakeCount = max(0, TalkRecorder.activeKeepAwakeCount - 1)
-                #if canImport(UIKit)
-                if TalkRecorder.activeKeepAwakeCount == 0 {
-                    UIApplication.shared.isIdleTimerDisabled = false
-                }
-                #endif
-            }
-        }
-    }
-
     private func setKeepAwake(_ active: Bool) {
         guard keepingAwake != active else { return }
         keepingAwake = active
@@ -92,8 +79,18 @@ final class TalkRecorder: ObservableObject {
     #endif
 
     /// A recorder dropped mid-capture (its view went away) releases the
-    /// microphone and the audio session; what it captured stays in the journal.
+    /// microphone, the audio session, and any idle-timer hold; what it captured stays in the journal.
     deinit {
+        if keepingAwake {
+            Task { @MainActor in
+                TalkRecorder.activeKeepAwakeCount = max(0, TalkRecorder.activeKeepAwakeCount - 1)
+                #if canImport(UIKit)
+                if TalkRecorder.activeKeepAwakeCount == 0 {
+                    UIApplication.shared.isIdleTimerDisabled = false
+                }
+                #endif
+            }
+        }
         if capture.isCapturing {
             _ = capture.stop()
             try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
