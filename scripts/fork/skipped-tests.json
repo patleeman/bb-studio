@@ -181,10 +181,6 @@
       "title": "seeds a new tab from the last arrangement, then reloads its own"
     },
     {
-      "file": "apps/app/src/lib/split-layout/openThreadInSplit.test.ts",
-      "title": "preserves search deep-link state when creating a split"
-    },
-    {
       "file": "apps/app/src/lib/split-layout/ops.test.ts",
       "title": "inserts in reading order, focuses the new pane, and enforces the cap"
     },
@@ -711,10 +707,6 @@
     {
       "file": "apps/app/src/components/settings/settings-search.test.ts",
       "title": "finds a setting by a word people remember instead of its title"
-    },
-    {
-      "file": "apps/server/test/threads/telemetry-initiator.test.ts",
-      "title": "sends the fixed value by default"
     },
     {
       "file": "apps/server/test/threads/thread-send-dispatch.test.ts",

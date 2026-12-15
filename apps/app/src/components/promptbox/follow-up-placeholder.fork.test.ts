@@ -7,7 +7,6 @@ import {
   SIGNED_OUT_PLACEHOLDER,
   forkPlaceholder,
   forkPlaceholderState,
-  threadHasNoUserMessage,
 } from "./follow-up-placeholder.fork";
 
 function placeholder(
@@ -50,18 +49,21 @@ const assistantRow = {
 
 describe("the first-message placeholder", () => {
   it("says Ask anything on an idle thread whose only message is the assistant's welcome", () => {
-    expect(threadHasNoUserMessage([assistantRow], false)).toBe(true);
+    expect(forkPlaceholderState([assistantRow], false)).toBe("first-message");
     expect(placeholder("idle", [assistantRow])).toBe(FIRST_MESSAGE_PLACEHOLDER);
   });
 
   it("does not count a message the system or an agent sent as the user's", () => {
     expect(
-      threadHasNoUserMessage([userRow("system"), userRow("agent"), assistantRow], false),
-    ).toBe(true);
+      forkPlaceholderState(
+        [userRow("system"), userRow("agent"), assistantRow],
+        false,
+      ),
+    ).toBe("first-message");
   });
 
   it("asks for a follow-up once the user has written", () => {
-    expect(threadHasNoUserMessage([userRow("user"), assistantRow], false)).toBe(false);
+    expect(forkPlaceholderState([userRow("user"), assistantRow], false)).toBeNull();
     expect(placeholder("idle", [userRow("user"), assistantRow])).toMatch(
       /^Ask for a follow-up/u,
     );
@@ -73,12 +75,12 @@ describe("the first-message placeholder", () => {
       kind: "turn",
       children: [userRow("user")],
     } as unknown as TimelineRow;
-    expect(threadHasNoUserMessage([turn], false)).toBe(false);
+    expect(forkPlaceholderState([turn], false)).toBeNull();
   });
 
   it("assumes a message exists when older rows are not loaded", () => {
-    expect(threadHasNoUserMessage([assistantRow], true)).toBe(false);
-    expect(threadHasNoUserMessage(undefined, false)).toBe(false);
+    expect(forkPlaceholderState([assistantRow], true)).toBeNull();
+    expect(forkPlaceholderState(undefined, false)).toBeNull();
   });
 
   it("keeps the error and running placeholders", () => {

@@ -321,7 +321,6 @@ export function forkSlotMethods(
       collected.hiddenHostEntries.push({
         id,
         navigation: list("navigation", registration.navigation),
-        pages: list("pages", registration.pages),
         settings: list("settings", registration.settings),
         settingsSections: list(
           "settingsSections",

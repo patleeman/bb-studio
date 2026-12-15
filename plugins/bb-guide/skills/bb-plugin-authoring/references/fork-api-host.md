@@ -218,10 +218,10 @@ not remount, and they return to the bar when the host or the flag goes.
 
 ## Hide bb's own entries
 
-- `app.slots.experimental_hideHostEntries({ id, navigation?, pages?,
+- `app.slots.experimental_hideHostEntries({ id, navigation?,
 settings?, settingsSections?, footer? })` → takes bb's own entries out of
   the app: sidebar navigation keys (`__bb__/skills`, `__bb__/extensions`, …
-  or `<pluginId>/<panelId>`), pages (`"skills"`: its address goes home),
+  or `<pluginId>/<panelId>`),
   settings (`"cli-skills"`, also left out of settings search), Settings
   pages (`"mobile"`: left out of the list, the palette and search; its
   address goes to General) and sidebar footer items by key

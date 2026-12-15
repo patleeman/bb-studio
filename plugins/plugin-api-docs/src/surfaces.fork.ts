@@ -39,7 +39,6 @@ const FORK_API_SYMBOLS: Readonly<Record<string, readonly string[]>> = {
     "ExperimentalModelPickerGateProps",
     "ForkPluginAppSlots.experimental_hideHostEntries",
     "ExperimentalHideHostEntriesRegistration",
-    "ExperimentalHostPage",
     "ExperimentalHostSetting",
     "ExperimentalHostSettingsSection",
     "ForkPluginAppSlots.experimental_threadHeader",

@@ -417,9 +417,9 @@
       "budget": 2
     },
     "apps/app/src/views/ToolsView.tsx": {
-      "seam": "app-backdrop, host-entries",
-      "intent": "One fork import at the top of the file and two lines in ResourceScrollPage: <ForkTitleHost kind=\"tools\" /> is the first child of the fill-viewport wrapper (box-border h-full w-full) and of the scrolling wrapper (relative h-full overflow-hidden, before the scroller, which must stay a direct child for fork.css's card rule). Empty and not displayed unless an app backdrop asks for layout.cards.titleRow. A second fork import at the top, and two lines at the start of SkillsView after useLocation: useForkHiddenHostPage(\"skills\") and returning its redirect when a plugin hides the Skills page.",
-      "budget": 6
+      "seam": "app-backdrop",
+      "intent": "One fork import at the top of the file and two lines in ResourceScrollPage: <ForkTitleHost kind=\"tools\" /> is the first child of the fill-viewport wrapper (box-border h-full w-full) and of the scrolling wrapper (relative h-full overflow-hidden, before the scroller, which must stay a direct child for fork.css's card rule). Empty and not displayed unless an app backdrop asks for layout.cards.titleRow.",
+      "budget": 3
     },
     "apps/app/src/lib/pierre-strict-mode-recovery.ts": {
       "seam": "app-backdrop",

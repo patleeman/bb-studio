@@ -13,15 +13,6 @@ function isPaneNode(value: unknown): boolean {
   return isRecord(value) && value.type === "pane";
 }
 
-export function isWorkbenchRowLayout(root: LayoutNode): boolean {
-  return (
-    root.type === "pane" ||
-    (root.dir === "row" &&
-      root.children.length <= WORKBENCH_MAX_PANES &&
-      root.children.every((child) => child.type === "pane"))
-  );
-}
-
 export function restoresWorkbenchSplit(storedValue: string | null): boolean {
   if (storedValue === null) return true;
   let value: unknown;
