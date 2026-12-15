@@ -118,6 +118,9 @@ function ForkComposerReplace({
     () => (key: string, reportThreadId: string, active: boolean) => {
       setReports((current) => {
         const previous = current.get(key);
+        if (!active && !previous?.active) {
+          return current;
+        }
         if (
           previous?.threadId === reportThreadId &&
           previous.active === active
@@ -139,7 +142,7 @@ function ForkComposerReplace({
     <>
       {entries.map((entry) => (
         <PluginSlotMount
-          key={`${entry.key}/${threadId}`}
+          key={entry.key}
           pluginId={entry.pluginId}
           slotKind="composerReplace/active"
           slotId={entry.slotId}
