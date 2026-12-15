@@ -37,8 +37,14 @@
   z-index: 10;
 }
 
-/* Vim Mode: unmistakable active-pane ring in Normal mode (only applied while vimMode is enabled). */
+/* Vim Mode: LazyVim-style subtle dimming of inactive panes + quiet 1px active hairline (no glow). */
+[data-studio-vim-dim="true"] {
+  opacity: 0.72;
+  transition: opacity 140ms ease;
+}
 [data-studio-vim-active="true"] {
-  box-shadow: inset 0 0 0 2px color-mix(in oklab, var(--ring, #6366f1) 75%, transparent) !important;
-  border-radius: 8px;
+  opacity: 1;
+  outline: 1px solid color-mix(in oklab, var(--foreground) 14%, transparent);
+  outline-offset: -1px;
+  transition: opacity 140ms ease;
 }

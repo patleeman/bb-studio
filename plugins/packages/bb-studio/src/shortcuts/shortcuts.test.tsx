@@ -156,12 +156,12 @@ it("toggles Vim Normal/Insert mode, hops panes with h/l, enters insert with i, a
 
   const dispose = installVimMode();
   try {
-    expect(getVimState()).toEqual({ enabled: true, mode: "normal", pane: "chat" });
+    expect(getVimState()).toMatchObject({ enabled: true, mode: "normal", pane: "chat" });
     expect(chat.getAttribute("data-studio-vim-active")).toBe("true");
 
     // h -> sidebar
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "h", bubbles: true }));
-    expect(getVimState()).toEqual({ enabled: true, mode: "normal", pane: "sidebar" });
+    expect(getVimState()).toMatchObject({ enabled: true, mode: "normal", pane: "sidebar" });
     expect(focusSidebar).toHaveBeenCalledTimes(1);
     expect(sidebar.getAttribute("data-studio-vim-active")).toBe("true");
 
@@ -174,12 +174,26 @@ it("toggles Vim Normal/Insert mode, hops panes with h/l, enters insert with i, a
 
     // i -> insert mode in composer
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "i", bubbles: true }));
-    expect(getVimState()).toEqual({ enabled: true, mode: "insert", pane: "chat" });
+    expect(getVimState()).toMatchObject({ enabled: true, mode: "insert", pane: "chat", inComposer: true });
     expect(document.activeElement).toBe(composer);
 
-    // Esc -> back to normal mode
+    // Type text, Esc -> Composer Normal mode (keeps focus in composer!)
+    composer.value = "hello world";
+    composer.setSelectionRange(0, 0);
     composer.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    expect(getVimState()).toEqual({ enabled: true, mode: "normal", pane: "chat" });
+    expect(getVimState()).toMatchObject({ enabled: true, mode: "normal", pane: "chat", inComposer: true });
+
+    // V (visual-line) -> q (quote) wraps line in Markdown blockquote
+    composer.dispatchEvent(new KeyboardEvent("keydown", { key: "V", bubbles: true }));
+    expect(getVimState().mode).toBe("visual-line");
+    composer.dispatchEvent(new KeyboardEvent("keydown", { key: "q", bubbles: true }));
+    expect(composer.value).toBe("> hello world");
+    expect(getVimState().mode).toBe("normal");
+
+    // Ctrl+ArrowLeft hops straight to sidebar even from composer!
+    composer.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", ctrlKey: true, bubbles: true }));
+    expect(getVimState()).toMatchObject({ mode: "normal", pane: "sidebar" });
+    expect(chat.getAttribute("data-studio-vim-dim")).toBe("true");
   } finally {
     dispose();
     setSidebarShortcutActions(null);

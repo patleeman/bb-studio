@@ -93,13 +93,47 @@ function searchKind(kinds: readonly TabKindId[]) {
   };
 }
 
+const URL_QUERY_RE = /^(?:https?:\/\/\S+|localhost(?::\d+)?(?:\/\S*)?|(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}(?::\d+)?(?:\/\S*)?)$/i;
+
+/** Normalizes a URL typed directly into the New Tab search box, or null if not a URL. */
+export function normalizeNewTabUrl(query: string): string | null {
+  const trimmed = query.trim();
+  if (!trimmed || trimmed.includes(" ") || !URL_QUERY_RE.test(trimmed)) return null;
+  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  if (/^localhost(?::\d+)?(?:\/|$)/i.test(trimmed)) return `http://${trimmed}`;
+  return `https://${trimmed}`;
+}
+
+async function searchDirectUrl(query: string, { signal, threadId }: { signal: AbortSignal; threadId: string | null }): Promise<readonly NewTabItem[]> {
+  if (signal.aborted || !runtime) return [];
+  const url = normalizeNewTabUrl(query);
+  if (!url) return [];
+  const navigate = runtime.navigate;
+  return [{
+    id: `url:${url}`,
+    title: `Open ${url}`,
+    kind: "Browser",
+    icon: "Globe",
+    updatedAt: Date.now(),
+    open: () => {
+      const wb = threadId ? workbenchOf(navigate, threadId) : null;
+      if (wb) {
+        void wb.open({ kind: "url", url }, { focus: true });
+      } else {
+        window.open(url, "_blank", "noopener,noreferrer");
+      }
+    },
+  }];
+}
+
 /**
- * Studio's New Tab registrations: Recent's rows, then one search group per
- * kind Studio opens, headed by the kind's plural ("Whiteboards"), in
- * registry order. bb's own kinds are bb's.
+ * Studio's New Tab registrations: Recent's rows, direct URL opening, then one
+ * search group per kind Studio opens, headed by the kind's plural ("Whiteboards"),
+ * in registry order. bb's own kinds are bb's.
  */
 export const STUDIO_NEW_TAB_ITEMS: readonly NewTabItemsRegistration[] = [
   { id: "recent", title: "Recent", useRecents: useStudioRecents },
+  { id: "browser-url", title: "Browser", search: searchDirectUrl },
   ...TAB_KIND_REGISTRY.filter((entry, at, all) => entry.owner !== "bb" && all.findIndex((each) => each.plural === entry.plural) === at)
     .map((entry) => ({ id: `kind-${entry.id}`, title: entry.plural, search: searchKind(TAB_KIND_REGISTRY.filter((each) => each.owner !== "bb" && each.plural === entry.plural).map((each) => each.id)) })),
 ];

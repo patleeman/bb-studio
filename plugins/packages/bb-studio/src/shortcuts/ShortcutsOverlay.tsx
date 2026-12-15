@@ -7,7 +7,7 @@ import { toast } from "sonner";
 import { useStudioSettings } from "../settings/ui/use-settings";
 import { filterShortcuts, isMacPlatform, SHORTCUT_CATEGORIES, type ShortcutCategory } from "./catalog";
 import { closeShortcutsModal, closeThreadPicker, installThreeZoneKeyboard, useShortcutsModalOpen, useThreadPicker, type ThreadPickerState } from "./state";
-import { installVimMode, useVimState } from "./vim";
+import { closeVimEmojiPicker, installVimMode, pickVimQuickEmoji, useVimState, VIM_QUICK_EMOJIS } from "./vim";
 
 function Keycaps({ keys }: { keys: readonly string[] }) {
   return (
@@ -270,18 +270,53 @@ function ThreadQuickPickModal({ picker }: { picker: ThreadPickerState }) {
 function VimStatusPill() {
   const vim = useVimState();
   if (!vim.enabled) return null;
-  const isNormal = vim.mode === "normal";
+  const modeLabel =
+    vim.mode === "insert" ? "INSERT"
+      : vim.mode === "visual" ? "VISUAL"
+        : vim.mode === "visual-line" ? "V-LINE"
+          : "NORMAL";
+  const modeTone =
+    vim.mode === "insert" ? "text-emerald-400"
+      : vim.mode === "visual" || vim.mode === "visual-line" ? "text-amber-400"
+        : "text-foreground";
   return (
-    <div
-      data-testid="vim-status-pill"
-      aria-live="polite"
-      className="pointer-events-none fixed bottom-2.5 right-3 z-40 flex items-center gap-1.5 rounded-full border border-border/80 bg-popover/90 px-2.5 py-0.5 font-mono text-[10px] font-semibold tracking-wider shadow-sm backdrop-blur-md"
-    >
-      <span className={isNormal ? "text-primary" : "text-emerald-400"}>
-        {isNormal ? "NORMAL" : "INSERT"}
-      </span>
-      <span className="text-muted-foreground/60">·</span>
-      <span className="uppercase text-muted-foreground">{vim.pane}</span>
+    <div className="fixed bottom-2.5 right-3 z-40 flex flex-col items-end gap-1.5">
+      {vim.emojiPickerOpen ? (
+        <div
+          data-testid="vim-emoji-bar"
+          className="flex items-center gap-1 rounded-lg border border-border bg-popover/95 px-2 py-1 shadow-lg backdrop-blur-md"
+        >
+          {VIM_QUICK_EMOJIS.map((emoji, index) => (
+            <button
+              key={emoji}
+              type="button"
+              onClick={() => pickVimQuickEmoji(emoji)}
+              className="flex items-center gap-0.5 rounded px-1 py-0.5 text-xs hover:bg-state-hover"
+            >
+              <kbd className="font-mono text-[9px] text-muted-foreground">{index === 9 ? 0 : index + 1}</kbd>
+              <span>{emoji}</span>
+            </button>
+          ))}
+          <button
+            type="button"
+            onClick={closeVimEmojiPicker}
+            className="ml-1 rounded px-1 text-[10px] text-muted-foreground hover:bg-state-hover"
+          >
+            Esc
+          </button>
+        </div>
+      ) : null}
+      <div
+        data-testid="vim-status-pill"
+        aria-live="polite"
+        className="pointer-events-none flex items-center gap-1.5 rounded-full border border-border/80 bg-popover/90 px-2.5 py-0.5 font-mono text-[10px] font-semibold tracking-wider shadow-sm backdrop-blur-md"
+      >
+        <span className={modeTone}>{modeLabel}</span>
+        <span className="text-muted-foreground/60">·</span>
+        <span className="uppercase text-muted-foreground">
+          {vim.inComposer ? "COMPOSER" : vim.pane}
+        </span>
+      </div>
     </div>
   );
 }

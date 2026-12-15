@@ -113,9 +113,10 @@ it("gives every row the drag payload its kind drops as", async () => {
   expect(items.map((item) => item.experimental_dragItem?.kind)).toEqual(entries.map((entry) => payload[entry.kind]));
 });
 
-it("searches under each kind's plural, with Recent on its own registration", () => {
+it("searches under each kind's plural, with Recent and Browser URL on their own registrations", () => {
   expect(STUDIO_NEW_TAB_ITEMS[0]).toMatchObject({ id: "recent" });
-  expect(STUDIO_NEW_TAB_ITEMS.slice(1).map((registration) => registration.title)).toEqual([...new Set(TAB_KIND_REGISTRY.filter((entry) => entry.owner !== "bb").map((entry) => entry.plural))]);
+  expect(STUDIO_NEW_TAB_ITEMS[1]).toMatchObject({ id: "browser-url", title: "Browser" });
+  expect(STUDIO_NEW_TAB_ITEMS.slice(2).map((registration) => registration.title)).toEqual([...new Set(TAB_KIND_REGISTRY.filter((entry) => entry.owner !== "bb").map((entry) => entry.plural))]);
   expect(STUDIO_NEW_TAB_ITEMS.map((registration) => registration.id)).toEqual(expect.arrayContaining(["kind-automations", "kind-todo"]));
   expect(STUDIO_NEW_TAB_ITEMS.slice(1).every((registration) => !registration.useRecents && registration.search)).toBe(true);
   expect(STUDIO_NEW_TAB_ITEMS.map((registration) => registration.title)).not.toContain("Studio");
