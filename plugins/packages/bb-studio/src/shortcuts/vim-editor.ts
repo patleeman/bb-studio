@@ -122,13 +122,46 @@ function dispatchInput(el: HTMLElement): void {
   el.dispatchEvent(new Event("input", { bubbles: true }));
 }
 
-function setNativeValue(el: HTMLTextAreaElement | HTMLInputElement, value: string, start: number, end = start): void {
+function setNormalCaret(el: HTMLTextAreaElement | HTMLInputElement, pos: number): void {
+  const clamped = Math.max(0, Math.min(el.value.length, pos));
+  const end = clamped < el.value.length && el.value[clamped] !== "\n" ? clamped + 1 : clamped;
+  el.setSelectionRange(clamped, end);
+}
+
+function setNativeValue(el: HTMLTextAreaElement | HTMLInputElement, value: string, start: number, end?: number, blockCaret = true): void {
   const proto = el.tagName === "TEXTAREA" ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
   const setter = Object.getOwnPropertyDescriptor(proto, "value")?.set;
   if (setter) setter.call(el, value);
   else el.value = value;
-  el.setSelectionRange(start, end);
+  if (end !== undefined) {
+    el.setSelectionRange(start, end);
+  } else if (blockCaret) {
+    setNormalCaret(el, start);
+  } else {
+    el.setSelectionRange(start, start);
+  }
   dispatchInput(el);
+}
+
+/** Applies the Normal-mode block-caret highlight on a textarea/input at its current cursor position. */
+export function applyNormalBlockCaret(el: HTMLElement | null): void {
+  if (!el || !isTextarea(el)) return;
+  setNormalCaret(el, el.selectionStart ?? 0);
+}
+
+/** Collapses the block caret back to a single insertion point (for Insert mode). */
+export function collapseBlockCaret(el: HTMLElement | null): void {
+  if (!el || !isTextarea(el)) return;
+  const pos = el.selectionStart ?? 0;
+  el.setSelectionRange(pos, pos);
+}
+
+/** Returns the word under the cursor in a textarea/input (used by `*` search). */
+export function getWordUnderCursor(el: HTMLElement | null): string {
+  if (!el || !isTextarea(el)) return "";
+  const range = resolveTextObjectRange(el.value, el.selectionStart ?? 0, "i", "w");
+  if (!range) return "";
+  return el.value.slice(range.start, range.end).trim();
 }
 
 // ---------------------------------------------------------------------------
@@ -499,7 +532,7 @@ function handleTextareaVim(
   const text = el.value;
   const selStart = el.selectionStart ?? 0;
   const selEnd = el.selectionEnd ?? selStart;
-  const pos = el.selectionDirection === "backward" ? selStart : selEnd;
+  const pos = submode === "normal" ? selStart : (el.selectionDirection === "backward" ? selStart : selEnd);
   const anchor = el.selectionDirection === "backward" ? selEnd : selStart;
   const now = Date.now();
   if ((pendingRegisterSelect || pendingOp || pendingTextObj || pendingVisualTextObj || pendingFind || pendingReplace || countDigits) && now - pendingAt > 1500) {
@@ -550,7 +583,7 @@ function handleTextareaVim(
       lastFind = { kind, ch: key };
       const target = findCharOnLine(text, pos, kind, key, count);
       if (target !== null) {
-        if (submode === "normal") el.setSelectionRange(target, target);
+        if (submode === "normal") setNormalCaret(el, target);
         else if (target < anchor) el.setSelectionRange(target, anchor, "backward");
         else el.setSelectionRange(anchor, target + 1, "forward");
       }
@@ -587,7 +620,7 @@ function handleTextareaVim(
     pendingOp = null;
     const count = takeCount();
     if (op === "g" && key === "g") {
-      el.setSelectionRange(0, 0);
+      setNormalCaret(el, 0);
       return { handled: true };
     }
     if ((op === "d" && key === "d") || (op === "c" && key === "c") || (op === "y" && key === "y")) {
@@ -601,20 +634,31 @@ function handleTextareaVim(
       writeRegister(text.slice(first.start, end), op === "y");
       if (op === "y") return { handled: true };
       if (op === "c") {
-        setNativeValue(el, text.slice(0, first.start) + text.slice(end), first.start);
+        setNativeValue(el, text.slice(0, first.start) + text.slice(end), first.start, first.start);
         return { handled: true, nextMode: "insert" };
       }
       lastEdit = { type: "dd", count };
       setNativeValue(el, text.slice(0, cutStart) + text.slice(cutEnd), cutStart);
       return { handled: true };
     }
-    if ((op === "d" || op === "c" || op === "y") && key === "w") {
-      let end = selStart;
-      for (let i = 0; i < count; i++) end = nextWordStart(text, end);
-      writeRegister(text.slice(selStart, end), op === "y");
+    if ((op === "d" || op === "c" || op === "y") && (key === "w" || key === "e" || key === "b" || key === "$" || key === "0" || key === "^")) {
+      let a = selStart;
+      let b = selStart;
+      if (key === "w") {
+        for (let i = 0; i < count; i++) b = nextWordStart(text, b);
+      } else if (key === "e") {
+        for (let i = 0; i < count; i++) b = wordEnd(text, b);
+      } else if (key === "b") {
+        for (let i = 0; i < count; i++) a = prevWordStart(text, a);
+      } else if (key === "$") {
+        b = lineBounds(text, selStart).end;
+      } else {
+        a = lineBounds(text, selStart).start;
+      }
+      writeRegister(text.slice(a, b), op === "y");
       if (op === "y") return { handled: true };
-      if (op === "d") lastEdit = { type: "dw", count };
-      setNativeValue(el, text.slice(0, selStart) + text.slice(end), selStart);
+      if (op === "d" && key === "w") lastEdit = { type: "dw", count };
+      setNativeValue(el, text.slice(0, a) + text.slice(b), a, op === "c" ? a : undefined);
       return { handled: true, nextMode: op === "c" ? "insert" : "normal" };
     }
     return { handled: true };
@@ -728,7 +772,11 @@ function handleTextareaVim(
   }
 
   // --- Normal mode inside composer ---
-  if (key === "i") { countDigits = ""; return { handled: true, nextMode: "insert" }; }
+  if (key === "i") {
+    countDigits = "";
+    el.setSelectionRange(selStart, selStart);
+    return { handled: true, nextMode: "insert" };
+  }
   if (key === "a") {
     countDigits = "";
     const next = Math.min(text.length, selStart + 1);
@@ -750,13 +798,13 @@ function handleTextareaVim(
   if (key === "o") {
     countDigits = "";
     const { end } = lineBounds(text, selStart);
-    setNativeValue(el, `${text.slice(0, end)}\n${text.slice(end)}`, end + 1);
+    setNativeValue(el, `${text.slice(0, end)}\n${text.slice(end)}`, end + 1, end + 1);
     return { handled: true, nextMode: "insert" };
   }
   if (key === "O") {
     countDigits = "";
     const { start } = lineBounds(text, selStart);
-    setNativeValue(el, `${text.slice(0, start)}\n${text.slice(start)}`, start);
+    setNativeValue(el, `${text.slice(0, start)}\n${text.slice(start)}`, start, start);
     return { handled: true, nextMode: "insert" };
   }
   if (key === "v") {
@@ -772,16 +820,19 @@ function handleTextareaVim(
     return { handled: true, nextMode: "visual-line" };
   }
 
-  // Find char on line: f/t/F/T and ; repeat
+  // Find char on line: f/t/F/T, ; repeat, , reverse repeat
   if (key === "f" || key === "t" || key === "F" || key === "T") {
     pendingFind = key;
     pendingAt = now;
     return { handled: true };
   }
-  if (key === ";" && lastFind) {
+  if ((key === ";" || key === ",") && lastFind) {
     const count = takeCount();
-    const target = findCharOnLine(text, selStart, lastFind.kind, lastFind.ch, count);
-    if (target !== null) el.setSelectionRange(target, target);
+    const kind = key === ";"
+      ? lastFind.kind
+      : (lastFind.kind === "f" ? "F" : lastFind.kind === "F" ? "f" : lastFind.kind === "t" ? "T" : "t");
+    const target = findCharOnLine(text, selStart, kind, lastFind.ch, count);
+    if (target !== null) setNormalCaret(el, target);
     return { handled: true };
   }
 
@@ -883,74 +934,68 @@ function handleTextareaVim(
     return { handled: true };
   }
 
-  // Motions with count
+  // Motions with count (using block caret in Normal mode)
   const count = takeCount();
   if (key === "h" || key === "ArrowLeft") {
-    const next = Math.max(0, selStart - count);
-    el.setSelectionRange(next, next);
+    setNormalCaret(el, Math.max(0, selStart - count));
     return { handled: true };
   }
   if (key === "l" || key === "ArrowRight") {
-    const next = Math.min(text.length, selStart + count);
-    el.setSelectionRange(next, next);
+    setNormalCaret(el, Math.min(text.length, selStart + count));
     return { handled: true };
   }
   if (key === "w") {
     let next = selStart;
     for (let i = 0; i < count; i++) next = nextWordStart(text, next);
-    el.setSelectionRange(next, next);
+    setNormalCaret(el, next);
     return { handled: true };
   }
   if (key === "b") {
     let next = selStart;
     for (let i = 0; i < count; i++) next = prevWordStart(text, next);
-    el.setSelectionRange(next, next);
+    setNormalCaret(el, next);
     return { handled: true };
   }
   if (key === "e") {
     let next = selStart;
     for (let i = 0; i < count; i++) next = wordEnd(text, next);
-    el.setSelectionRange(next, next);
+    setNormalCaret(el, next);
     return { handled: true };
   }
   if (key === "0" || key === "^") {
-    const { start } = lineBounds(text, selStart);
-    el.setSelectionRange(start, start);
+    setNormalCaret(el, lineBounds(text, selStart).start);
     return { handled: true };
   }
   if (key === "$") {
-    const { end } = lineBounds(text, selStart);
-    el.setSelectionRange(end, end);
+    setNormalCaret(el, lineBounds(text, selStart).end);
     return { handled: true };
   }
   if (key === "G") {
-    el.setSelectionRange(text.length, text.length);
+    setNormalCaret(el, text.length);
     return { handled: true };
   }
   if (key === "%") {
     const match = findMatchingBracket(text, selStart);
-    if (match !== null) el.setSelectionRange(match, match);
+    if (match !== null) setNormalCaret(el, match);
     return { handled: true };
   }
   if (key === "{") {
-    const target = jumpParagraph(text, selStart, -1, count);
-    el.setSelectionRange(target, target);
+    setNormalCaret(el, jumpParagraph(text, selStart, -1, count));
     return { handled: true };
   }
   if (key === "}") {
-    const target = jumpParagraph(text, selStart, 1, count);
-    el.setSelectionRange(target, target);
+    setNormalCaret(el, jumpParagraph(text, selStart, 1, count));
     return { handled: true };
   }
   if (key === "j" || key === "ArrowDown") {
     const moved = moveVerticalTextarea(text, selStart, 1, count);
-    el.setSelectionRange(moved.pos, moved.pos);
+    setNormalCaret(el, moved.pos);
     return { handled: true };
   }
   if (key === "k" || key === "ArrowUp") {
     const moved = moveVerticalTextarea(text, selStart, -1, count);
     if (moved.hitTop) return { handled: true, exitedTop: true };
-    el.setSelectionRange(moved.pos, moved.pos);
+    setNormalCaret(el, moved.pos);
     return { handled: true };
   }
 

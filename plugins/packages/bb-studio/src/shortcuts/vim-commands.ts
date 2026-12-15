@@ -63,6 +63,8 @@ export function readSidebarBots(): SidebarBotEntry[] {
 
 const STATIC_COMMANDS: readonly { cmd: string; detail: string; keywords?: string }[] = [
   { cmd: "b ", detail: "Switch thread (:b <name>)", keywords: "buffer thread switch open jump" },
+  { cmd: "b#", detail: "Alternate (previous) thread (Ctrl+^)", keywords: "buffer alternate previous back" },
+  { cmd: "marks", detail: "Show thread marks (m<a-z> / '<a-z>)", keywords: "bookmarks harpoon marks" },
   { cmd: "t ", detail: "Switch thread (:t <name>)", keywords: "thread buffer switch" },
   { cmd: "bot ", detail: "Switch Bot (:bot <name>)", keywords: "bot space switch" },
   { cmd: "theme ", detail: "Switch theme (:theme <name|next|prev|none>)", keywords: "appearance scene color" },

@@ -37,7 +37,7 @@ vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 import { filterShortcuts, SHORTCUT_CATALOG, studioShortcutCommands } from "./catalog";
 import { ShortcutsOverlay } from "./ShortcutsOverlay";
 import { MODIFIER_HOLD_DELAY_MS, openShortcutsModal, openThreadPicker, resetShortcutsState, setSidebarShortcutActions, useModifierHeld } from "./state";
-import { executeVimCommand, getVimState, installVimMode, runVimSidebarSearch, runVimThreadSearch } from "./vim";
+import { executeVimCommand, getVimState, installVimMode, recordVimThreadVisit, runVimSidebarSearch, runVimThreadSearch } from "./vim";
 import { getVimCommandCompletions } from "./vim-commands";
 import { applySedReplace, getVimRegister } from "./vim-editor";
 
@@ -446,5 +446,95 @@ it("supports Vim #2 (., r, ~, J, %, viw, showcmd), #3 (? search & sidebar /), #4
     expect(workbench.style.width).toMatch(/^\d+px$/);
   } finally {
     dispose();
+  }
+});
+
+it("supports jump list (Ctrl+o/i, Ctrl+^), thread marks (m/'), block caret, , reverse find, d$/d0, and * word search", async () => {
+  const nav = document.createElement("nav");
+  nav.setAttribute("data-testid", "bot-sidebar");
+  let activeId = "thr_one";
+  const thr1 = document.createElement("button");
+  thr1.setAttribute("data-sidebar-nav-item", "");
+  thr1.setAttribute("data-thread-id", "thr_one");
+  thr1.textContent = "Thread One";
+  thr1.addEventListener("click", () => { activeId = "thr_one"; });
+  const thr2 = document.createElement("button");
+  thr2.setAttribute("data-sidebar-nav-item", "");
+  thr2.setAttribute("data-thread-id", "thr_two");
+  thr2.textContent = "Thread Two";
+  thr2.addEventListener("click", () => { activeId = "thr_two"; });
+  nav.append(thr1, thr2);
+
+  const chat = document.createElement("div");
+  chat.setAttribute("data-thread-window", "");
+  const row = document.createElement("div");
+  row.setAttribute("data-timeline-row-id", "msg_target");
+  row.textContent = "Looking for needle here";
+  Object.defineProperty(row, "offsetParent", { value: chat });
+  const composer = document.createElement("textarea");
+  composer.setAttribute("data-testid", "composer-field");
+  composer.value = "a needle b needle c";
+  chat.append(row, composer);
+  host.append(nav, chat);
+
+  setSidebarShortcutActions({
+    focusSidebar: () => {},
+    stepThread: () => {},
+    openPage: () => {},
+    activeThreadId: () => activeId,
+    archiveThread: () => {},
+  });
+
+  const dispose = installVimMode();
+  try {
+    // Visit thr_one -> thr_two, then Ctrl+o jumps back to thr_one, Ctrl+i forward to thr_two
+    recordVimThreadVisit("thr_one");
+    activeId = "thr_two";
+    recordVimThreadVisit("thr_two");
+
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "o", ctrlKey: true, bubbles: true }));
+    expect(activeId).toBe("thr_one");
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "i", ctrlKey: true, bubbles: true }));
+    expect(activeId).toBe("thr_two");
+
+    // Mark thr_two as 't, switch to thr_one, then 't jumps back to thr_two
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "m", bubbles: true }));
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "t", bubbles: true }));
+    activeId = "thr_one";
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "'", bubbles: true }));
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "t", bubbles: true }));
+    expect(activeId).toBe("thr_two");
+
+    // Block caret in Normal mode (highlights 1 char), collapses on `i`
+    composer.focus();
+    composer.setSelectionRange(2, 2);
+    composer.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(composer.selectionStart).toBe(2);
+    expect(composer.selectionEnd).toBe(3);
+
+    // f n -> ; -> , reverses back
+    composer.dispatchEvent(new KeyboardEvent("keydown", { key: "f", bubbles: true }));
+    composer.dispatchEvent(new KeyboardEvent("keydown", { key: "e", bubbles: true }));
+    const firstE = composer.selectionStart;
+    composer.dispatchEvent(new KeyboardEvent("keydown", { key: ";", bubbles: true }));
+    expect(composer.selectionStart).toBeGreaterThan(firstE!);
+    composer.dispatchEvent(new KeyboardEvent("keydown", { key: ",", bubbles: true }));
+    expect(composer.selectionStart).toBe(firstE);
+
+    // * searches word under cursor in transcript
+    composer.setSelectionRange(2, 3); // on "needle"
+    composer.dispatchEvent(new KeyboardEvent("keydown", { key: "*", bubbles: true }));
+    expect(row.getAttribute("data-studio-vim-row")).toBe("true");
+
+    // d$ deletes to end of line
+    composer.focus();
+    composer.setSelectionRange(8, 8);
+    composer.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    composer.dispatchEvent(new KeyboardEvent("keydown", { key: "d", bubbles: true }));
+    composer.dispatchEvent(new KeyboardEvent("keydown", { key: "$", bubbles: true }));
+    expect(composer.value).toBe("a needle");
+  } finally {
+    dispose();
+    setSidebarShortcutActions(null);
   }
 });

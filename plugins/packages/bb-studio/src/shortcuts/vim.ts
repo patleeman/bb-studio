@@ -23,8 +23,11 @@ import {
 import { runExtendedVimCommand } from "./vim-commands";
 import {
   appendTextToComposer,
+  applyNormalBlockCaret,
   applySedReplace,
+  collapseBlockCaret,
   getEditorVimPendingDisplay,
+  getWordUnderCursor,
   handleEditorVimKey,
   insertEmojiAtComposerSelection,
   listVimRegisters,
@@ -104,6 +107,128 @@ let isReplayingMacro = false;
 let pendingWindowCmd = false;
 let pendingWindowAt = 0;
 
+// --- Jump list (Ctrl+o / Ctrl+i / Ctrl+^ / :b#) & Thread marks (m<a-z> / '<a-z>) (#1) ---
+const MARKS_STORAGE_KEY = "bb-studio:vim-thread-marks";
+let jumpList: string[] = [];
+let jumpIdx = -1;
+let isJumpingHistory = false;
+let pendingMarkSet = false;
+let pendingMarkJump = false;
+let threadMarks: Record<string, { threadId: string; title: string }> = {};
+
+function loadThreadMarks(): void {
+  try {
+    const raw = typeof localStorage !== "undefined" ? localStorage.getItem(MARKS_STORAGE_KEY) : null;
+    if (raw) threadMarks = JSON.parse(raw) as Record<string, { threadId: string; title: string }>;
+  } catch {
+    threadMarks = {};
+  }
+}
+
+function saveThreadMarks(): void {
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.setItem(MARKS_STORAGE_KEY, JSON.stringify(threadMarks));
+    }
+  } catch {
+    // ignore quota / private mode
+  }
+}
+
+export function recordVimThreadVisit(threadId?: string | null): void {
+  const id = threadId ?? getSidebarShortcutActions()?.activeThreadId() ?? null;
+  if (!id || isJumpingHistory) return;
+  if (jumpIdx >= 0 && jumpList[jumpIdx] === id) return;
+  jumpList = [...jumpList.slice(0, jumpIdx + 1), id].slice(-40);
+  jumpIdx = jumpList.length - 1;
+}
+
+function openSidebarThreadById(threadId: string): boolean {
+  if (typeof document === "undefined") return false;
+  const el = document.querySelector<HTMLElement>(
+    `[data-testid="bot-sidebar"] [data-sidebar-nav-item][data-thread-id="${CSS.escape(threadId)}"]`,
+  );
+  if (!el) return false;
+  isJumpingHistory = true;
+  try {
+    el.click();
+  } finally {
+    setTimeout(() => { isJumpingHistory = false; }, 0);
+  }
+  return true;
+}
+
+export function jumpVimThreadHistory(delta: -1 | 1): boolean {
+  recordVimThreadVisit();
+  const nextIdx = jumpIdx + delta;
+  if (nextIdx < 0 || nextIdx >= jumpList.length) {
+    flashVimStatus(delta < 0 ? "At oldest jump" : "At newest jump");
+    return false;
+  }
+  const targetId = jumpList[nextIdx]!;
+  if (!openSidebarThreadById(targetId)) {
+    flashVimStatus("Thread not in sidebar");
+    return false;
+  }
+  jumpIdx = nextIdx;
+  flashVimStatus(`Jump ${nextIdx + 1}/${jumpList.length}`);
+  return true;
+}
+
+export function jumpVimAlternateThread(): boolean {
+  recordVimThreadVisit();
+  const targetIdx = jumpIdx > 0 ? jumpIdx - 1 : jumpList.length > 1 ? jumpList.length - 2 : -1;
+  if (targetIdx < 0) {
+    flashVimStatus("No alternate thread");
+    return false;
+  }
+  const targetId = jumpList[targetIdx]!;
+  const curId = jumpList[jumpIdx];
+  if (!openSidebarThreadById(targetId)) {
+    flashVimStatus("Alternate thread not in sidebar");
+    return false;
+  }
+  // Swap so Ctrl+^ ping-pongs cleanly between the two threads
+  if (curId) {
+    jumpList = [...jumpList.slice(0, jumpIdx + 1), targetId].slice(-40);
+    jumpIdx = jumpList.length - 1;
+  }
+  return true;
+}
+
+export function setVimThreadMark(letter: string): boolean {
+  const id = getSidebarShortcutActions()?.activeThreadId() ?? null;
+  if (!id) {
+    flashVimStatus("No active thread to mark");
+    return false;
+  }
+  const el = document.querySelector<HTMLElement>(
+    `[data-testid="bot-sidebar"] [data-sidebar-nav-item][data-thread-id="${CSS.escape(id)}"]`,
+  );
+  const titleEl = el?.querySelector<HTMLElement>('[data-testid="conversation-title"], [data-testid="worker-title"], [data-testid="unassigned-thread-title"]');
+  const title = (titleEl?.textContent || el?.textContent || id).trim().replace(/\s+/g, " ");
+  threadMarks[letter] = { threadId: id, title };
+  saveThreadMarks();
+  flashVimStatus(`Marked '${letter} → ${title}`);
+  return true;
+}
+
+export function jumpVimThreadMark(letter: string): boolean {
+  const mark = threadMarks[letter];
+  if (!mark) {
+    flashVimStatus(`Mark '${letter} not set`);
+    return false;
+  }
+  recordVimThreadVisit();
+  if (!openSidebarThreadById(mark.threadId)) {
+    flashVimStatus(`Mark '${letter} (${mark.title}) not in sidebar`);
+    return false;
+  }
+  recordVimThreadVisit(mark.threadId);
+  flashVimStatus(`'${letter} → ${mark.title}`);
+  return true;
+}
+
 export function setVimDisableHandler(fn: (() => void) | null): void {
   disableVimCallback = fn;
 }
@@ -147,11 +272,15 @@ function setState(next: Partial<VimState>): void {
 function syncPendingDisplay(): void {
   const globalPending = pendingWindowCmd
     ? "^W"
-    : pendingMacroStart
-      ? "q"
-      : pendingMacroPlay
-        ? "@"
-        : "";
+    : pendingMarkSet
+      ? "m"
+      : pendingMarkJump
+        ? "'"
+        : pendingMacroStart
+          ? "q"
+          : pendingMacroPlay
+            ? "@"
+            : "";
   const editorPending = state.inComposer ? getEditorVimPendingDisplay() : "";
   const next = globalPending || editorPending;
   if (next !== state.pendingCmd) setState({ pendingCmd: next });
@@ -223,6 +352,8 @@ function ensureSearchHighlightStyles(): void {
   style.textContent = `
     ::highlight(studio-vim-search) { background-color: rgba(250, 204, 21, 0.32); color: inherit; }
     ::highlight(studio-vim-search-current) { background-color: rgba(245, 158, 11, 0.72); color: #111; }
+    [data-studio-vim-caret="block"] { caret-color: transparent !important; }
+    [data-studio-vim-caret="block"]::selection { background-color: rgba(245, 158, 11, 0.78); color: #111; }
   `;
   document.head.appendChild(style);
 }
@@ -308,7 +439,11 @@ function syncPaneVisuals(): void {
     }
   }
   if (state.inComposer && state.mode === "normal") {
-    findComposerElement()?.setAttribute(CARET_ATTR, "block");
+    ensureSearchHighlightStyles();
+    const activeEd = document.activeElement instanceof HTMLElement && isMultiLineEditorTarget(document.activeElement)
+      ? document.activeElement
+      : findComposerElement();
+    activeEd?.setAttribute(CARET_ATTR, "block");
   }
   if (state.pane !== "chat" || state.inComposer || state.mode === "insert") {
     clearRowHighlight();
@@ -371,6 +506,9 @@ export function runVimThreadSearch(query: string, direction: 1 | -1 = 1, setBase
   if (setBaseDir) lastSearchDirection = direction;
   const rows = timelineRows();
   const matches = rows.filter((row) => (row.textContent ?? "").toLowerCase().includes(q));
+  if (document.activeElement instanceof HTMLElement && isEditableElement(document.activeElement)) {
+    document.activeElement.blur();
+  }
   setState({ mode: "normal", promptPrefix: "", pane: "chat", inComposer: false });
   if (!matches.length) {
     clearSearchHighlights();
@@ -530,6 +668,19 @@ export function executeVimCommand(raw: string): void {
     return;
   }
 
+  if (cmd === "b#" || cmd === "b #" || v === "b#") {
+    jumpVimAlternateThread();
+    return;
+  }
+  if (v === "marks") {
+    const entries = Object.entries(threadMarks);
+    if (!entries.length) {
+      flashVimStatus("No marks set (press m<a-z> in Normal mode)");
+    } else {
+      flashVimStatus(entries.slice(0, 6).map(([k, m]) => `'${k}:${m.title.slice(0, 14)}`).join("  "), 4000);
+    }
+    return;
+  }
   if (v === "only" || v === "on") {
     if (findWorkbenchContainer()) {
       dispatchHostChord("j", "KeyJ");
@@ -750,6 +901,8 @@ function dispatchHostChord(key: string, code: string): void {
 /** Installs global LazyVim-style Normal/Insert/Visual/Command/Search listeners. Call only while `vimMode` is true. */
 export function installVimMode(): () => void {
   if (typeof window === "undefined") return () => {};
+  loadThreadMarks();
+  recordVimThreadVisit();
   const initialEditable = isEditableElement(document.activeElement);
   const initialZone = detectFocusZone(document.activeElement);
   setState({
@@ -765,6 +918,7 @@ export function installVimMode(): () => void {
   let lastGAt = 0;
 
   const onFocusIn = (event: FocusEvent) => {
+    recordVimThreadVisit();
     if (hasOpenModalOverlay()) return;
     const target = event.target;
     if (target instanceof HTMLElement && target.closest('[data-testid="vim-command-bar"]')) return;
@@ -888,43 +1042,69 @@ export function installVimMode(): () => void {
     }
 
     // Universal LazyVim pane hopping from ANY mode: Ctrl+ArrowLeft/Right or Ctrl+h/l
-    // Also Ctrl+w window prefix and Ctrl+u / Ctrl+d half-page scroll!
-    if (event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
-      if (event.key === "w" && state.mode !== "insert") {
-        pendingWindowCmd = true;
-        pendingWindowAt = Date.now();
-        syncPendingDisplay();
+    // Also Ctrl+o/i jump list, Ctrl+^ alternate thread, Ctrl+r redo, Ctrl+w window prefix, Ctrl+u/d scroll!
+    if (event.ctrlKey && !event.metaKey && !event.altKey) {
+      if ((event.key === "^" || event.key === "6") && state.mode !== "insert") {
         event.preventDefault();
         event.stopPropagation();
+        jumpVimAlternateThread();
         return;
       }
-      if ((event.key === "u" || event.key === "d") && state.pane !== "sidebar" && state.mode !== "insert") {
-        if (scrollPane(state.pane, event.key === "d" ? "half-down" : "half-up")) {
+      if (!event.shiftKey) {
+        if (event.key === "o" && state.mode !== "insert") {
+          event.preventDefault();
+          event.stopPropagation();
+          jumpVimThreadHistory(-1);
+          return;
+        }
+        if (event.key === "i" && state.mode !== "insert") {
+          event.preventDefault();
+          event.stopPropagation();
+          jumpVimThreadHistory(1);
+          return;
+        }
+        if (event.key === "r" && state.mode === "normal" && state.inComposer) {
+          event.preventDefault();
+          event.stopPropagation();
+          document.execCommand("redo");
+          return;
+        }
+        if (event.key === "w" && state.mode !== "insert") {
+          pendingWindowCmd = true;
+          pendingWindowAt = Date.now();
+          syncPendingDisplay();
           event.preventDefault();
           event.stopPropagation();
           return;
         }
-      }
-      if (event.key === "ArrowLeft" || event.key === "h") {
-        if (state.pane === "workbench") { activatePane("chat"); event.preventDefault(); event.stopPropagation(); return; }
-        if (state.pane === "chat") { activatePane("sidebar"); event.preventDefault(); event.stopPropagation(); return; }
-        return;
-      }
-      if (event.key === "ArrowRight" || event.key === "l") {
-        if (state.pane === "sidebar") { activatePane("chat"); event.preventDefault(); event.stopPropagation(); return; }
-        if (state.pane === "chat") {
-          event.preventDefault();
-          event.stopPropagation();
-          if (findWorkbenchContainer()) {
-            activatePane("workbench");
-          } else {
-            // Open Workbench if closed, then focus it cleanly as its own pane
-            dispatchHostChord("j", "KeyJ");
-            setTimeout(() => { if (findWorkbenchContainer()) activatePane("workbench"); }, 60);
+        if ((event.key === "u" || event.key === "d") && state.pane !== "sidebar" && state.mode !== "insert") {
+          if (scrollPane(state.pane, event.key === "d" ? "half-down" : "half-up")) {
+            event.preventDefault();
+            event.stopPropagation();
+            return;
+          }
+        }
+        if (event.key === "ArrowLeft" || event.key === "h") {
+          if (state.pane === "workbench") { activatePane("chat"); event.preventDefault(); event.stopPropagation(); return; }
+          if (state.pane === "chat") { activatePane("sidebar"); event.preventDefault(); event.stopPropagation(); return; }
+          return;
+        }
+        if (event.key === "ArrowRight" || event.key === "l") {
+          if (state.pane === "sidebar") { activatePane("chat"); event.preventDefault(); event.stopPropagation(); return; }
+          if (state.pane === "chat") {
+            event.preventDefault();
+            event.stopPropagation();
+            if (findWorkbenchContainer()) {
+              activatePane("workbench");
+            } else {
+              // Open Workbench if closed, then focus it cleanly as its own pane
+              dispatchHostChord("j", "KeyJ");
+              setTimeout(() => { if (findWorkbenchContainer()) activatePane("workbench"); }, 60);
+            }
+            return;
           }
           return;
         }
-        return;
       }
     }
 
@@ -937,12 +1117,13 @@ export function installVimMode(): () => void {
       pendingWindowCmd = false;
       pendingMacroStart = false;
       pendingMacroPlay = false;
+      pendingMarkSet = false;
+      pendingMarkJump = false;
       if (state.mode === "visual" || state.mode === "visual-line") {
         event.preventDefault();
         event.stopPropagation();
         if (event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLInputElement) {
-          const p = event.target.selectionStart ?? 0;
-          event.target.setSelectionRange(p, p);
+          applyNormalBlockCaret(event.target);
         } else {
           window.getSelection()?.collapseToStart();
         }
@@ -952,6 +1133,7 @@ export function installVimMode(): () => void {
       if (state.mode === "insert" && inEd) {
         event.preventDefault();
         event.stopPropagation();
+        if (event.target instanceof HTMLElement) applyNormalBlockCaret(event.target);
         const zone = detectFocusZone(event.target);
         setState({ mode: "normal", pane: zone === "workbench" ? "workbench" : "chat", inComposer: true, pendingCmd: "" });
         return;
@@ -983,6 +1165,24 @@ export function installVimMode(): () => void {
     }
 
     if (state.mode === "insert" || mod || event.altKey) return;
+
+    // Pending thread marks (m<a-z> / '<a-z>) (#1)
+    if (pendingMarkSet) {
+      pendingMarkSet = false;
+      syncPendingDisplay();
+      event.preventDefault();
+      event.stopPropagation();
+      if (/^[a-z]$/.test(event.key)) setVimThreadMark(event.key);
+      return;
+    }
+    if (pendingMarkJump) {
+      pendingMarkJump = false;
+      syncPendingDisplay();
+      event.preventDefault();
+      event.stopPropagation();
+      if (/^[a-z]$/.test(event.key)) jumpVimThreadMark(event.key);
+      return;
+    }
 
     // Pending macro start (`q<a-z>`) or replay (`@<a-z>` / `@@`) (#5)
     if (pendingMacroStart) {
@@ -1043,6 +1243,15 @@ export function installVimMode(): () => void {
 
     // Editor Normal / Visual mode (Chat composer OR Workbench multi-line editor)
     if (state.inComposer && inEd && event.target instanceof HTMLElement) {
+      if (state.mode === "normal" && event.key === "*" && !getEditorVimPendingDisplay()) {
+        const word = getWordUnderCursor(event.target);
+        if (word) {
+          event.preventDefault();
+          event.stopPropagation();
+          runVimThreadSearch(word, 1, true);
+          return;
+        }
+      }
       if (state.mode === "normal" && event.key === "q" && !event.shiftKey && !getEditorVimPendingDisplay()) {
         pendingMacroStart = true;
         syncPendingDisplay();
@@ -1065,6 +1274,8 @@ export function installVimMode(): () => void {
           return;
         }
         if (res.nextMode) {
+          if (res.nextMode === "insert") collapseBlockCaret(event.target);
+          else if (res.nextMode === "normal") applyNormalBlockCaret(event.target);
           setState({ mode: res.nextMode, inComposer: true, pendingCmd: getEditorVimPendingDisplay() });
         } else {
           syncPendingDisplay();
@@ -1305,6 +1516,20 @@ export function installVimMode(): () => void {
       }
     }
 
+    // Thread marks in Normal mode: m<a-z> set mark, '<a-z> / `<a-z> jump to mark (#1)
+    if (key === "m" && !event.shiftKey) {
+      pendingMarkSet = true;
+      syncPendingDisplay();
+      event.preventDefault();
+      return;
+    }
+    if ((key === "'" || key === "`") && !event.shiftKey) {
+      pendingMarkJump = true;
+      syncPendingDisplay();
+      event.preventDefault();
+      return;
+    }
+
     // w -> toggle Workbench (Cmd+J / Ctrl+J)
     if (key === "w" && !event.shiftKey) {
       event.preventDefault();
@@ -1313,17 +1538,27 @@ export function installVimMode(): () => void {
     }
   };
 
+  const onWindowClick = () => {
+    setTimeout(() => recordVimThreadVisit(), 0);
+  };
+
   window.addEventListener("focusin", onFocusIn, true);
   window.addEventListener("keydown", onKeyDown, true);
+  window.addEventListener("click", onWindowClick, true);
   return () => {
     window.removeEventListener("focusin", onFocusIn, true);
     window.removeEventListener("keydown", onKeyDown, true);
+    window.removeEventListener("click", onWindowClick, true);
     resetEditorVimPending();
     pendingWindowCmd = false;
     pendingMacroStart = false;
     pendingMacroPlay = false;
+    pendingMarkSet = false;
+    pendingMarkJump = false;
     activeMacroBuffer = null;
     activeMacroName = null;
+    jumpList = [];
+    jumpIdx = -1;
     clearSearchHighlights();
     if (statusTimer) clearTimeout(statusTimer);
     statusTimer = null;
