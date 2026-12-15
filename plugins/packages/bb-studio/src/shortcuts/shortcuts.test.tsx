@@ -621,9 +621,11 @@ it("supports jump list (Ctrl+o/i, Ctrl+^), thread marks (m/'), block caret, , re
     expect(getVimState().pane).toBe("chat");
     tooltipPopper.remove();
 
-    // Single-pane Workbench (parent of [data-testid="thread-secondary-panel-top-chrome"], NO split-container)
+    // Single-pane Workbench with REAL desktop sibling layout:
+    //   singlePaneWb > [headerWrap > [data-testid="thread-secondary-panel-top-chrome"], contentBody]
     wb.remove();
     const singlePaneWb = document.createElement("div");
+    const headerWrap = document.createElement("div");
     const topChrome = document.createElement("div");
     topChrome.setAttribute("data-testid", "thread-secondary-panel-top-chrome");
     const spPill = document.createElement("div");
@@ -636,9 +638,15 @@ it("supports jump list (Ctrl+o/i, Ctrl+^), thread marks (m/'), block caret, , re
     spClose.addEventListener("click", spCloseSpy);
     spPill.append(spBtn, spClose);
     topChrome.appendChild(spPill);
-    singlePaneWb.appendChild(topChrome);
+    headerWrap.appendChild(topChrome);
+    const contentBody = document.createElement("div");
+    const bodyBtn = document.createElement("button");
+    bodyBtn.textContent = "Inside workbench body";
+    contentBody.appendChild(bodyBtn);
+    singlePaneWb.append(headerWrap, contentBody);
     host.appendChild(singlePaneWb);
-    window.dispatchEvent(new KeyboardEvent("keydown", { key: "l", bubbles: true }));
+    // Focus inside the SIBLING content area -> pane is still "workbench" and :q closes tab, NEVER archives!
+    bodyBtn.focus();
     expect(getVimState().pane).toBe("workbench");
     executeVimCommand("q");
     expect(spCloseSpy).toHaveBeenCalledTimes(1);

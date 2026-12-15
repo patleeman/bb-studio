@@ -1033,8 +1033,8 @@ export function installVimMode(): () => void {
   };
 
   const onInput = (event: Event) => {
-    // Clear stale redo history whenever the user types fresh text in Insert mode
-    if (state.mode === "insert" && event.target instanceof HTMLElement) {
+    // Clear stale redo history whenever the user edits or pastes fresh text directly
+    if ((event.isTrusted || state.mode === "insert") && event.target instanceof HTMLElement) {
       clearEditorRedo(event.target);
     }
   };
@@ -1055,7 +1055,7 @@ export function installVimMode(): () => void {
         !event.metaKey &&
         !event.altKey &&
         !event.shiftKey &&
-        (event.key === "\\" || event.key === "ArrowLeft") &&
+        (event.key === "\\" || event.code === "Backslash" || event.key === "ArrowLeft") &&
         state.pane === "workbench"
       ) {
         activatePane("chat");

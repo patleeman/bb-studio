@@ -80,9 +80,17 @@ function findVisibleWorkbenchContainers(): HTMLElement[] {
   if (typeof document === "undefined") return [];
   const out: HTMLElement[] = [];
   const seen = new Set<HTMLElement>();
-  // 1. Real desktop single-pane AND multi-split panels: parent of `[data-testid="thread-secondary-panel-top-chrome"]`
+  // 1. Real desktop single-pane AND multi-split panels:
+  //    In ThreadSecondaryPanel.tsx, `[data-testid="thread-secondary-panel-top-chrome"]` sits inside a chrome-stack
+  //    wrapper whose SIBLING is the panel content body — so `chrome.parentElement.parentElement` is the true pane
+  //    container holding BOTH header + content (as long as it doesn't also wrap `[data-thread-window]`).
   for (const chrome of document.querySelectorAll<HTMLElement>('[data-testid="thread-secondary-panel-top-chrome"]')) {
-    const panel = chrome.parentElement;
+    const headerWrap = chrome.parentElement;
+    const paneWrap = headerWrap?.parentElement;
+    const panel =
+      paneWrap && paneWrap !== document.body && !paneWrap.querySelector("[data-thread-window]")
+        ? paneWrap
+        : headerWrap;
     if (panel && !seen.has(panel) && isElementVisible(panel)) {
       seen.add(panel);
       out.push(panel);
