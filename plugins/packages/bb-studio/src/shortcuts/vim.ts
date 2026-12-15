@@ -624,12 +624,18 @@ export function executeVimCommand(raw: string): void {
 
   // sed substitution: :s/old/new/g, :%s/old/new/g, :'<,'>s/old/new/g
   if (/^(?:%|'<,'>)?s[^\w\s]/.test(cmd)) {
-    const composer = findComposerElement();
-    if (!composer) {
-      flashVimStatus("No composer to substitute in");
+    const targetEd =
+      previousPromptFocusEl && previousPromptFocusEl.isConnected && isMultiLineEditorTarget(previousPromptFocusEl)
+        ? previousPromptFocusEl
+        : findComposerElement();
+    if (!targetEd) {
+      flashVimStatus("No editor to substitute in");
       return;
     }
-    const res = applySedReplace(composer, cmd);
+    const res = applySedReplace(targetEd, cmd);
+    targetEd.focus({ preventScroll: true });
+    applyNormalBlockCaret(targetEd);
+    previousPromptFocusEl = null;
     if (!res.ok) {
       flashVimStatus(res.error);
     } else if (res.count === 0) {
@@ -735,8 +741,29 @@ export function executeVimCommand(raw: string): void {
   flashVimStatus(`Unknown command: :${cmd}`);
 }
 
-export function cancelVimPrompt(): void {
+let previousPromptFocusEl: HTMLElement | null = null;
+
+function openVimPrompt(next: Partial<VimState>): void {
+  previousPromptFocusEl = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  setState(next);
+}
+
+export function cancelVimPrompt(restoreFocus = true): void {
+  const prev = previousPromptFocusEl;
+  previousPromptFocusEl = null;
   setState({ mode: "normal", promptPrefix: "" });
+  if (restoreFocus) {
+    if (prev && prev.isConnected && !prev.closest('[data-testid="vim-command-bar"]')) {
+      prev.focus({ preventScroll: true });
+      if (state.inComposer) applyNormalBlockCaret(prev);
+    } else if (state.pane === "sidebar") {
+      getSidebarShortcutActions()?.focusSidebar();
+    } else if (state.pane === "workbench") {
+      focusWorkbenchElement();
+    } else {
+      focusChatBrowseElement();
+    }
+  }
 }
 
 export function pickVimQuickEmoji(emoji: string): void {
@@ -834,6 +861,18 @@ function scrollPane(pane: VimPane, amount: number | "top" | "bottom" | "half-up"
     scroller.scrollBy({ top: amount, behavior: "smooth" });
   }
   return true;
+}
+
+function findVisibleWorkbenchInput(): HTMLElement | null {
+  const panel = findWorkbenchContainer();
+  if (!panel) return null;
+  const candidates = panel.querySelectorAll<HTMLElement>('[contenteditable="true"], textarea, input');
+  for (const el of candidates) {
+    if (el.hasAttribute("disabled")) continue;
+    if (el instanceof HTMLInputElement && (el.type === "hidden" || el.type === "checkbox" || el.type === "radio")) continue;
+    if (el.offsetParent !== null || el.getBoundingClientRect().width > 0) return el;
+  }
+  return null;
 }
 
 function isMultiLineEditorTarget(target: EventTarget | null): boolean {
@@ -1193,7 +1232,15 @@ export function installVimMode(): () => void {
       return;
     }
 
-    if (state.mode === "insert" || mod || event.altKey) return;
+    if (state.mode === "insert" || mod || event.altKey) {
+      // If user presses Cmd+V / Ctrl+V while in Normal mode inside an editor with a 1-char block caret,
+      // collapse the block caret and switch to Insert so paste doesn't overwrite the char under cursor!
+      if (mod && !event.altKey && event.key.toLowerCase() === "v" && state.mode === "normal" && state.inComposer && event.target instanceof HTMLElement) {
+        collapseBlockCaret(event.target);
+        setState({ mode: "insert", inComposer: true, pendingCmd: "" });
+      }
+      return;
+    }
 
     // Pending thread marks (m<a-z> / '<a-z>) (#1)
     if (pendingMarkSet) {
@@ -1266,7 +1313,7 @@ export function installVimMode(): () => void {
       event.preventDefault();
       event.stopPropagation();
       const prefix = state.mode === "visual" || state.mode === "visual-line" ? "'<,'>" : "";
-      setState({ mode: "command", promptPrefix: prefix, pendingCmd: "" });
+      openVimPrompt({ mode: "command", promptPrefix: prefix, pendingCmd: "" });
       return;
     }
 
@@ -1356,23 +1403,24 @@ export function installVimMode(): () => void {
     // Insert mode entry: i
     if (key === "i" && !event.shiftKey) {
       if (state.pane === "workbench") {
-        const panel = findWorkbenchContainer();
-        const input = panel?.querySelector<HTMLElement>('[contenteditable="true"], textarea, input');
+        const input = findVisibleWorkbenchInput();
         if (input) {
           input.focus();
-          setState({ mode: "insert", pane: "workbench", inComposer: false });
+          collapseBlockCaret(input);
+          setState({ mode: "insert", pane: "workbench", inComposer: isMultiLineEditorTarget(input) });
           event.preventDefault();
           return;
         }
       }
       if (focusComposerElement()) {
+        collapseBlockCaret(findComposerElement());
         setState({ mode: "insert", pane: "chat", inComposer: true });
         event.preventDefault();
       }
       return;
     }
 
-    // Enter -> context open / insert
+    // Enter -> context open / insert (never hijack Enter on a focused button, link, or summary!)
     if (key === "Enter" && !event.shiftKey) {
       if (state.pane === "sidebar") {
         const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -1383,19 +1431,23 @@ export function installVimMode(): () => void {
         }
         return;
       }
+      if (event.target instanceof HTMLElement && event.target.closest('button, a[href], [role="button"], summary')) {
+        return;
+      }
       if (state.pane === "chat") {
         if (focusComposerElement()) {
+          collapseBlockCaret(findComposerElement());
           setState({ mode: "insert", pane: "chat", inComposer: true });
           event.preventDefault();
         }
         return;
       }
       if (state.pane === "workbench") {
-        const panel = findWorkbenchContainer();
-        const input = panel?.querySelector<HTMLElement>('[contenteditable="true"], textarea, input');
+        const input = findVisibleWorkbenchInput();
         if (input) {
           input.focus();
-          setState({ mode: "insert", pane: "workbench", inComposer: false });
+          collapseBlockCaret(input);
+          setState({ mode: "insert", pane: "workbench", inComposer: isMultiLineEditorTarget(input) });
           event.preventDefault();
         }
         return;
@@ -1419,12 +1471,18 @@ export function installVimMode(): () => void {
       return;
     }
 
-    // Half-page scroll u / d, bottom G, top gg
+    // Half-page scroll u / d, bottom G, top gg (works in Sidebar too!)
     if ((key === "d" || key === "u") && state.pane !== "sidebar") {
       if (scrollPane(state.pane, key === "d" ? "half-down" : "half-up")) event.preventDefault();
       return;
     }
-    if (key === "G" && state.pane !== "sidebar") {
+    if (key === "G") {
+      if (state.pane === "sidebar") {
+        const items = visibleSidebarItems();
+        const last = items[items.length - 1];
+        if (last) { last.focus(); last.scrollIntoView?.({ block: "nearest" }); event.preventDefault(); }
+        return;
+      }
       if (state.pane === "chat") {
         const rows = timelineRows();
         if (rows.length) highlightRow(rows[rows.length - 1] ?? null);
@@ -1432,10 +1490,15 @@ export function installVimMode(): () => void {
       if (scrollPane(state.pane, "bottom")) event.preventDefault();
       return;
     }
-    if (key === "g" && !event.shiftKey && state.pane !== "sidebar") {
+    if (key === "g" && !event.shiftKey) {
       const now = Date.now();
       if (now - lastGAt < 500) {
         lastGAt = 0;
+        if (state.pane === "sidebar") {
+          const first = visibleSidebarItems()[0];
+          if (first) { first.focus(); first.scrollIntoView?.({ block: "nearest" }); event.preventDefault(); }
+          return;
+        }
         if (state.pane === "chat") {
           const rows = timelineRows();
           if (rows.length) highlightRow(rows[0] ?? null);
@@ -1485,7 +1548,7 @@ export function installVimMode(): () => void {
     // In-thread & Sidebar search: / forward, ? backward, n / N jumps next / prev match
     if (key === "/" && !event.shiftKey) {
       event.preventDefault();
-      setState({
+      openVimPrompt({
         mode: "search",
         promptPrefix: "",
         searchDirection: 1,
@@ -1500,7 +1563,7 @@ export function installVimMode(): () => void {
         toggleShortcutsModal();
         return;
       }
-      setState({
+      openVimPrompt({
         mode: "search",
         promptPrefix: "",
         searchDirection: -1,
@@ -1612,6 +1675,7 @@ export function installVimMode(): () => void {
     pendingMarkJump = false;
     activeMacroBuffer = null;
     activeMacroName = null;
+    previousPromptFocusEl = null;
     jumpList = [];
     jumpIdx = -1;
     clearSearchHighlights();

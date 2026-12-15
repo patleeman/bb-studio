@@ -549,6 +549,24 @@ it("supports jump list (Ctrl+o/i, Ctrl+^), thread marks (m/'), block caret, , re
     // Clicking inside composer with mouse while in Normal mode enters Insert mode cleanly
     composer.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
     expect(getVimState()).toMatchObject({ mode: "insert", inComposer: true });
+
+    // Cmd+V in Normal mode collapses 1-char block caret and enters Insert so paste won't overwrite char
+    composer.setSelectionRange(2, 2);
+    composer.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(composer.selectionEnd).toBe(3);
+    composer.dispatchEvent(new KeyboardEvent("keydown", { key: "v", metaKey: true, bubbles: true }));
+    expect(getVimState().mode).toBe("insert");
+    expect(composer.selectionStart).toBe(2);
+    expect(composer.selectionEnd).toBe(2);
+
+    // Enter on a focused button in Chat Normal mode is NEVER hijacked to focus composer
+    const actionBtn = document.createElement("button");
+    actionBtn.textContent = "Approve";
+    chat.appendChild(actionBtn);
+    actionBtn.focus();
+    const enterBtnEv = new KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+    actionBtn.dispatchEvent(enterBtnEv);
+    expect(enterBtnEv.defaultPrevented).toBe(false);
   } finally {
     dispose();
     setSidebarShortcutActions(null);

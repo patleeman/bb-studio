@@ -237,7 +237,7 @@ export function installThreeZoneKeyboard(): () => void {
 
     // Chat browse mode (unfocused composer): i / Enter jumps back to typing; j/k or ↑/↓ scrolls timeline
     if (zone === "chat" && !isEditable && !mod && !event.altKey) {
-      if ((event.key === "i" && !event.shiftKey) || (event.key === "Enter" && !event.shiftKey && target?.tagName !== "BUTTON" && target?.tagName !== "A")) {
+      if ((event.key === "i" && !event.shiftKey) || (event.key === "Enter" && !event.shiftKey && !target?.closest('button, a[href], [role="button"], summary'))) {
         if (focusComposerElement()) {
           event.preventDefault();
           return;

@@ -293,6 +293,8 @@ function VimCommandBar({
   searchScope?: "chat" | "sidebar";
 }) {
   const [value, setValue] = useState(initial);
+  // Keep the completion query frozen while cycling Tab/Shift+Tab so completions don't collapse to 1 item!
+  const [completionQuery, setCompletionQuery] = useState(initial);
   const [historyIdx, setHistoryIdx] = useState<number | null>(null);
   const [selectedCompletion, setSelectedCompletion] = useState<number>(-1);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -301,6 +303,7 @@ function VimCommandBar({
 
   useEffect(() => {
     setValue(initial);
+    setCompletionQuery(initial);
     setHistoryIdx(null);
     setSelectedCompletion(-1);
     inputRef.current?.focus();
@@ -310,7 +313,7 @@ function VimCommandBar({
   useEffect(() => {
     const onPointerDown = (event: MouseEvent) => {
       if (barRef.current && event.target instanceof Node && !barRef.current.contains(event.target)) {
-        cancelVimPrompt();
+        cancelVimPrompt(false);
       }
     };
     window.addEventListener("mousedown", onPointerDown, true);
@@ -318,8 +321,8 @@ function VimCommandBar({
   }, []);
 
   const completions = useMemo(
-    () => (mode === "command" ? getVimCommandCompletions(value) : []),
-    [mode, value],
+    () => (mode === "command" ? getVimCommandCompletions(completionQuery) : []),
+    [mode, completionQuery],
   );
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
@@ -349,8 +352,13 @@ function VimCommandBar({
       if (mode === "command") {
         const picked = selectedCompletion >= 0 ? completions[selectedCompletion] : undefined;
         if (picked?.run) {
-          cancelVimPrompt();
+          cancelVimPrompt(false);
           picked.run();
+        } else if (picked && picked.insertText.endsWith(" ")) {
+          // Command expects an argument (e.g. `:b `, `:theme `, `:set `) — drill into its completions!
+          setValue(picked.insertText);
+          setCompletionQuery(picked.insertText);
+          setSelectedCompletion(-1);
         } else {
           executeVimCommand(value);
         }
@@ -369,15 +377,20 @@ function VimCommandBar({
       if (event.key === "ArrowUp") {
         const next = historyIdx === null ? history.length - 1 : Math.max(0, historyIdx - 1);
         setHistoryIdx(next);
-        setValue(history[next] ?? "");
+        const h = history[next] ?? "";
+        setValue(h);
+        setCompletionQuery(h);
       } else if (historyIdx !== null) {
         if (historyIdx + 1 >= history.length) {
           setHistoryIdx(null);
           setValue("");
+          setCompletionQuery("");
         } else {
           const next = historyIdx + 1;
           setHistoryIdx(next);
-          setValue(history[next] ?? "");
+          const h = history[next] ?? "";
+          setValue(h);
+          setCompletionQuery(h);
         }
       }
     }
@@ -389,7 +402,7 @@ function VimCommandBar({
       data-testid="vim-command-bar"
       onBlur={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
-          cancelVimPrompt();
+          cancelVimPrompt(false);
         }
       }}
       className="fixed inset-x-0 bottom-0 z-50 flex flex-col border-t border-border bg-popover/95 font-mono text-xs text-foreground shadow-lg backdrop-blur-md"
@@ -406,10 +419,12 @@ function VimCommandBar({
               onMouseDown={(e) => {
                 e.preventDefault();
                 if (item.run) {
-                  cancelVimPrompt();
+                  cancelVimPrompt(false);
                   item.run();
                 } else {
                   setValue(item.insertText);
+                  setCompletionQuery(item.insertText);
+                  setSelectedCompletion(-1);
                   inputRef.current?.focus();
                 }
               }}
@@ -431,7 +446,11 @@ function VimCommandBar({
           ref={inputRef}
           type="text"
           value={value}
-          onChange={(e) => { setValue(e.target.value); setSelectedCompletion(-1); }}
+          onChange={(e) => {
+            setValue(e.target.value);
+            setCompletionQuery(e.target.value);
+            setSelectedCompletion(-1);
+          }}
           onKeyDown={onKeyDown}
           placeholder={
             mode === "command"
