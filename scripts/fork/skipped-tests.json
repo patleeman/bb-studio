@@ -1102,6 +1102,10 @@
     {
       "file": "packages/plugin-sdk/src/testing/__tests__/app-harness.test.tsx",
       "title": "validates message metadata components and placement"
+    },
+    {
+      "file": "packages/plugin-sdk/scripts/api-parity.test.mjs",
+      "title": "requires a migration decision for every public SDK key and verifies mapped targets and evidence"
     }
   ]
 }

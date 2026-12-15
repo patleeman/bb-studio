@@ -380,3 +380,11 @@ export const FORK_PLUGIN_EVENT_NAMES = [
   "experimental_host.disconnected",
   "experimental_thread.fileChanged",
 ] as const satisfies readonly (keyof ForkPluginEventPayloads)[];
+
+/** Short-key to wire-name map for the fork's events, for context-runtime. */
+export const FORK_PLUGIN_EVENT_KEYS = {
+  "turn.interrupted": "experimental_turn.interrupted",
+  "host.connected": "experimental_host.connected",
+  "host.disconnected": "experimental_host.disconnected",
+  "thread.fileChanged": "experimental_thread.fileChanged",
+} as const;

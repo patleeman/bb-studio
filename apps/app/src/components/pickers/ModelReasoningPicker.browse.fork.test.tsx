@@ -245,6 +245,7 @@ describe("provider tabs only browse", () => {
     );
     fireEvent.click(screen.getByTitle("Claude Code"));
     expect(await screen.findByText("Sonnet 4.7")).not.toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: /^Reasoning / }));
     fireEvent.click(await screen.findByRole("radio", { name: "High" }));
 
     expect(onProviderModelChange).toHaveBeenCalledWith({
@@ -262,6 +263,7 @@ describe("provider tabs only browse", () => {
     );
     fireEvent.click(screen.getByTitle("Claude Code"));
     expect(await screen.findByText("Opus 4.7")).not.toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: /^Reasoning / }));
     fireEvent.click(await screen.findByRole("radio", { name: "High" }));
 
     expect(onProviderModelChange).toHaveBeenCalledWith({
@@ -290,6 +292,7 @@ describe("provider tabs only browse", () => {
     );
     fireEvent.click(screen.getByTitle("Claude Code"));
     expect(await screen.findByText("Haiku 4.6")).not.toBeNull();
+    fireEvent.click(await screen.findByRole("button", { name: /^Reasoning / }));
     fireEvent.click(await screen.findByRole("radio", { name: "High" }));
 
     expect(onProviderModelChange).toHaveBeenCalledWith({

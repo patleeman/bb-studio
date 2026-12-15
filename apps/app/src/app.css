@@ -443,7 +443,6 @@
   }
 }
 
-<<<<<<< HEAD
 /* On short screens (phones in landscape) the fixed controls can crowd out
    every model, in both the drawer and the popover. */
 @media (min-width: 24rem) and (max-height: 32rem) {
@@ -470,12 +469,7 @@
   }
 }
 
-@container promptbox-shell (max-width: 30rem) {
-||||||| parent of 7971eec25e (seam: the composer keeps its full form and level label down to 24rem)
-@container promptbox-shell (max-width: 30rem) {
-=======
 @container promptbox-shell (max-width: 24rem) {
->>>>>>> 7971eec25e (seam: the composer keeps its full form and level label down to 24rem)
   [data-follow-up-composer] {
     --follow-up-composer-container-compact: true;
   }

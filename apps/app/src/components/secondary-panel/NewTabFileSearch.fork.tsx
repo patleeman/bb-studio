@@ -52,8 +52,10 @@ export interface ForkNewTabEntry {
 
 type RecentEntry = { kind: "recent"; item: ThreadRecentItem };
 
-export interface ForkNewTab {
-  recents: readonly (RecentEntry | ForkNewTabEntry)[];
+export interface ForkNewTab<
+  R extends { kind: "recent"; item: ThreadRecentItem } = RecentEntry,
+> {
+  recents: readonly (R | ForkNewTabEntry)[];
   results: readonly ForkNewTabEntry[];
   node: ReactNode;
 }
@@ -127,17 +129,29 @@ export function toForkNewTabItems(
   return valid;
 }
 
-export function mergeNewTabRecents(
-  recentItems: readonly ThreadRecentItem[],
+export function mergeNewTabRecentEntries<
+  R extends { kind: "recent"; item: ThreadRecentItem },
+>(
+  recentEntries: readonly R[],
   pluginItems: readonly ForkNewTabItem[],
-): (RecentEntry | ForkNewTabEntry)[] {
+): (R | ForkNewTabEntry)[] {
   return [
-    ...recentItems.map((item): RecentEntry => ({ kind: "recent", item })),
+    ...recentEntries,
     ...pluginItems.map((item): ForkNewTabEntry => ({ kind: "fork", item })),
   ].sort(
     (a, b) =>
       (b.kind === "recent" ? b.item.openedAt : b.item.updatedAt) -
       (a.kind === "recent" ? a.item.openedAt : a.item.updatedAt),
+  );
+}
+
+export function mergeNewTabRecents(
+  recentItems: readonly ThreadRecentItem[],
+  pluginItems: readonly ForkNewTabItem[],
+): (RecentEntry | ForkNewTabEntry)[] {
+  return mergeNewTabRecentEntries(
+    recentItems.map((item): RecentEntry => ({ kind: "recent", item })),
+    pluginItems,
   );
 }
 
@@ -339,15 +353,17 @@ export function useForkNewTabActionGroups(
   );
 }
 
-export function useForkNewTab({
+export function useForkNewTab<
+  R extends { kind: "recent"; item: ThreadRecentItem },
+>({
   recentItems,
   query,
   threadId,
 }: {
-  recentItems: readonly ThreadRecentItem[];
+  recentItems: readonly R[];
   query: string;
   threadId: string | null;
-}): ForkNewTab {
+}): ForkNewTab<R> {
   const registered = usePluginSlots().newTabItems;
   const slots = useMemo(() => [...registered].sort(bySlotOrder), [registered]);
   const [reported, setReported] = useState<
@@ -366,7 +382,8 @@ export function useForkNewTab({
   }, []);
   const searchItems = usePluginSearch(slots, query, threadId);
   const recents = useMemo(
-    () => mergeNewTabRecents(recentItems, [...reported.values()].flat()),
+    () =>
+      mergeNewTabRecentEntries(recentItems, [...reported.values()].flat()),
     [recentItems, reported],
   );
   const results = useMemo(

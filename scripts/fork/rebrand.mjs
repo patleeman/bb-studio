@@ -353,8 +353,8 @@ const replacements = [
   ],
   [
     "apps/app/src/components/pickers/ModelReasoningPicker.tsx",
-    'mobileTitle={handoffMode ? "Handoff to new thread" : "Model"}',
-    'mobileTitle={handoffMode ? "Continue in a new conversation" : "Model"}',
+    '            : handoffMode\n              ? "Handoff to new thread"\n              : "Model"',
+    '            : handoffMode\n              ? "Continue in a new conversation"\n              : "Model"',
   ],
   [
     "apps/app/src/components/pickers/ModelReasoningPicker.tsx",

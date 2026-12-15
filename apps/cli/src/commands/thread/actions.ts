@@ -564,8 +564,8 @@ export function registerActionsCommands(
       "--compact-first",
       "Compact the idle thread's context first, then send this message when compaction finishes",
     )
-    .option("--plan", PLAN_HELP)
-    .option("--follow-successor", FOLLOW_SUCCESSOR_HELP);
+    .option("--plan", PLAN_HELP);
+  tell.option("--follow-successor", FOLLOW_SUCCESSOR_HELP);
   addPromptAttachmentOptions(tell).action(
     action(
       async (

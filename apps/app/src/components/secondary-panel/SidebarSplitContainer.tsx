@@ -546,8 +546,9 @@ export function SidebarSplitContainer({
           const dy = y - startY;
           if (Math.hypot(dx, dy) <= PANEL_TAB_DRAG_DISTANCE_PX) return false;
           if (!isPointInWorkbench(targetBoundary, x, y)) return false;
+          if (chromeRect !== null && (x < chromeRect.left || x > chromeRect.right)) return true;
           return (
-            chromeRect === null || x < chromeRect.left || x > chromeRect.right || y < chromeRect.top || y > chromeRect.bottom
+            chromeRect === null || y < chromeRect.top || y > chromeRect.bottom
           );
         },
         decide: limitWorkbenchDrop(state.layout.root, sourcePaneId, (targetPaneId, zone) => {
