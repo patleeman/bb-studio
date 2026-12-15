@@ -917,13 +917,27 @@ export function installVimMode(): () => void {
 
   let lastGAt = 0;
 
+  const clearAllPending = () => {
+    resetEditorVimPending();
+    pendingWindowCmd = false;
+    pendingMacroStart = false;
+    pendingMacroPlay = false;
+    pendingMarkSet = false;
+    pendingMarkJump = false;
+  };
+
   const onFocusIn = (event: FocusEvent) => {
     recordVimThreadVisit();
     if (hasOpenModalOverlay()) return;
     const target = event.target;
     if (target instanceof HTMLElement && target.closest('[data-testid="vim-command-bar"]')) return;
+    clearAllPending();
     // If focus moved outside the command/search bar, dismiss it automatically.
-    const promptClear = state.mode === "command" || state.mode === "search" ? { promptPrefix: "" } : {};
+    const promptClear = {
+      ...(state.mode === "command" || state.mode === "search" ? { promptPrefix: "" } : {}),
+      emojiPickerOpen: false,
+      pendingCmd: "",
+    };
     const zone = detectFocusZone(target);
     const pane: VimPane = zone === "sidebar" ? "sidebar" : zone === "workbench" ? "workbench" : "chat";
     const inEd = isMultiLineEditorTarget(target);
@@ -938,8 +952,23 @@ export function installVimMode(): () => void {
     }
   };
 
+  const onMouseDown = (event: MouseEvent) => {
+    const target = event.target instanceof HTMLElement ? event.target : null;
+    if (pendingWindowCmd || pendingMarkSet || pendingMarkJump || pendingMacroStart || pendingMacroPlay || getEditorVimPendingDisplay()) {
+      clearAllPending();
+      setState({ pendingCmd: "" });
+    }
+    if (state.emojiPickerOpen && !target?.closest('[data-testid="vim-emoji-bar"]')) {
+      setState({ emojiPickerOpen: false });
+    }
+    // Clicking inside an editor with the mouse while in Normal mode switches cleanly to Insert mode
+    if (target && state.inComposer && state.mode === "normal" && isMultiLineEditorTarget(target)) {
+      setState({ mode: "insert", inComposer: true, pendingCmd: "" });
+    }
+  };
+
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.defaultPrevented) return;
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
     if (hasOpenModalOverlay()) return;
 
     // While inside the `:` command bar or `/` search bar, let that input handle keys itself.
@@ -1282,6 +1311,30 @@ export function installVimMode(): () => void {
         }
         return;
       }
+      // Never let unhandled printable keys, Backspace, Delete, or Enter mutate the buffer in Normal/Visual mode!
+      if (event.key === "Backspace") {
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLInputElement) {
+          const p = Math.max(0, (event.target.selectionStart ?? 0) - 1);
+          event.target.setSelectionRange(p, p < event.target.value.length && event.target.value[p] !== "\n" ? p + 1 : p);
+        }
+        return;
+      }
+      if (event.key === " ") {
+        event.preventDefault();
+        event.stopPropagation();
+        if (event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLInputElement) {
+          const p = Math.min(event.target.value.length, (event.target.selectionStart ?? 0) + 1);
+          event.target.setSelectionRange(p, p < event.target.value.length && event.target.value[p] !== "\n" ? p + 1 : p);
+        }
+        return;
+      }
+      if (event.key.length === 1 || event.key === "Delete" || event.key === "Enter") {
+        event.preventDefault();
+        event.stopPropagation();
+        return;
+      }
     }
 
     if (editable) return;
@@ -1543,10 +1596,12 @@ export function installVimMode(): () => void {
   };
 
   window.addEventListener("focusin", onFocusIn, true);
+  window.addEventListener("mousedown", onMouseDown, true);
   window.addEventListener("keydown", onKeyDown, true);
   window.addEventListener("click", onWindowClick, true);
   return () => {
     window.removeEventListener("focusin", onFocusIn, true);
+    window.removeEventListener("mousedown", onMouseDown, true);
     window.removeEventListener("keydown", onKeyDown, true);
     window.removeEventListener("click", onWindowClick, true);
     resetEditorVimPending();

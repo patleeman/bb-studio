@@ -533,6 +533,22 @@ it("supports jump list (Ctrl+o/i, Ctrl+^), thread marks (m/'), block caret, , re
     composer.dispatchEvent(new KeyboardEvent("keydown", { key: "d", bubbles: true }));
     composer.dispatchEvent(new KeyboardEvent("keydown", { key: "$", bubbles: true }));
     expect(composer.value).toBe("a needle");
+
+    // Unmapped printable key (e.g. 'z') & Backspace in Normal mode NEVER mutate buffer
+    const zEv = new KeyboardEvent("keydown", { key: "z", bubbles: true, cancelable: true });
+    composer.dispatchEvent(zEv);
+    expect(zEv.defaultPrevented).toBe(true);
+    expect(composer.value).toBe("a needle");
+
+    composer.setSelectionRange(4, 5);
+    const bsEv = new KeyboardEvent("keydown", { key: "Backspace", bubbles: true, cancelable: true });
+    composer.dispatchEvent(bsEv);
+    expect(bsEv.defaultPrevented).toBe(true);
+    expect(composer.selectionStart).toBe(3);
+
+    // Clicking inside composer with mouse while in Normal mode enters Insert mode cleanly
+    composer.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    expect(getVimState()).toMatchObject({ mode: "insert", inComposer: true });
   } finally {
     dispose();
     setSidebarShortcutActions(null);

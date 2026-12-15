@@ -190,7 +190,7 @@ function hasOpenOverlay(): boolean {
 export function installThreeZoneKeyboard(): () => void {
   if (typeof window === "undefined") return () => {};
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.defaultPrevented) return;
+    if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
     const mod = event.metaKey || event.ctrlKey;
 
     // ⌘⇧[ / ⌘⇧] → Previous / Next Workbench tab
