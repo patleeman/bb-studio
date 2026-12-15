@@ -67,6 +67,7 @@ export const SHORTCUT_CATALOG: readonly ShortcutEntry[] = [
 
   // Studio & Appearance
   { id: "studio:shortcuts", title: "Show keyboard shortcuts", category: "Studio & Appearance", macKeys: ["⌘", "/"], otherKeys: ["Ctrl", "/"], source: "studio" },
+  { id: "studio:vim-toggle", title: "Toggle Vim mode (Normal/Insert, h/j/k/l, i, w, [/], x)", category: "Studio & Appearance", macKeys: ["⌘", "K"], otherKeys: ["Ctrl", "K"], when: "Search 'Vim mode'", source: "studio" },
 ];
 
 export function filterShortcuts(query: string, entries: readonly ShortcutEntry[] = SHORTCUT_CATALOG): ShortcutEntry[] {

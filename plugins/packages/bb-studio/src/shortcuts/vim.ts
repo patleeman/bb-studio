@@ -58,7 +58,7 @@ const ACTIVE_ATTR = "data-studio-vim-active";
 function findPaneElement(pane: VimPane): HTMLElement | null {
   if (typeof document === "undefined") return null;
   if (pane === "sidebar") {
-    return document.querySelector<HTMLElement>('[data-slot="sidebar"], [data-testid="bot-sidebar"]');
+    return document.querySelector<HTMLElement>('[data-sidebar="sidebar"], [data-slot="sidebar"], [data-testid="bot-sidebar"]');
   }
   if (pane === "workbench") {
     return findWorkbenchContainer();
@@ -351,6 +351,14 @@ export function installVimMode(): () => void {
         if (selectWorkbenchTabByNumber(digit)) event.preventDefault();
         return;
       }
+    }
+
+    // w -> toggle Workbench (dispatches Cmd+J / Ctrl+J)
+    if (key === "w" && !event.shiftKey) {
+      event.preventDefault();
+      const isMac = typeof navigator !== "undefined" && /mac/i.test(navigator.platform || navigator.userAgent);
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "j", code: "KeyJ", metaKey: isMac, ctrlKey: !isMac, bubbles: true, cancelable: true }));
+      return;
     }
 
     // / -> Command Bar (Cmd+K)

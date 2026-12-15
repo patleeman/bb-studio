@@ -66,9 +66,14 @@ export function focusComposerElement(): boolean {
 /** Finds the active Workbench (secondary panel) container in BB's DOM. */
 export function findWorkbenchContainer(): HTMLElement | null {
   if (typeof document === "undefined") return null;
-  return document.querySelector<HTMLElement>(
-    '[data-slot="secondary-panel"], [data-secondary-panel], [data-workbench-panel], aside[aria-label*="Workbench" i], aside[aria-label*="Panel" i]',
+  const candidates = document.querySelectorAll<HTMLElement>(
+    '[data-sidebar-split-container], [data-testid="secondary-panel-shelf"], [data-slot="secondary-panel"], [data-secondary-panel], [data-workbench-panel]',
   );
+  for (const el of candidates) {
+    // Prefer a visible container (when panel is collapsed/hidden, offsetParent is null or width is 0)
+    if (el.offsetParent !== null || el.getBoundingClientRect().width > 0) return el;
+  }
+  return candidates[0] ?? null;
 }
 
 /** Moves keyboard focus into the Workbench panel (first focusable control or the scrollable body). */
@@ -111,7 +116,7 @@ export function focusChatBrowseElement(): boolean {
 export function cycleWorkbenchTab(delta: -1 | 1): boolean {
   const panel = findWorkbenchContainer();
   if (!panel) return false;
-  const tabs = Array.from(panel.querySelectorAll<HTMLElement>('[role="tab"], [data-workbench-tab]')).filter((el) => el.offsetParent !== null);
+  const tabs = Array.from(panel.querySelectorAll<HTMLElement>('[data-testid="secondary-panel-tab-strip"] [role="tab"], [role="tab"], [data-workbench-tab]')).filter((el) => el.offsetParent !== null);
   if (tabs.length < 2) return false;
   const current = tabs.findIndex((el) => el.getAttribute("aria-selected") === "true" || el.getAttribute("data-state") === "active" || el.getAttribute("data-active") === "true");
   const nextIdx = current < 0 ? 0 : (current + delta + tabs.length) % tabs.length;
@@ -124,8 +129,8 @@ export type FocusZone = "sidebar" | "composer" | "chat" | "workbench";
 export function detectFocusZone(target: EventTarget | null): FocusZone {
   const el = target instanceof HTMLElement ? target : (typeof document !== "undefined" && document.activeElement instanceof HTMLElement ? document.activeElement : null);
   if (!el) return "chat";
-  if (el.closest('[data-testid="bot-sidebar"], [data-slot="sidebar"]')) return "sidebar";
-  if (el.closest('[data-slot="secondary-panel"], [data-secondary-panel], [data-workbench-panel]')) return "workbench";
+  if (el.closest('[data-testid="bot-sidebar"], [data-sidebar="sidebar"], [data-slot="sidebar"]')) return "sidebar";
+  if (el.closest('[data-sidebar-split-container], [data-testid="secondary-panel-shelf"], [data-slot="secondary-panel"], [data-secondary-panel], [data-workbench-panel]')) return "workbench";
   if (el.isContentEditable || el.tagName === "TEXTAREA" || el.tagName === "INPUT" || el.closest('[data-slot="composer"], [data-promptbox]')) return "composer";
   return "chat";
 }

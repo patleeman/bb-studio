@@ -42,9 +42,20 @@ export function StudioCommandPalette({ initialMode, close, experimental_onEscape
   const spaces = useSpaces();
   const [threadId] = useState(() => { const container = routeContainer(); return container?.kind === "thread" ? container.threadId : null; });
   const [info, setInfo] = useState<BotThreadInfo | null | undefined>(undefined);
+  const [archivedBots, setArchivedBots] = useState<{ id: string; name: string }[]>([]);
   const [themes] = useState(shownBotThemeChoices);
 
   useEffect(() => { setLauncherRuntime({ rpc: rpc as unknown as Rpc, windows }); }, [rpc, windows]);
+
+  useEffect(() => {
+    let live = true;
+    void rpc.call("bot_list", { includeArchived: true }).then((answer) => {
+      if (!live) return;
+      const archived = (answer?.bots ?? []).filter((each) => each.archivedAt != null).map((each) => ({ id: each.id, name: each.name }));
+      setArchivedBots(archived);
+    }, () => {});
+    return () => { live = false; };
+  }, [rpc]);
 
   useEffect(() => {
     if (!threadId) return;
@@ -61,7 +72,7 @@ export function StudioCommandPalette({ initialMode, close, experimental_onEscape
       ...items.filter((item) => !(item.pluginId === STUDIO_PLUGIN_ID && item.id === MAIN_WINDOW_APP)).map((item) => ({ ...launcherEntry(item), run: later(item.run) })),
       ...studioCommandEntries({
         themes, themeShortcuts: { next: commands.find((command) => command.id === THEME_NEXT_ID)?.shortcut, previous: commands.find((command) => command.id === THEME_PREVIOUS_ID)?.shortcut },
-        bots: spaces.bots, currentBotId: shownBotId, activeThreadId: threadId, settings: values, windows: hasHostWindows,
+        bots: spaces.bots, archivedBots, currentBotId: shownBotId, activeThreadId: threadId, settings: values, windows: hasHostWindows,
       }, {
         switchBot: (botId) => {
           const index = spaces.bots.findIndex((bot) => bot.id === botId) + 1;
@@ -71,6 +82,10 @@ export function StudioCommandPalette({ initialMode, close, experimental_onEscape
             if (target) navigate.toThread(target);
             else navigate.toPluginPanel("studio", { subPath: `bot/${encodeURIComponent(botId)}` });
           });
+        },
+        restoreBot: async (botId, name) => {
+          await rpc.call("bot_unarchive", { botId });
+          toast.success(`Restored ${name}`);
         },
         openPage: (page) => {
           if (page === "new-bot") { navigate.toPluginPanel("studio", { subPath: "bot/new" }); return; }
@@ -98,7 +113,7 @@ export function StudioCommandPalette({ initialMode, close, experimental_onEscape
       }).map((entry) => ({ ...entry, run: later(entry.run) })),
     ];
     return [...own, ...appCommandEntries(themes.length ? commands.filter((command) => command.id !== THEME_NEXT_ID && command.id !== THEME_PREVIOUS_ID) : commands, own)];
-  }, [items, spaces, shownBotId, values, set, navigate, commands, themes]);
+  }, [items, spaces, archivedBots, shownBotId, values, set, navigate, commands, themes, rpc, threadId]);
   const runs = useMemo(() => new Map(entries.map((entry) => [entry.key, entry])), [entries]);
 
   const ask = async (text: string, fresh: boolean): Promise<string> => {
