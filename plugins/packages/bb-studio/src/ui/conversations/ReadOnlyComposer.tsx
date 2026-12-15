@@ -78,11 +78,23 @@ export function answerHere(threadId: string): void {
 }
 const useAnswering = (threadId: string | null) => useSyncExternalStore(subscribeAnswering, () => !!threadId && answering.has(threadId), () => false);
 
+/** Thread IDs already known to be workers (seeded from the sidebar) so frame 1 never flashes the full composer. */
+const knownWorkers = new Set<string>();
+export function noteKnownWorkers(ids: Iterable<string>): void {
+  for (const id of ids) knownWorkers.add(id);
+}
+
 /** A hook: whether this thread's composer is replaced (BB's `useActive`). */
 export function useReadOnly(threadId: string | null): ReadOnlyKind {
   const info = useThreadInfo(threadId);
   const mirror = useMirrorStatus(threadId);
-  const kind = readOnlyKind(info, isReadOnlyMirror(mirror));
+  if (info?.kind === "worker" && threadId) knownWorkers.add(threadId);
+  else if (info && info.kind !== "worker" && threadId) knownWorkers.delete(threadId);
+  const kind = info
+    ? readOnlyKind(info, isReadOnlyMirror(mirror))
+    : threadId && knownWorkers.has(threadId)
+      ? "worker"
+      : readOnlyKind(null, isReadOnlyMirror(mirror));
   return useAnswering(threadId) && kind === "worker" && info?.waitingOn === "question" ? null : kind;
 }
 

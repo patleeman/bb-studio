@@ -33,6 +33,7 @@ vi.mock("../live", () => ({
     return { data: options.enabled === false ? null : (state.live[`${method}:${input?.botId ?? ""}`] ?? state.live[method] ?? null), error: null, loading: false, refresh: () => {} };
   },
   useCall: () => state.call,
+  peekLive: () => null,
 }));
 vi.mock("../../kit/app/index", () => ({
   Icon: () => null,

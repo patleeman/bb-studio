@@ -50,7 +50,7 @@ import { usePathname } from "../../kit/app/route";
 import { BotPresence } from "../../presence/ui/BotPresence";
 import { useNeedsYouActions, useNeedsYouHidden } from "../../needs-you/ui/dismiss";
 import { resolveTheme } from "../../theme/appearance";
-import { useCall, useLive } from "../live";
+import { peekLive, useCall, useLive } from "../live";
 import { conversationLines, doneLabel, foldLevel, hiddenThreadTarget, landingThread, nestLabel, nextRunText, olderPath, secondLine, shortAge, shortMachineName, spaceDots, subtree, switchTarget, workerLines, workerNests, type ConversationLine, type LiveThread, type WorkerLine, type WorkerNest, type WorkerNode } from "./model";
 export { shortMachineName };
 import { collapsedBots, currentBot, hasLanded, isLaunchPage, lastConversation, markLanded, newThreadAsked, openWorkerNests, rememberConversation, setBotCollapsed, setBotSwitcher, setCurrentBot, setConversationStarter, setFocusHandler, setThreadOpener, setWorkerNestOpen, useCurrentBot, watchNewThreadArrivals } from "./state";
@@ -64,6 +64,7 @@ import { useMainViewRect } from "./EditSpaceStage";
 import { DefaultModelDialog } from "../bot/DefaultModel";
 import { newConversationPath } from "./new-conversation";
 import { botLanding, threadLocator } from "../bot/threadListSwitch";
+import { noteKnownWorkers } from "./ReadOnlyComposer";
 import { resumeWord, SharedSpaceNav, spaceLine, spacePageAt, type SpacePage } from "./SpaceHeader";
 import { useNewConversationKey } from "../new-conversation-key";
 import { requestNew } from "./new-page";
@@ -529,7 +530,11 @@ const BotGroupSection = memo(function BotGroupSection({
     for (const row of [...(data?.conversations ?? []), ...(data?.workers ?? [])]) noteBotThread(row.threadId, true);
   }, [data]);
   const conversations = useMemo(() => conversationLines(data?.conversations ?? [], live, activeThreadId, cleared), [data, live, activeThreadId, cleared]);
-  const workers = useMemo(() => workerLines(data?.workers ?? [], live, activeThreadId), [data, live, activeThreadId]);
+  const workers = useMemo(() => {
+    const lines = workerLines(data?.workers ?? [], live, activeThreadId);
+    if (lines.length) noteKnownWorkers(lines.map((row) => row.threadId));
+    return lines;
+  }, [data, live, activeThreadId]);
   const nested = useMemo(() => workerNests(conversations, workers), [conversations, workers]);
   const listed = useMemo(() => new Set([...conversations, ...workers].map((row) => row.threadId)), [conversations, workers]);
 
@@ -873,12 +878,19 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
     const last = lastConversation(botId);
     stayOnRef.current = new Set([activeThreadId, last, space.mainThreadId].filter((id): id is string => !!id));
     setCurrentBot(botId);
-    if (!last && !space.mainThreadId) return;
+    const optimistic = last ?? space.mainThreadId;
+    if (!optimistic) return;
+    // If the target thread is already known-live in the cached sidebar view, navigate immediately without an HTTP round-trip.
+    const cachedView = peekLive("bot_threads_view", { botId });
+    if (cachedView?.conversations.some((c) => c.threadId === optimistic)) {
+      openThread(optimistic, space.projectId);
+      return;
+    }
     void botLanding(last, space.mainThreadId, threadLocator(sdk)).then((target) => {
-      if (target) navigate.toThread(target.threadId);
+      if (target) openThread(target.threadId, space.projectId);
       else navigate.toPluginPanel("studio", { subPath: `bot/${encodeURIComponent(botId)}` });
     });
-  }, [bots, navigate, activeThreadId, sdk]);
+  }, [bots, navigate, openThread, activeThreadId, sdk]);
 
   // "Studio: Show Bot <n>" (Ctrl+Option+1…9 by default, BB's own keybindings; app.tsx) while the sidebar is mounted.
   useEffect(() => {
