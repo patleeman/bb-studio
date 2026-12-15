@@ -154,6 +154,22 @@ function createBbNavigate(
         open(cached.projectId);
         return;
       }
+      if (!options?.split) {
+        store.set(getThreadConversationCollapsedAtom(threadId), false);
+        void navigateRoute(
+          getThreadLocationPath({
+            threadId,
+            ...(messageSeq === undefined ? {} : { messageSeq }),
+          }),
+          revealInPlace ? { replace: true } : undefined,
+        );
+        void queryClient.prefetchQuery(
+          threadDetailBootstrapQueryOptions(queryClient, threadId, {
+            timelinePrefetch: !isCompact,
+          }),
+        );
+        return;
+      }
       void queryClient
         .ensureQueryData(
           threadDetailBootstrapQueryOptions(queryClient, threadId, {
