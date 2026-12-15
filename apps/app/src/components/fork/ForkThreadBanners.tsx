@@ -13,7 +13,7 @@ function ForkThreadBanners({ threadId }: { threadId: string }) {
     <>
       {banners.map((banner) => (
         <PluginSlotMount
-          key={`${banner.pluginId}/${banner.id}/${banner.generation}/${threadId}`}
+          key={`${banner.pluginId}/${banner.id}/${banner.generation}`}
           pluginId={banner.pluginId}
           slotKind="threadBanner"
           slotId={banner.id}
