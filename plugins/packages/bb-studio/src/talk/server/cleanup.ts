@@ -1,6 +1,7 @@
 // Tidies dictated text or a recording segment. Callers retain the raw transcript.
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { askModel } from "../../kit/decisions";
+import { stripCodeFence } from "../../kit/format";
 import { primaryHostId } from "../../kit/server/index";
 import type { ModelSelection } from "../../decisions/contract";
 
@@ -26,9 +27,7 @@ ${transcript}
  */
 export function acceptCleanup(original: string, cleaned: string | null): string | null {
   if (!cleaned) return null;
-  const text = cleaned
-    .trim()
-    .replace(/^```[a-z]*\n?|\n?```$/giu, "")
+  const text = stripCodeFence(cleaned)
     .replace(/^"""\n?|\n?"""$/gu, "")
     .trim();
   if (!text) return null;

@@ -117,8 +117,9 @@ export function tabItem(pluginId: string | null, tabId: string, params: JsonValu
   return `tab:${pluginId && pluginId !== STUDIO_PLUGIN_ID ? `${pluginId}/` : ""}${tabId}:${stableJson(params)}`;
 }
 
-/** Studio's plugin id (src/kit/contract.ts), named here so the server needn't load the kit. */
-export const STUDIO_PLUGIN_ID = "studio";
+import { STUDIO_PLUGIN_ID } from "../kit/contract";
+
+export { STUDIO_PLUGIN_ID };
 /** Other plugins whose tabs these tools open (src/tab-kinds.ts: Workflows' run). */
 export const SIBLING_TAB_PLUGINS: ReadonlySet<string> = new Set(["workflows"]);
 

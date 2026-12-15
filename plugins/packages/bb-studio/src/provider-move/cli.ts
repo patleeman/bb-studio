@@ -3,12 +3,11 @@
 // Non-interactive: nothing prompts. Every command has --json. Exit codes:
 // 0 all done, 2 something skipped, deferred or failed (the output says why),
 // 1 bad input.
+import type { PluginCliResult as CliResult } from "@get-bb/plugin-sdk";
 import { parseCliArgs, type CliSpec } from "../cli-args";
 import { isToolDeliveryMode, TOOL_DELIVERY_MODES, type ToolDeliveryStore } from "../tool-delivery";
 import { exitCodeFor, isPermissionMode, MAX_HISTORY_TOKENS, PERMISSION_MODES, type ThreadItem } from "./core";
 import { MoveInputError, type MoveOptions, type MoveProviderService, type MoveReport, type Selection, type StatusRow, type VerifyRow } from "./service";
-
-type CliResult = { exitCode: number; stdout?: string; stderr?: string };
 
 export const MOVE_USAGE = [
   "bb studio move-provider [<thread-id>…] [--from <provider>] [--project <id>] [--bot <id|name>] [--include-archived] [--runners] [--exclude-main]",

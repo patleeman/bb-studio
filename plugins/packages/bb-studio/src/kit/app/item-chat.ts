@@ -3,8 +3,9 @@
 // here, as the header's thread chip and a viewer's "Send to thread" do.
 // Every plugin bundles its own copy of the kit, so the host lives on
 // `window` under a versioned key.
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect } from "react";
 import type { ItemQuote } from "../format";
+import { createWindowHostRegistry } from "./window-host-registry";
 
 export interface ItemChatRef {
   pluginId: string;
@@ -34,48 +35,18 @@ export interface ItemChatHost {
   send(ref: ItemChatRef, quote: ItemQuote): Promise<string | null>;
 }
 
-interface Registry {
-  host: ItemChatHost | null;
-  revision: number;
-}
-
-const REGISTRY_KEY = "__bbStudioItemChat_v1";
-const CHANGE_EVENT = "bb-studio-item-chat-change";
-
-function registry(): Registry {
-  const scope = window as unknown as Record<string, Registry | undefined>;
-  scope[REGISTRY_KEY] ??= { host: null, revision: 0 };
-  return scope[REGISTRY_KEY];
-}
+const hostRegistry = createWindowHostRegistry<ItemChatHost>(
+  "__bbStudioItemChat_v1",
+  "bb-studio-item-chat-change",
+);
 
 /** Tells item views that the host, or a home thread it knows, changed. */
-export function itemChatChanged(): void {
-  registry().revision += 1;
-  window.dispatchEvent(new Event(CHANGE_EVENT));
-}
+export const itemChatChanged = hostRegistry.changed;
 
-export function setItemChatHost(host: ItemChatHost | null): () => void {
-  registry().host = host;
-  itemChatChanged();
-  return () => {
-    if (registry().host !== host) return;
-    registry().host = null;
-    itemChatChanged();
-  };
-}
-
-function subscribe(listener: () => void): () => void {
-  window.addEventListener(CHANGE_EVENT, listener);
-  return () => window.removeEventListener(CHANGE_EVENT, listener);
-}
-
-const revision = () => registry().revision;
+export const setItemChatHost = hostRegistry.setHost;
 
 /** Studio's item chat host, or null until it registers. */
-export function useItemChat(): ItemChatHost | null {
-  useSyncExternalStore(subscribe, revision, revision);
-  return registry().host;
-}
+export const useItemChat = hostRegistry.useHost;
 
 /** `ref`'s home thread: null for none or no host, undefined while loading. */
 export function useHomeThread(ref: ItemChatRef | null): HomeThread | null | undefined {

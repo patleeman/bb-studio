@@ -19,6 +19,7 @@ import {
   cn,
 } from "../../kit/app/index";
 
+import { copyPngToClipboard } from "../../kit/app/clipboard";
 import { errorMessage, relativeTime, shortDateTime } from "../../kit/format";
 import { useRealtime, useRpc } from "@get-bb/plugin-sdk/app";
 import { useStudioOpen } from "../../ui/studio-open";
@@ -132,9 +133,8 @@ export function ArtifactViewer({
   async function copy() {
     try {
       if (version.type === "image") {
-        if (!navigator.clipboard?.write || typeof ClipboardItem === "undefined") throw new Error("Copying images isn't supported here.");
         const blob = await (await fetch(contentUrl(artifactId, version.id))).blob();
-        await navigator.clipboard.write([new ClipboardItem({ "image/png": await toPng(blob) })]);
+        await copyPngToClipboard(await toPng(blob));
         toast.success("Image copied");
         return;
       }

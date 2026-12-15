@@ -1,9 +1,8 @@
+import type { PluginCliResult as CliResult } from "@get-bb/plugin-sdk";
 import type { AuthEntry, AuthStatus, LoginSession } from "./contract";
 import { parseCliArgs } from "../cli-args";
 
 export const AUTH_USAGE = "bb studio auth <status [--json] | login <provider-or-account> [--no-wait] [--json] | complete <session> --code-stdin | cancel <session>>";
-
-type CliResult = { exitCode: number; stdout?: string; stderr?: string };
 
 export interface AuthCliService {
   status(refresh?: boolean): Promise<AuthStatus>;

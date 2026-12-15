@@ -22,6 +22,7 @@ const RUNTIME = new Set([
   "class-variance-authority",
   "@radix-ui/react-dropdown-menu",
   "@get-bb/plugin-sdk/app",
+  "better-sqlite3",
   "node:crypto",
   "node:child_process",
   "node:util",

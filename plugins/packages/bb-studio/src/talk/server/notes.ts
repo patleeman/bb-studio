@@ -5,6 +5,7 @@
 // checklist, so each can be handed to an agent from the page.
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { askModel } from "../../kit/decisions";
+import { stripCodeFence } from "../../kit/format";
 import { primaryHostId } from "../../kit/server/index";
 import type { ModelSelection } from "../../decisions/contract";
 import { z } from "zod";
@@ -94,7 +95,7 @@ function cleanItems(items: readonly unknown[] | undefined, max: number): string[
 }
 
 export function parseNotes(text: string): RecordingNotes {
-  const trimmed = text.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
+  const trimmed = stripCodeFence(text);
   // Some models wrap the JSON in a sentence.
   const json = trimmed.startsWith("{") ? trimmed : trimmed.slice(trimmed.indexOf("{"), trimmed.lastIndexOf("}") + 1);
   let value: unknown;

@@ -27,8 +27,8 @@ export function archiveAge(worker: boolean, captured: boolean, ownerReplied: boo
 const changedFile = z.object({ path: z.string(), status: z.string() }).passthrough();
 /**
  * An environment's git status from BB's Git plugin (`bb--git`'s
- * `workspaceStatus` RPC). SDK 0.6.104 dropped `environments.status`; git
- * moved to that plugin. Only the fields the checks read are required.
+ * `workspaceStatus` RPC). SDK 0.6.104 dropped the environment git status
+ * method; git moved to that plugin. Only the fields the checks read are required.
  */
 const workspaceStatusSchema = z.discriminatedUnion("outcome", [
   z.object({

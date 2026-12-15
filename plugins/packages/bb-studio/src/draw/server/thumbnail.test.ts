@@ -23,7 +23,7 @@ describe("drawing thumbnails", () => {
       element("text", { text: "<script>alert(1)</script> & co", fontSize: 20, strokeColor: "red;}</style><script>" }),
     ])!;
     expect(svg).not.toContain("<script>");
-    expect(svg).toContain("&#60;script&#62;alert(1)&#60;/script&#62; &#38; co");
+    expect(svg).toContain("&lt;script&gt;alert(1)&lt;/script&gt; &amp; co");
     expect(svg).not.toContain("</style>");
   });
 

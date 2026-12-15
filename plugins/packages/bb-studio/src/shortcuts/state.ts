@@ -1,4 +1,5 @@
 import { useSyncExternalStore } from "react";
+import { isTextField } from "../kit/ui/typing-target";
 import type { SpacePage } from "../ui/conversations/SpaceHeader";
 
 type Listener = () => void;
@@ -52,12 +53,17 @@ export function getSidebarShortcutActions(): SidebarShortcutActions | null {
   return sidebarActions;
 }
 
-/** Focuses BB's thread composer (or New page composer) if mounted in the DOM. */
-export function focusComposerElement(): boolean {
-  if (typeof document === "undefined") return false;
-  const target = document.querySelector<HTMLElement>(
+/** Finds BB's thread composer (or New page composer) if mounted in the DOM. */
+export function findComposerElement(): HTMLElement | null {
+  if (typeof document === "undefined") return null;
+  return document.querySelector<HTMLElement>(
     '[data-testid="composer-field"], [data-slot="composer"] [contenteditable="true"], [data-slot="composer"] textarea, [contenteditable="true"][role="textbox"]',
   );
+}
+
+/** Focuses BB's thread composer (or New page composer) if mounted in the DOM. */
+export function focusComposerElement(): boolean {
+  const target = findComposerElement();
   if (!target) return false;
   target.focus();
   return true;
@@ -295,7 +301,7 @@ export function installThreeZoneKeyboard(): () => void {
     if (hasOpenOverlay()) return;
 
     const target = event.target instanceof HTMLElement ? event.target : null;
-    const isEditable = !!target && (target.isContentEditable || target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT");
+    const isEditable = isTextField(target);
     const zone = detectFocusZone(target);
 
     // Esc steps out one level: Composer → Chat browse, Workbench → Chat browse, Sidebar → Composer

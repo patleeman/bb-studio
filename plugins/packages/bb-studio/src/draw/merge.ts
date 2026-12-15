@@ -47,31 +47,8 @@ export function emptyScene(): StoredScene {
   return { elements: [], appState: {}, files: {} };
 }
 
-/**
- * Keys Excalidraw's own save format keeps in appState. The runtime AppState
- * holds Map-typed fields (`collaborators`, `pointers`, …) that JSON-serialize
- * to `{}` and crash the editor on reload ("collaborators.forEach is not a
- * function"), so we persist only the export-safe subset — matching what
- * Excalidraw itself writes to files.
- */
-const EXPORT_APP_STATE_KEYS = [
-  "viewBackgroundColor",
-  "gridModeEnabled",
-  "gridSize",
-  "gridStep",
-];
-
-/** Keep only the export-safe appState keys (unknowns dropped). */
-export function sanitizeAppStateForStorage(
-  appState: Record<string, unknown> | undefined | null,
-): Record<string, unknown> {
-  if (!appState || typeof appState !== "object") return {};
-  const out: Record<string, unknown> = {};
-  for (const key of EXPORT_APP_STATE_KEYS) {
-    if (appState[key] !== undefined) out[key] = appState[key];
-  }
-  return out;
-}
+import { sanitizeAppStateForStorage } from "./shared";
+export { sanitizeAppStateForStorage };
 
 export function parseSceneData(data: string): StoredScene | null {
   try {

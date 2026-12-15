@@ -27,6 +27,7 @@ import {
   ItemMenu,
   cn,
 } from "../../kit/app/index";
+import { copyPngToClipboard } from "../../kit/app/clipboard";
 import { useStudioOpen } from "../../ui/studio-open";
 import { useOpenLink } from "../../links/open";
 import { openWhiteboardLink } from "../../links/whiteboard";
@@ -404,12 +405,7 @@ export function DrawingEditor({
   async function copyImage() {
     try {
       const blob = await renderPng();
-      if (!navigator.clipboard?.write || typeof ClipboardItem === "undefined") {
-        throw new Error("Clipboard image writing is not supported here");
-      }
-      await navigator.clipboard.write([
-        new ClipboardItem({ "image/png": blob }),
-      ]);
+      await copyPngToClipboard(blob);
       toast.success("Image copied to clipboard");
     } catch (error) {
       toast.error(errorMessage(error));

@@ -5,13 +5,12 @@
 //   bb studio settings get <key> [--json]
 //   bb studio settings set <key> <value>     true/false, a number, or text
 //   bb studio settings reset <key>           back to the default
+import type { PluginCliResult as CliResult } from "@get-bb/plugin-sdk";
 import { parseSettingText, SETTINGS_GROUPS, STUDIO_SETTINGS, STUDIO_SETTING_KEYS, type StudioSetting } from "./schema";
 import type { StudioSettingsStore } from "./store";
 import { redactedValues, withoutRedactedEcho } from "./redacted";
 
 export const SETTINGS_USAGE = "bb studio settings [list|get <key>|set <key> <value>|reset <key>] [--json]";
-
-type CliResult = { exitCode: number; stdout?: string; stderr?: string };
 
 const GROUP_TITLES: Record<string, string> = {
   ...Object.fromEntries(SETTINGS_GROUPS.map((group) => [group.id, group.title])),

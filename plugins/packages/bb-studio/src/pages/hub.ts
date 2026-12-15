@@ -4,16 +4,15 @@ import * as awarenessProtocol from "y-protocols/awareness";
 import * as syncProtocol from "y-protocols/sync";
 import * as Y from "yjs";
 import { blockTextType } from "./doc";
-import { MESSAGE_PERSIST, MESSAGE_PERSIST_RESULT } from "./protocol";
+import { MESSAGE_AWARENESS, MESSAGE_PERSIST, MESSAGE_PERSIST_RESULT, MESSAGE_SYNC } from "./protocol";
+
+export { MESSAGE_AWARENESS, MESSAGE_SYNC };
 
 // Live documents. Each open page has one in-memory Y.Doc; editors connect over
 // a plugin WebSocket and speak the standard y-protocols sync + awareness
 // messages (the same wire format as y-websocket). Server-side writers (agent
 // tools, restores, the CLI) edit the same Y.Doc, so their changes stream to
 // every open editor as ordinary Yjs updates.
-
-export const MESSAGE_SYNC = 0;
-export const MESSAGE_AWARENESS = 1;
 
 export interface Socket {
   send(data: Uint8Array): void;

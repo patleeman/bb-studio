@@ -5,11 +5,10 @@ import { useEffect } from "react";
 import { toast } from "sonner";
 import { useBbContext, useRpc } from "@get-bb/plugin-sdk/app";
 import type { ProviderView, rpcContract } from "../contract";
+import type { UntypedRpc as Rpc } from "../kit/app/provider-call";
 import { createEntries, runCreateEntry, type CreateEntry } from "./create-menu";
 import { appliedKinds } from "./kinds-snapshot";
 import { openFrom } from "./studio-open";
-
-type Rpc = { call(method: string, input: unknown): Promise<unknown> };
 
 let bridge: { rpc: Rpc; projectId: string | null } | null = null;
 

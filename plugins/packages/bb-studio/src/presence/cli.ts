@@ -1,3 +1,4 @@
+import type { PluginCliResult as CliResult } from "@get-bb/plugin-sdk";
 import { parseCliArgs, type CliSpec } from "../cli-args";
 import { colorFrom } from "./agent-tools";
 import { formatReport } from "./checks";
@@ -85,7 +86,7 @@ export interface PresenceCliDeps {
   resolveBot(ref: string | null): Promise<{ id: string; name: string } | string>;
 }
 
-export type CliResult = { exitCode: number; stdout?: string; stderr?: string };
+export type { CliResult };
 
 const CLI_CREATOR: PresenceCreator = { name: "CLI", botId: null };
 

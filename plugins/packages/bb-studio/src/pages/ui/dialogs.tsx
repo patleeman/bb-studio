@@ -1,12 +1,10 @@
 import { errorMessage } from "../../kit/format";
-import type { useRpc } from "@get-bb/plugin-sdk/app";
 import { useEffect, useState } from "react";
 import { Button } from "../../kit/ui/index";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "../../kit/ui/index";
 import { Icon } from "../../kit/ui/index";
-import type { BotView, PageMetaView, rpcContract, SnapshotView } from "../contract";
-
-type Rpc = ReturnType<typeof useRpc<typeof rpcContract>>;
+import type { BotView, PageMetaView, SnapshotView } from "../contract";
+import type { Rpc } from "./shared";
 
 const message = (error: unknown) => (errorMessage(error));
 

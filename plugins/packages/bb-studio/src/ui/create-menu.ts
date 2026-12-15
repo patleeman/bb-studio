@@ -8,6 +8,7 @@ import type { ProviderView } from "../contract";
 import { createStudioItem } from "../kit/app/create-item";
 import { errorMessage } from "../kit/format";
 import { openAppPath } from "../kit/app/nav";
+import type { UntypedRpc as Rpc } from "../kit/app/provider-call";
 import { appliedKinds } from "./kinds-snapshot";
 import { parseQuery, resolveValue } from "../query";
 import { KIND_ORDER } from "./studio-sidebar-model";
@@ -56,8 +57,6 @@ export function newItemProject(openProjectId: string | null | undefined, library
   const [only] = picked;
   return picked.size === 1 && only ? only : null;
 }
-
-type Rpc = { call(method: string, input: unknown): Promise<unknown> };
 
 /** The entries for `providers`, with the templates fetched when `refresh` changes. */
 export function useCreateEntries(rpc: Rpc, providers: readonly ProviderView[], refresh?: unknown): CreateEntry[] {

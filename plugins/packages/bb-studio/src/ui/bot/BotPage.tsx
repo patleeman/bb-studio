@@ -25,11 +25,10 @@ import { noteBotName } from "../page-bar";
 import { usePendingQuestions } from "./pending-questions";
 import { Elapsed, ProviderStatusMark, runningLabel } from "./ProviderStatusMark";
 import { useAuthNeeds } from "../../auth/ui/needs";
-import { resumeWord } from "./bot-state";
+import { resumeWord, STATE_DOT } from "./bot-state";
 
 const DAY = 86_400_000;
 const zone = () => Intl.DateTimeFormat().resolvedOptions().timeZone;
-const STATE_DOT = { active: "bg-success", paused: "bg-warning", stopped: "bg-muted-foreground/50" } as const;
 const RECENT_SHOWN = 8;
 
 /** The Bot's Controls view (bot/<botId>/controls), with `section` scrolled to. */

@@ -22,6 +22,7 @@
 import Database from "better-sqlite3";
 import { existsSync, readdirSync, rmdirSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { errorMessage } from "../kit/format";
 import { SKILLS_REGISTRY_KV_KEY } from "../skills-registry";
 import {
   BB_KV_FILE, BEFORE_DIR, BEFORE_KV_FILE, FROM_BB_FILE, KEPT_HERE, REPLACED_DIR, REPLACED_KV_FILE, STAGED_DIR,
@@ -67,10 +68,6 @@ interface BbKvFile extends KvFile { plugin_settings?: unknown[]; prepared?: bool
 
 const ONBOARDING = "onboarding.json";
 
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}
-
 const applyPlan = (dataDir: string): SwapPlan => ({
   dataDir,
   incomingDir: importPath(dataDir, STAGED_DIR),
@@ -97,7 +94,7 @@ export function ownDataOnDisk(dataDir: string): OwnData {
     db.pragma("busy_timeout = 1000");
     return studioOwnData(db);
   } catch (error) {
-    return { has: true, reason: `this install's Studio data could not be read (${errorText(error)})` };
+    return { has: true, reason: `this install's Studio data could not be read (${errorMessage(error)})` };
   } finally {
     db?.close();
   }
@@ -188,7 +185,7 @@ async function swapOrRollBack(deps: StartDeps, plan: SwapPlan, journal: ImportJo
 /** Where a rollback leaves things: undone as the ending says, or "rollback-failed" with every file kept. */
 function settleRollBack(deps: StartDeps, ending: Ending, thrown: RolledBack): ImportJournal {
   const now = deps.now ?? Date.now;
-  const reason = errorText(thrown.error);
+  const reason = errorMessage(thrown.error);
   if (!thrown.clean) {
     return settle(deps.dataDir, { ...thrown.journal, state: "rollback-failed", phase: thrown.journal.phase ?? null, updatedAt: now(), error: `The swap failed (${reason}) and could not be fully undone (${thrown.problems.slice(0, 3).join("; ")}). Nothing was deleted: ${ending.where}.` }, deps.log);
   }
@@ -237,7 +234,7 @@ async function tidyReplacedThreads(deps: StartDeps, journal: ImportJournal): Pro
     try {
       await (archive ? deps.threads.archive(threadId) : deps.threads.unarchive(threadId));
     } catch (error) {
-      if (!/not found|404/i.test(errorText(error))) failed += 1;
+      if (!/not found|404/i.test(errorMessage(error))) failed += 1;
     }
   }
   if (failed > 0) {
@@ -267,7 +264,7 @@ async function apply(deps: StartDeps, journal: ImportJournal): Promise<ImportJou
     try {
       deps.migrate(db, deps.migrations);
     } catch (error) {
-      return refuse(`bb's BB Studio data doesn't match this BB Studio (${errorText(error)}). Nothing changed.`);
+      return refuse(`bb's BB Studio data doesn't match this BB Studio (${errorMessage(error)}). Nothing changed.`);
     }
     stopped = stopImportedStudio(db, now());
     db.pragma("journal_mode = DELETE");

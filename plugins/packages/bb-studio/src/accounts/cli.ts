@@ -1,11 +1,10 @@
+import type { PluginCliResult as CliResult } from "@get-bb/plugin-sdk";
 import { authCli, type AuthCliOptions, type AuthCliService } from "../auth/cli";
 import { parseCliArgs } from "../cli-args";
 import type { AccountView, AccountsStatus, QuotaWindow, Warning } from "./contract";
 import { resetText, sourceName } from "./warnings";
 
 export const ACCOUNTS_USAGE = "bb studio accounts <status [--source studio|bb|local] [--json] | warnings [--json] | dismiss <warning-id> | use-other <account> | login <account> [--bb] [--no-wait] [--json]>";
-
-type CliResult = { exitCode: number; stdout?: string; stderr?: string };
 
 export interface AccountsCliService {
   status(refresh?: boolean): Promise<AccountsStatus>;

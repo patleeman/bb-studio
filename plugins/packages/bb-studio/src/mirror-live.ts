@@ -13,9 +13,8 @@
 // Nothing is ever written. On a BB Studio with no import, or if bb's
 // database can't be read, the answer is empty and BB Studio's own record is
 // used, as before.
-import Database from "better-sqlite3";
-import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { openReadOnlyDb, readForkImportSourceDir } from "./kit/server/fork-import";
 import type { ThreadFacts } from "./bot/threads";
 import type { Interaction } from "./worker-approvals";
 
@@ -28,26 +27,6 @@ export interface MirrorLive {
 }
 
 const BATCH = 400;
-
-function sourceDir(dataDir: string): string | null {
-  try {
-    const state = JSON.parse(readFileSync(join(dataDir, "fork-import.json"), "utf8")) as { version?: number; sourceDataDir?: unknown };
-    return state.version === 1 && typeof state.sourceDataDir === "string" ? state.sourceDataDir : null;
-  } catch {
-    return null;
-  }
-}
-
-function open(path: string): Database.Database | null {
-  if (!existsSync(path)) return null;
-  try {
-    const db = new Database(path, { readonly: true, fileMustExist: true });
-    db.pragma("busy_timeout = 1000");
-    return db;
-  } catch {
-    return null;
-  }
-}
 
 function inBatches<T>(ids: readonly string[], read: (batch: readonly string[]) => T[]): T[] {
   const out: T[] = [];
@@ -66,9 +45,9 @@ export function readMirrorLive(dataDir: string, threadIds: readonly string[]): M
   const result = new Map<string, MirrorLive>();
   const ids = [...new Set(threadIds)];
   if (!ids.length) return result;
-  const source = sourceDir(dataDir);
+  const source = readForkImportSourceDir(dataDir);
   if (!source) return result;
-  const fork = open(join(dataDir, "fork-import.db"));
+  const fork = openReadOnlyDb(join(dataDir, "fork-import.db"));
   if (!fork) return result;
   let mirrored: string[];
   try {
@@ -79,7 +58,7 @@ export function readMirrorLive(dataDir: string, threadIds: readonly string[]): M
     fork.close();
   }
   if (!mirrored.length) return result;
-  const bb = open(join(source, "bb.db"));
+  const bb = openReadOnlyDb(join(source, "bb.db"));
   if (!bb) return result;
   try {
     const threads = inBatches(mirrored, (batch) => bb.prepare(`SELECT id, status, updated_at AS updatedAt FROM threads WHERE id IN (${marks(batch.length)})`).all(...batch) as { id: string; status: string; updatedAt: number }[]);
@@ -115,7 +94,7 @@ export function overlayMirrorLive(threads: ReadonlyMap<string, ThreadFacts>, liv
 export interface MirroredBatch { ids: string[]; newest: number }
 
 export function readMirroredSince(dataDir: string, since: number): MirroredBatch | null {
-  const fork = open(join(dataDir, "fork-import.db"));
+  const fork = openReadOnlyDb(join(dataDir, "fork-import.db"));
   if (!fork) return null;
   try {
     const rows = fork.prepare("SELECT thread_id AS id, source_updated_at AS at FROM mirrored_threads WHERE source_updated_at > ? ORDER BY source_updated_at").all(since) as { id: string; at: number }[];

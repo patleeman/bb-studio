@@ -18,6 +18,7 @@
 //
 // The dry run is the same code with the side effects swapped for "would":
 // the same threads in the same order with the same reasons.
+import { errorMessage } from "../kit/format";
 import { moveMaxChars } from "./handoff";
 import {
   coreOutcome, DEFAULT_HISTORY_TOKENS, ledgerStateFor, LEDGER_KEY, parseLedger, parsePatchLedger, PATCHES_KEY, summarize, targetPermission,
@@ -367,7 +368,7 @@ export class MoveProviderService {
     // An archived thread is here only because it was asked for (by id or --include-archived).
     const body: CoreMoveBody = { providerId: request.providerId, model: request.model, permissionMode: decision.mode, historyTokens: request.historyTokens, ...(thread.archived ? { includeArchived: true } : {}) };
     if (run.dryRun) {
-      const outcome = coreOutcome(await this.deps.coreMove(thread.id, { ...body, dryRun: true }).catch((error) => ({ status: 0, body: { message: errorText(error) } })));
+      const outcome = coreOutcome(await this.deps.coreMove(thread.id, { ...body, dryRun: true }).catch((error) => ({ status: 0, body: { message: errorMessage(error) } })));
       if (outcome.kind === "busy") return item(run.noDefer ? "skipped" : "deferred", { reason: "busy" });
       if (outcome.kind === "failed") return item("failed", { reason: outcome.reason, detail: outcome.detail });
       return item(outcome.result === "already-moved" ? "already-moved" : "would-move", outcome.result === "already-moved" ? {} : { handoffEstimate: { maxChars: moveMaxChars(request.historyTokens), historyTokens: request.historyTokens } });
@@ -377,11 +378,11 @@ export class MoveProviderService {
     try {
       prepared = await this.deps.prepare(thread.id, { from: { providerId: thread.providerId, model: thread.model }, to: { providerId: request.providerId, model: request.model }, historyTokens: request.historyTokens });
     } catch (error) {
-      prepared = { ok: false, error: errorText(error) };
+      prepared = { ok: false, error: errorMessage(error) };
     }
     if (!prepared.ok) return finish(item("failed", { reason: "handoff-failed", detail: prepared.error ?? "the handoff couldn't be built" }));
     const handoff = { bytes: prepared.bytes ?? 0, transcriptPath: prepared.transcriptPath ?? "", verbatimTurns: prepared.verbatimTurns ?? 0, outlinedTurns: prepared.outlinedTurns ?? 0 };
-    const outcome = coreOutcome(await this.deps.coreMove(thread.id, body).catch((error) => ({ status: 0, body: { message: errorText(error) } })));
+    const outcome = coreOutcome(await this.deps.coreMove(thread.id, body).catch((error) => ({ status: 0, body: { message: errorMessage(error) } })));
     if (outcome.kind === "busy") return run.noDefer ? item("skipped", { reason: "busy", handoff }) : finish(item("deferred", { reason: "busy", handoff }));
     if (outcome.kind === "failed") return finish(item("failed", { reason: outcome.reason, detail: outcome.detail, handoff }));
     return finish(item(outcome.result === "already-moved" ? "already-moved" : "moved", { handoff }));
@@ -396,7 +397,7 @@ export class MoveProviderService {
     try {
       listed = await this.deps.bbAutomations();
     } catch (error) {
-      out.push({ automationId: "*", name: "BB automations", kind: "bb", threadId: "", from: { providerId: null, model: null, permission: null }, to: { providerId: request.providerId, model: request.model, permission: null }, result: "failed", reason: `couldn't list: ${errorText(error)}` });
+      out.push({ automationId: "*", name: "BB automations", kind: "bb", threadId: "", from: { providerId: null, model: null, permission: null }, to: { providerId: request.providerId, model: request.model, permission: null }, result: "failed", reason: `couldn't list: ${errorMessage(error)}` });
     }
     for (const automation of listed) {
       const threadId = automation.execution.targetThreadId;
@@ -415,7 +416,7 @@ export class MoveProviderService {
         await this.deps.updateBbAutomation(automation, { ...automation.execution, providerId: request.providerId, model: request.model, ...(permission ? { permissionMode: permission } : {}) });
         out.push({ ...base, result: "patched" });
       } catch (error) {
-        out.push({ ...base, result: "failed", reason: errorText(error) });
+        out.push({ ...base, result: "failed", reason: errorMessage(error) });
       }
     }
     for (const automation of this.deps.studioAutomations([...ids])) {
@@ -429,7 +430,7 @@ export class MoveProviderService {
         this.deps.setStudioAutomationModel(automation.id, request.providerId, request.model);
         out.push({ ...base, result: "patched" });
       } catch (error) {
-        out.push({ ...base, result: "failed", reason: errorText(error) });
+        out.push({ ...base, result: "failed", reason: errorMessage(error) });
       }
     }
     return out;
@@ -448,7 +449,7 @@ export class MoveProviderService {
         await this.deps.setBotDefault(bot.id, providerId, model);
         out.push({ ...base, result: "patched" });
       } catch (error) {
-        out.push({ ...base, result: "failed", reason: errorText(error) });
+        out.push({ ...base, result: "failed", reason: errorMessage(error) });
       }
     }
     return out;
@@ -615,7 +616,7 @@ export class MoveProviderService {
         else if (mains.has(id) && !explicit.has(id)) row.probe = { skipped: "a Main is probed only by its id" };
         else if (!this.deps.ask) row.probe = { skipped: "probing isn't available" };
         else {
-          try { row.probe = { answer: await this.deps.ask(id, options.probe) }; } catch (error) { row.probe = { error: errorText(error) }; }
+          try { row.probe = { answer: await this.deps.ask(id, options.probe) }; } catch (error) { row.probe = { error: errorMessage(error) }; }
         }
       }
       rows.push(row);
@@ -659,6 +660,3 @@ export function resolveBot(bots: readonly BotRef[], ref: string): BotRef | null 
 
 const isMode = (value: unknown): value is PermissionMode => value === "accept-edits" || value === "auto" || value === "full";
 const rank = (mode: PermissionMode) => ({ "accept-edits": 0, auto: 1, full: 2 })[mode];
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
-}

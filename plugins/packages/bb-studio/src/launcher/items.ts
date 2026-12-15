@@ -8,13 +8,12 @@
 // Studio's RPC client and BB's windows.
 import type { ProviderView } from "../contract";
 import { registerLauncherItem, type LauncherItemRegistration } from "../kit/app/host-sdk";
+import type { UntypedRpc as Rpc } from "../kit/app/provider-call";
 import type { HostWindows } from "../kit/app/windows";
 import { createEntries, runCreateEntry } from "../ui/create-menu";
 import { appliedKinds } from "../ui/kinds-snapshot";
 import { entryFor } from "../ui/new-menu";
 import { NEW_THREAD_PATH, threadPath, VSCODE_MAIN_PATH } from "./shared";
-
-type Rpc = { call(method: string, input: unknown): Promise<unknown> };
 
 export interface LauncherRuntime {
   rpc: Rpc;

@@ -2,7 +2,7 @@
 // where it shows as a pill. The clipboard carries a Markdown link to the
 // item's view, which reads as a link in a thread or any other app, an HTML
 // link, and the item itself for Studio fields that read it back.
-import { untitled } from "../format";
+import { escapeHtml, untitled } from "../format";
 import { pluginViewPath, type StudioItemLink } from "./studio-item";
 
 /** The clipboard type a copied reference carries, besides plain text and HTML. */
@@ -13,10 +13,6 @@ const MARKDOWN_LINK = /^@?\[([^\]\n]*)\]\(([^)\s]+)\)$/;
 /** The plain-text form of a reference: a Markdown link to the item's view. */
 export function itemReferenceText(item: StudioItemLink): string {
   return `[${untitled(item.title ?? "").replace(/[[\]]/g, "")}](${item.href})`;
-}
-
-function escapeHtml(text: string): string {
-  return text.replace(/[&<>"]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[char]!);
 }
 
 /** A same-origin link's in-app path, else the link itself. */

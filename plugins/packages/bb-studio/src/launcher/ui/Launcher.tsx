@@ -8,6 +8,7 @@ import { useRpc } from "@get-bb/plugin-sdk/app";
 import { useEffect, useMemo } from "react";
 import type { rpcContract } from "../../contract";
 import type { windowsContract } from "../../windows/contract";
+import type { UntypedRpc as Rpc } from "../../kit/app/provider-call";
 import { useHostWindows } from "../../kit/app/windows";
 import { useStudioSettings } from "../../settings/ui/use-settings";
 import { STUDIO_SETTINGS_PATH } from "../../settings/ui/voice-anchor";
@@ -20,8 +21,6 @@ import type { LauncherRow } from "../rank";
 import { LAUNCHER_WINDOW_ID, threadPath } from "../shared";
 import { Omnibar, type OmnibarRun } from "./Omnibar";
 import { launcherEntry, useAppCommandList, useLauncherItems, useSpaces } from "./omnibar-data";
-
-type Rpc = { call(method: string, input: unknown): Promise<unknown> };
 
 export function LauncherWindow() {
   const windows = useHostWindows();

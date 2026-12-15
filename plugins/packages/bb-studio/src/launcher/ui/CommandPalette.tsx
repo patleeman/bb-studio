@@ -6,6 +6,7 @@ import type { rpcContract } from "../../contract";
 import { routeContainer } from "../../kit/app/container";
 import type { CommandPaletteProps } from "../../kit/app/host-sdk";
 import { openAppPath } from "../../kit/app/nav";
+import type { UntypedRpc as Rpc } from "../../kit/app/provider-call";
 import { hasHostWindows, useHostWindows } from "../../kit/app/windows";
 import { STUDIO_PLUGIN_ID } from "../../kit/contract";
 import { errorMessage } from "../../kit/format";
@@ -21,8 +22,6 @@ import { setLauncherRuntime } from "../items";
 import type { LauncherRow } from "../rank";
 import { Omnibar, type OmnibarRun } from "./Omnibar";
 import { launcherEntry, useAppCommandList, useLauncherItems, useSpaces } from "./omnibar-data";
-
-type Rpc = { call(method: string, input: unknown): Promise<unknown> };
 
 const MAIN_WINDOW_APP = "studio";
 

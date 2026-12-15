@@ -20,6 +20,7 @@
 // "Before restore".
 import { readFileSync } from "node:fs";
 import { mapProject, restoreDecision } from "../kit/backup";
+import { errorMessage } from "../kit/format";
 import { newId } from "../kit/ids";
 import { fileSafeId, fileSafeIdMatches, type BackupHandlers, type BackupReader, type BackupWriter } from "../kit/server/index";
 import type Database from "better-sqlite3";
@@ -178,7 +179,7 @@ export function pagesBackup({ db, hub, publish }: PagesBackupDeps): BackupHandle
         try {
           raw = await reader.json(`items/${name}`);
         } catch (error) {
-          tally.record("failed", { id: fileId }, errorText(error));
+          tally.record("failed", { id: fileId }, errorMessage(error));
           continue;
         }
         const parsed = itemSchema.safeParse(raw);
@@ -192,7 +193,7 @@ export function pagesBackup({ db, hub, publish }: PagesBackupDeps): BackupHandle
           if (!fileSafeIdMatches(item.id, fileId)) throw new Error("Its file name doesn't match its id.");
           await checkBinaries(reader, item);
         } catch (error) {
-          tally.record("failed", item, errorText(error));
+          tally.record("failed", item, errorMessage(error));
           continue;
         }
         const mapped = mapProject(projects, item.projectId);
@@ -352,8 +353,4 @@ function markdownOf(state: Uint8Array): string {
   } finally {
     doc.destroy();
   }
-}
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error);
 }

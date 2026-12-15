@@ -45,6 +45,7 @@ import { Button } from "../../kit/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../../kit/ui/dialog";
 import { dragSourceProps, refDragItem, threadDragItem, writeDragItem } from "../../kit/app/item-drag";
 import { NoDragStyle } from "../../kit/ui/no-drag";
+import { isTextField } from "../../kit/ui/typing-target";
 import { usePathname } from "../../kit/app/route";
 import { BotPresence } from "../../presence/ui/BotPresence";
 import { useNeedsYouActions, useNeedsYouHidden } from "../../needs-you/ui/dismiss";
@@ -1085,7 +1086,7 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
     const root = navRef.current;
     if (!root) return;
     const target = event.target as HTMLElement | null;
-    if (!target || target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable) return;
+    if (!target || isTextField(target)) return;
     if (event.key === "Escape") {
       if (focusComposerElement()) {
         event.preventDefault();

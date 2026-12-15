@@ -4,9 +4,9 @@
 // where Save as PDF makes the file. Screens stay in their own sandboxed
 // frames, so this page runs only its own script.
 
-export type PrintFrame = { url: string; label: string };
+import { escapeHtml } from "../../kit/format";
 
-const escapeHtml = (text: string) => text.replace(/[&<>"']/g, (char) => `&#${char.charCodeAt(0)};`);
+export type PrintFrame = { url: string; label: string };
 
 /** Time for web fonts and late layout after every frame has loaded. */
 export const PRINT_SETTLE_MS = 800;

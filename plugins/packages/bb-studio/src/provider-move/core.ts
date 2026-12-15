@@ -3,9 +3,10 @@
 // answers mapped to per-item results.
 // The service (./service.ts) does the I/O; the CLI (./cli.ts) the words.
 
+import type { PermissionMode } from "../bot/model";
 import { isAcpAgent } from "../provider-family";
 
-export type PermissionMode = "accept-edits" | "auto" | "full";
+export type { PermissionMode };
 export const PERMISSION_MODES: readonly PermissionMode[] = ["accept-edits", "auto", "full"];
 const RANK: Record<PermissionMode, number> = { "accept-edits": 0, auto: 1, full: 2 };
 

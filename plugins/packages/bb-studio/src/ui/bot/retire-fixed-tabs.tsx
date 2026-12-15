@@ -14,7 +14,7 @@ import { setBotOrder } from "./bot-tab-icon";
 
 export interface FixedTab { pluginId: string; tabId: string; title: string; params: JsonValue | null }
 
-const fixedTabs = member(sdkApp, "experimental_useFixedTabs") ?? member(sdkApp, "experimental_useGlobalTabs");
+const fixedTabs = member(sdkApp, "experimental_useGlobalTabs");
 const useHostFixedTabs = typeof fixedTabs === "function" ? (fixedTabs as () => readonly FixedTab[]) : null;
 
 type CloseFixedTab = (options: { tab: { id: string }; params?: JsonValue }) => boolean;

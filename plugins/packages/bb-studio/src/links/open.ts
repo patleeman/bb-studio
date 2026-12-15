@@ -5,6 +5,7 @@ import type { windowsContract } from "../windows/contract";
 import { routeContainer } from "../kit/app/container";
 import { member, workbenchOf } from "../kit/app/host-sdk";
 import { openAppPath } from "../kit/app/nav";
+import type { UntypedRpc as Rpc } from "../kit/app/provider-call";
 import { inHostWindow } from "../kit/app/windows";
 import { STUDIO_PLUGIN, type TabRef } from "../tab-kinds";
 import { openStudioTab, openTabRef, pageWorkbenchOf } from "../ui/tab-open";
@@ -13,7 +14,6 @@ import { runLinkAction } from "./actions";
 import { openLink, parseLink, type LinkDeps, type LinkHow, type LinkOutcome, type LinkResolution, type LinkSource, type LinkTarget, type OpenLinkOptions } from "./router";
 
 type Navigate = { openUrl(url: string): boolean };
-type Rpc = { call(method: string, input: unknown): Promise<unknown> };
 
 export interface LinkRuntime { navigate: Navigate; rpc: Rpc }
 

@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import type { rpcContract } from "../../contract";
 import { errorMessage } from "../../kit/format";
 import { Icon, cn } from "../../kit/ui/index";
+import { isTypingTarget } from "../../kit/ui/typing-target";
 import {
   dictationParagraphs,
   spacedAfter,
@@ -105,13 +106,6 @@ function stepImageZoom(current: number | null, direction: 1 | -1): number {
 
 function isLongPrompt(prompt: string): boolean {
   return prompt.length > 140 || prompt.split("\n").length > 2;
-}
-
-function isTypingTarget(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  if (target.isContentEditable) return true;
-  const tag = target.tagName;
-  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
 }
 
 function emptyVerdict(rowId: string): VerdictRecord {
@@ -1039,7 +1033,7 @@ export function DatasetReviewView({ reviewId }: { reviewId: string }) {
         }
         return;
       }
-      if (isTypingTarget(event.target)) return;
+      if (isTypingTarget(event)) return;
 
       const key = event.key.toLowerCase();
       if (key === "[") {

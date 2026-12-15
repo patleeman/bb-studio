@@ -1,37 +1,15 @@
 import type { ThemePackage } from "../schema";
+import { NOISE_GLSL } from "../scene/noise";
 
 export const AURORA_FJORD_SHADER = `uniform float u_horizon;
 
-float hash11(float n) {
-  n = fract(n * 0.1031);
-  n *= n + 33.33;
-  n *= n + n;
-  return fract(n);
-}
-
-float hash21(vec2 p) {
-  p = fract(p * vec2(0.1031, 0.1030));
-  p += dot(p, p.yx + 33.33);
-  return fract((p.x + p.y) * p.x);
-}
-
+${NOISE_GLSL}
 float noise1(float x) {
   float i = floor(x);
   float f = fract(x);
   f = f * f * (3.0 - 2.0 * f);
   float a = hash11(i);
   return a + (hash11(i + 1.0) - a) * f;
-}
-
-float noise(vec2 p) {
-  vec2 i = floor(p);
-  vec2 f = fract(p);
-  f = f * f * (3.0 - 2.0 * f);
-  float a = hash21(i);
-  float b = hash21(i + vec2(1.0, 0.0));
-  float c = hash21(i + vec2(0.0, 1.0));
-  float d = hash21(i + vec2(1.0, 1.0));
-  return mix(a + (b - a) * f.x, c + (d - c) * f.x, f.y);
 }
 
 float fold(vec2 g) {

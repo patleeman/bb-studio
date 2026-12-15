@@ -1,6 +1,7 @@
 import { CITY_SIZE, cityBoxVec, pitchVec } from "../grid/atlas";
 import type { ThemePackage } from "../schema";
 import { FOCAL_FADE, FOCAL_GLSL, FOCAL_INSET, FOCAL_MARGIN, glslFloat } from "../scene/focal";
+import { NOISE_GLSL } from "../scene/noise";
 
 const SIZE = `${CITY_SIZE}.0`;
 
@@ -19,29 +20,7 @@ uniform float u_scroll;
 uniform float u_city;
 
 ${FOCAL_GLSL}
-float hash11(float n) {
-  n = fract(n * 0.1031);
-  n *= n + 33.33;
-  n *= n + n;
-  return fract(n);
-}
-
-float hash21(vec2 p) {
-  p = fract(p * vec2(0.1031, 0.1030));
-  p += dot(p, p.yx + 33.33);
-  return fract((p.x + p.y) * p.x);
-}
-
-float noise(vec2 p) {
-  vec2 i = floor(p);
-  vec2 f = fract(p);
-  f = f * f * (3.0 - 2.0 * f);
-  float a = hash21(i);
-  float b = hash21(i + vec2(1.0, 0.0));
-  float c = hash21(i + vec2(0.0, 1.0));
-  float d = hash21(i + vec2(1.0, 1.0));
-  return mix(a + (b - a) * f.x, c + (d - c) * f.x, f.y);
-}
+${NOISE_GLSL}
 
 vec4 atlas(vec2 q, vec4 box) {
   float keep = step(0.0, q.x) * step(q.x, 1.0) * step(0.0, q.y) * step(q.y, 1.0) * u_city;

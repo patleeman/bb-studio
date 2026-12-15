@@ -7,8 +7,8 @@ describe("Export PDF", () => {
   it("prints one page per frame at the frame's size", () => {
     expect(html).toContain("@page { size: 1920px 1080px; margin: 0; }");
     expect(html.match(/<section class="page">/g)).toHaveLength(2);
-    expect(html).toContain('src="/s?a=1&#38;b=2#title"');
-    expect(html).toContain("<title>Deck &#60;1&#62;</title>");
+    expect(html).toContain('src="/s?a=1&amp;b=2#title"');
+    expect(html).toContain("<title>Deck &lt;1&gt;</title>");
   });
 
   it("keeps screens sandboxed and runs only its own script", () => {

@@ -1,12 +1,13 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { askModel } from "../../kit/decisions";
+import { stripCodeFence } from "../../kit/format";
 import { primaryHostId } from "../../kit/server/index";
 import type { ModelSelection } from "../../decisions/contract";
 import { meetingNotesSchema, type MeetingNotes } from "../shared/contract";
 import type { TalkStore } from "./store";
 
 export function parseRecordingSummary(text: string): MeetingNotes {
-  const json = text.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/, "");
+  const json = stripCodeFence(text);
   const { summary } = meetingNotesSchema.parse(JSON.parse(json));
   if (!summary.trim()) throw new Error("The recording summary was empty.");
   return { summary: summary.trim() };

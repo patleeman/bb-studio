@@ -5,6 +5,7 @@
 // "Reply" button to the top-right corner") from what the screen found under
 // it, and drawn the same way on the canvas, in the player and in the picture
 // the agent gets. Shared by the canvas and the server.
+import { escapeHtml } from "../kit/format";
 import { CONTAINERS, MAX_PAGE_PERCENT, describeElement, quoted, tagOf, type Point, type Rect, type Size } from "./pins";
 
 export type MarkKind = "pen" | "arrow" | "rect" | "text";
@@ -162,7 +163,6 @@ export function markShape(mark: Mark, frame: Size, scroll: Point = { x: 0, y: 0 
 
 export const MARK_COLOR = "#ef4444";
 
-const escapeXml = (text: string) => text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 
 /**
  * The marks as one SVG over the whole page (top left at the page's top left,
@@ -174,7 +174,7 @@ export function marksSvg(marks: Mark[], frame: Size): string {
   const height = Math.ceil(Math.max(frame.height, bottom + frame.height * 0.1));
   const parts = marks.map((mark) => {
     const shape = markShape(mark, frame);
-    if (shape.text) return `<text x="${shape.text.x}" y="${shape.text.y}" font-size="${shape.text.size}" font-family="system-ui, sans-serif" font-weight="600" fill="${MARK_COLOR}" stroke="#fff" stroke-width="4" paint-order="stroke" dominant-baseline="hanging">${escapeXml(shape.text.value)}</text>`;
+    if (shape.text) return `<text x="${shape.text.x}" y="${shape.text.y}" font-size="${shape.text.size}" font-family="system-ui, sans-serif" font-weight="600" fill="${MARK_COLOR}" stroke="#fff" stroke-width="4" paint-order="stroke" dominant-baseline="hanging">${escapeHtml(shape.text.value)}</text>`;
     return `<path d="${shape.d}" fill="none" stroke="${MARK_COLOR}" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>`;
   });
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${frame.width}" height="${height}" viewBox="0 0 ${frame.width} ${height}" style="position:absolute;left:0;top:0;z-index:2147483647;pointer-events:none">${parts.join("")}</svg>`;

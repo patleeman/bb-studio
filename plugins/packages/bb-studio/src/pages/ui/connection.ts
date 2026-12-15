@@ -4,11 +4,8 @@ import * as awarenessProtocol from "y-protocols/awareness";
 import * as syncProtocol from "y-protocols/sync";
 import * as Y from "yjs";
 import { HTTP_ROOT, SYNC_PATH } from "../constants";
-import { MESSAGE_PERSIST, MESSAGE_PERSIST_RESULT } from "../protocol";
+import { MESSAGE_AWARENESS, MESSAGE_PERSIST, MESSAGE_PERSIST_RESULT, MESSAGE_SYNC } from "../protocol";
 import { pageRecovery, sameState, type PageRecoveryStore } from "./page-recovery";
-
-const MESSAGE_SYNC = 0;
-const MESSAGE_AWARENESS = 1;
 // If IndexedDB fails, unmounting must not discard the only in-process copy.
 // This is explicitly not a substitute for durable recovery across browser exit.
 type RecoveryMemory = {

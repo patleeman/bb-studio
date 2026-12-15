@@ -8,11 +8,13 @@
 // - Full Composer Vim Normal + Visual (v/V) editing (text objects ciw/ci"/ci(, f/t, counts, quote/code/bold/emoji)
 // - Workbench as a LazyVim buffer pane (H/L or [/] tabs, 1-9 tab jump, t new tab, x close tab, j/k/u/d/gg/G scroll)
 import { useSyncExternalStore } from "react";
+import { isTextField } from "../kit/ui/typing-target";
 import type { StudioSettingKey } from "../settings/schema";
 import {
   cycleWorkbenchTab,
   detectFocusZone,
   findChatScrollContainer,
+  findComposerElement,
   findWorkbenchContainer,
   focusChatBrowseElement,
   focusComposerElement,
@@ -306,13 +308,6 @@ const DIM_ATTR = "data-studio-vim-dim";
 const ROW_ATTR = "data-studio-vim-row";
 const CARET_ATTR = "data-studio-vim-caret";
 
-function findComposerElement(): HTMLElement | null {
-  if (typeof document === "undefined") return null;
-  return document.querySelector<HTMLElement>(
-    '[data-testid="composer-field"], [data-slot="composer"] [contenteditable="true"], [data-slot="composer"] textarea, [contenteditable="true"][role="textbox"]',
-  );
-}
-
 function findPaneElement(pane: VimPane): HTMLElement | null {
   if (typeof document === "undefined") return null;
   if (pane === "sidebar") {
@@ -503,7 +498,7 @@ export function runVimThreadSearch(query: string, direction: 1 | -1 = 1, setBase
   if (setBaseDir) lastSearchDirection = direction;
   const rows = timelineRows();
   const matches = rows.filter((row) => (row.textContent ?? "").toLowerCase().includes(q));
-  if (document.activeElement instanceof HTMLElement && isEditableElement(document.activeElement)) {
+  if (document.activeElement instanceof HTMLElement && isTextField(document.activeElement)) {
     document.activeElement.blur();
   }
   setState({ mode: "normal", promptPrefix: "", pane: "chat", inComposer: false });
@@ -818,13 +813,6 @@ export function closeVimEmojiPicker(): void {
   setState({ emojiPickerOpen: false });
 }
 
-function isEditableElement(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  if (target.isContentEditable) return true;
-  const tag = target.tagName;
-  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
-}
-
 function isComposerTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   const composer = findComposerElement();
@@ -955,7 +943,7 @@ export function installVimMode(): () => void {
   if (typeof window === "undefined") return () => {};
   loadThreadMarks();
   recordVimThreadVisit();
-  const initialEditable = isEditableElement(document.activeElement);
+  const initialEditable = isTextField(document.activeElement);
   const initialZone = detectFocusZone(document.activeElement);
   setState({
     enabled: true,
@@ -991,7 +979,7 @@ export function installVimMode(): () => void {
     const zone = detectFocusZone(target);
     const pane: VimPane = zone === "sidebar" ? "sidebar" : zone === "workbench" ? "workbench" : "chat";
     const inEd = isMultiLineEditorTarget(target);
-    if (isEditableElement(target)) {
+    if (isTextField(target)) {
       if (inEd && (state.mode === "normal" || state.mode === "visual" || state.mode === "visual-line") && state.inComposer) {
         setState({ ...promptClear, pane, inComposer: true });
       } else {
@@ -1023,7 +1011,7 @@ export function installVimMode(): () => void {
       return;
     }
     // Clicking non-focusable areas (e.g. Chat transcript text while Sidebar is active) updates active pane!
-    if (!isEditableElement(target) && !target.closest('[data-slot="composer"], [data-promptbox]')) {
+    if (!isTextField(target) && !target.closest('[data-slot="composer"], [data-promptbox]')) {
       const zone = detectFocusZone(target);
       const pane: VimPane = zone === "sidebar" ? "sidebar" : zone === "workbench" ? "workbench" : "chat";
       if (pane !== state.pane || state.inComposer) {
@@ -1216,7 +1204,7 @@ export function installVimMode(): () => void {
     }
 
     const mod = event.metaKey || event.ctrlKey;
-    const editable = isEditableElement(event.target);
+    const editable = isTextField(event.target);
     const inEd = isMultiLineEditorTarget(event.target);
 
     if (event.key === "Escape" && !mod && !event.altKey && !event.shiftKey) {

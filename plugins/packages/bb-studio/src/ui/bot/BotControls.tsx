@@ -28,10 +28,9 @@ import { BotAttention } from "./BotAttention";
 import { botPath } from "./selection";
 import { skillsPagePath } from "../skills/paths";
 import { PageBar } from "../page-bar";
-import { resumeWord } from "./bot-state";
+import { resumeWord, STATE_DOT } from "./bot-state";
 import { botStatusText } from "./BotInfoRows";
 
-const STATE_DOT = { active: "bg-success", paused: "bg-warning", stopped: "bg-muted-foreground/50" } as const;
 type Section = { id: string; label: string };
 
 /** The sections an internal Bot has, and the three an external one keeps. Attention is the primary Bot's (Todos are its). */

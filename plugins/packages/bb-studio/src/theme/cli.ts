@@ -1,3 +1,4 @@
+import type { PluginCliResult as CliResult } from "@get-bb/plugin-sdk";
 import { parseCliArgs, type CliSpec } from "../cli-args";
 import { EFFECTS, type EffectSwitch } from "./appearance";
 import type { Place, Sky } from "./forest/sky";
@@ -170,7 +171,7 @@ export function formatSky(sky: Sky): string {
   return `Place: ${place}\nWeather: ${weather}\nSource: Open-Meteo.com`;
 }
 
-export type CliResult = { exitCode: number; stdout?: string; stderr?: string };
+export type { CliResult };
 
 const CLI_CREATOR: ThemeCreator = { name: "CLI", botId: null };
 

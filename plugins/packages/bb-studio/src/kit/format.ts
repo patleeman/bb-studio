@@ -27,6 +27,24 @@ export function errorMessage(error: unknown): string {
   return message.replace(/^HTTP \d{3}: (?=\S)/, "");
 }
 
+const HTML_ENTITIES: Record<string, string> = {
+  "&": "&amp;",
+  "<": "&lt;",
+  ">": "&gt;",
+  '"': "&quot;",
+  "'": "&#39;",
+};
+
+/** Escapes HTML/XML special characters for safe interpolation in markup and attributes. */
+export function escapeHtml(text: string): string {
+  return text.replace(/[&<>"']/g, (char) => HTML_ENTITIES[char]!);
+}
+
+/** Strips an outer Markdown code fence (e.g. ```json ... ```) and trims surrounding whitespace. */
+export function stripCodeFence(text: string): string {
+  return text.trim().replace(/^```[a-z0-9_-]*\s*/i, "").replace(/\s*```$/, "").trim();
+}
+
 export const untitled = (title: string) => title.trim() || "Untitled";
 
 /** A compact binary byte count for item metadata and file sizes. */

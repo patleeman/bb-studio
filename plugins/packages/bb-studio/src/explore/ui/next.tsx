@@ -8,6 +8,7 @@ import type { PluginMessageDirectiveProps } from "@get-bb/plugin-sdk/app";
 import { useEffect, useMemo, useRef } from "react";
 import { toast } from "sonner";
 import { Icon } from "../../kit/ui/index";
+import { isTypingTarget } from "../../kit/ui/typing-target";
 import { CHAT_CARD_ICON_BUTTON, ChatCard, ChatCardHeader } from "../../kit/app/chat-card";
 import { useExploreRpc } from "../client";
 import { PLUGIN_ID } from "../constants";
@@ -32,13 +33,6 @@ const REPLY_CHIP = `${CHIP} rounded-full`;
 const ACTION_CHIP = `${CHIP} rounded-md border-dashed`;
 const BTW_CHIP = "inline-flex min-h-6 items-center gap-1.5 rounded-md border border-dashed border-border/80 bg-transparent px-2 py-0.5 text-left text-[11px] leading-4 text-foreground/90 transition-colors hover:bg-state-hover";
 const KEY_BADGE = "inline-flex size-4 shrink-0 items-center justify-center rounded bg-foreground/[0.08] font-mono text-[10px] font-medium text-muted-foreground";
-
-function isEditableElement(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  if (target.isContentEditable) return true;
-  const tag = target.tagName;
-  return tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT";
-}
 
 function actionsForBtw(note: BtwNote): string[] {
   if (note.actions && note.actions.length > 0) return note.actions;
@@ -92,7 +86,7 @@ export function NextDirective({ attributes, message }: PluginMessageDirectivePro
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
       if (activeCardRegistry.get(threadId)?.id !== messageId) return;
-      if (isEditableElement(event.target) || isEditableElement(document.activeElement)) return;
+      if (isTypingTarget(event)) return;
       const digit = Number(event.key);
       if (!Number.isInteger(digit) || digit < 1 || digit > 9) return;
       const fn = actionsRef.current[digit - 1];
