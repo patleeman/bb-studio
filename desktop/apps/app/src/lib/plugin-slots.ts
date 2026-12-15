@@ -46,6 +46,7 @@ import type {
   PluginTimelineRendererRegistration,
 } from "@get-bb/plugin-sdk";
 import {
+  type CollectedAppSlot,
   type CollectedPluginCommandRegistration,
   type CollectedPluginMessageActionRegistration,
   type LegacyThreadPanelActionRegistration,
@@ -81,6 +82,8 @@ const coreThreadInfoSections = collectCoreContributionSlots(
 );
 
 export interface PluginRegistrationSet extends ForkRegistrationSet {
+  appContext?: object;
+  appSlots?: readonly CollectedAppSlot[];
   homepageSections: readonly PluginHomepageSectionRegistration[];
   settingsSections: readonly PluginSettingsSectionRegistration[];
   appOverlays?: readonly ExperimentalAppOverlayRegistration[];
@@ -225,6 +228,7 @@ export interface PluginMachineProviderInputsSlot
   extends PluginMachineProviderInputsRegistration, PluginSlotBase {}
 
 export interface PluginSlotSnapshot extends ForkSlotSnapshot {
+  appSlots: readonly (CollectedAppSlot & PluginSlotBase)[];
   homepageSections: readonly PluginHomepageSectionSlot[];
   settingsSections: readonly PluginSettingsSectionSlot[];
   appOverlays: readonly ExperimentalAppOverlaySlot[];
@@ -267,6 +271,7 @@ export interface PluginSlotSnapshot extends ForkSlotSnapshot {
 
 export const EMPTY_PLUGIN_SLOT_SNAPSHOT: PluginSlotSnapshot = {
   ...EMPTY_FORK_SLOTS,
+  appSlots: [],
   homepageSections: [],
   settingsSections: [],
   appOverlays: [],
@@ -317,6 +322,7 @@ type SlotKind = PluginSlotKind;
 
 const SLOT_KINDS: readonly SlotKind[] = [
   ...FORK_SLOT_KINDS,
+  "appSlots",
   "homepageSections",
   "settingsSections",
   "appOverlays",
@@ -446,6 +452,7 @@ function flattenRegistrations(
   ];
   return {
     ...stampForkSlots(set, stamp),
+    appSlots: stamp(set.appSlots),
     homepageSections: stamp(set.homepageSections),
     settingsSections: stamp(set.settingsSections),
     appOverlays: stamp(set.appOverlays),
@@ -690,6 +697,10 @@ export function beginPluginSlotBatch(options: {
 
 export function flushPluginSlotChanges(): void {
   flushChange();
+}
+
+export function getPluginAppContext(pluginId: string) {
+  return registrationsByPluginId.get(pluginId)?.appContext;
 }
 
 export function setPluginSlotRegistrations(

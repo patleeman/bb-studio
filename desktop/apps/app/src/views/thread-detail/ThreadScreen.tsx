@@ -533,7 +533,7 @@ function FailedTurnNotice({
   const retry = useRetryThreadTurn();
 
   return (
-    <PromptStackCard ariaLabel="Failed turn" className="mb-2 overflow-hidden">
+    <PromptStackCard ariaLabel="Failed turn" className="overflow-hidden">
       <div
         role="status"
         className="flex min-h-8 items-center gap-1.5 py-1 pr-1 pl-3 text-xs"
@@ -735,6 +735,15 @@ export function ThreadScreen({
       providerCommands={timeline.providerCommands}
       sessionOptions={timeline.sessionOptions}
       modelFallback={timeline.modelFallback}
+      failedTurnNotice={
+        failedTurn !== null ? (
+          <FailedTurnNotice
+            key={failedTurn.turnRequestId}
+            failedTurn={failedTurn}
+            threadId={thread.id}
+          />
+        ) : null
+      }
       activeWorkflows={timeline.activeWorkflows}
       activeBackgroundCommands={timeline.activeBackgroundCommands}
       childThreadsSection={childThreadsSection}
@@ -745,20 +754,6 @@ export function ThreadScreen({
     />
   ) : null;
   const promptArea = forkComposerArea(thread.id, bbPromptArea);
-
-  const composerFooter =
-    promptArea !== null ? (
-      <>
-        {failedTurn !== null ? (
-          <FailedTurnNotice
-            key={failedTurn.turnRequestId}
-            failedTurn={failedTurn}
-            threadId={thread.id}
-          />
-        ) : null}
-        {promptArea}
-      </>
-    ) : null;
 
   switch (presentation.kind) {
     case "page":
@@ -780,7 +775,7 @@ export function ThreadScreen({
               scrollAreaClassName="scroll-pt-4"
               contentClassName="gap-2 pt-4"
               footerClassName="chat-prompt-box"
-              footer={composerFooter}
+              footer={promptArea}
               scrollOverlay={
                 <>
                   <ThreadContextCard />
@@ -803,7 +798,7 @@ export function ThreadScreen({
         <WithoutThreadContextCard>
           <ThreadScreenPanelShell
             presentation={presentation}
-            promptArea={composerFooter}
+            promptArea={promptArea}
             surface={surface}
             threadId={thread.id}
           />

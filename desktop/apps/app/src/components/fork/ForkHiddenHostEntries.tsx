@@ -1,19 +1,15 @@
-import type {
-  ExperimentalHostPage,
-  ExperimentalHostSetting,
-} from "@get-bb/plugin-sdk/app";
-import { useMemo, type ReactElement } from "react";
-import { Navigate } from "react-router-dom";
+import type { ExperimentalHostSetting } from "@get-bb/plugin-sdk/app";
+import { useMemo } from "react";
 import { getPluginNavPanelKey } from "@/components/plugin/pluginNavSidebarOrder";
 import type { SidebarNavigationRow } from "@/components/sidebar/sidebarNavigationItems";
 import { usePluginSlots } from "@/lib/plugin-slots";
 
 interface HiddenHostEntries {
   navigation: ReadonlySet<string>;
-  pages: ReadonlySet<string>;
   settings: ReadonlySet<string>;
   settingsSections: ReadonlySet<string>;
   footer: ReadonlySet<string>;
+  contextCard: ReadonlySet<string>;
 }
 
 export function useForkHiddenHostEntries(): HiddenHostEntries {
@@ -22,12 +18,12 @@ export function useForkHiddenHostEntries(): HiddenHostEntries {
     const entries = registrations ?? [];
     return {
       navigation: new Set(entries.flatMap((entry) => entry.navigation ?? [])),
-      pages: new Set(entries.flatMap((entry) => entry.pages ?? [])),
       settings: new Set(entries.flatMap((entry) => entry.settings ?? [])),
       settingsSections: new Set(
         entries.flatMap((entry) => entry.settingsSections ?? []),
       ),
       footer: new Set(entries.flatMap((entry) => entry.footer ?? [])),
+      contextCard: new Set(entries.flatMap((entry) => entry.contextCard ?? [])),
     };
   }, [registrations]);
 }
@@ -45,20 +41,10 @@ export function useForkVisibleNavigationRows(
   );
 }
 
-export function useForkHostPageHidden(page: ExperimentalHostPage): boolean {
-  return useForkHiddenHostEntries().pages.has(page);
-}
-
 export function useForkHostSettingHidden(
   setting: ExperimentalHostSetting,
 ): boolean {
   return useForkHiddenHostEntries().settings.has(setting);
-}
-
-export function useForkHiddenHostPage(
-  page: ExperimentalHostPage,
-): ReactElement | null {
-  return useForkHostPageHidden(page) ? <Navigate to="/" replace /> : null;
 }
 
 export function useForkVisibleSettingsSections<
@@ -86,4 +72,17 @@ export function useForkVisibleFooterItems<Item extends { key: string }>(
   return footer.size === 0
     ? items
     : items.filter((item) => !footer.has(item.key));
+}
+
+export function useForkVisibleContextCardEntries<Entry extends { id: string }>(
+  entries: readonly Entry[],
+): readonly Entry[] {
+  const { contextCard } = useForkHiddenHostEntries();
+  return useMemo(
+    () =>
+      contextCard.size === 0
+        ? entries
+        : entries.filter((entry) => !contextCard.has(entry.id)),
+    [contextCard, entries],
+  );
 }

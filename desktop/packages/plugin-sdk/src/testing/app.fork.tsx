@@ -11,7 +11,6 @@ import type {
   ExperimentalAppTheme,
   ExperimentalGlobalTab,
   ExperimentalLinkHandlerRegistration,
-  ExperimentalPaletteSearchRegistration,
   ExperimentalLauncherItem,
   ExperimentalLauncherItemRegistration,
   ExperimentalMessageActionRegistration,
@@ -100,7 +99,6 @@ export interface ForkSlotEnv {
 }
 
 export interface ForkCapturedPluginApp {
-  paletteSearches: ExperimentalPaletteSearchRegistration[];
   sidebarSections: ExperimentalSidebarSectionRegistration[];
   replyClassifiers: ExperimentalReplyClassifierRegistration[];
   linkHandlers: ExperimentalLinkHandlerRegistration[];

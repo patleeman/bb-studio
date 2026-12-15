@@ -102,6 +102,7 @@ import { toThreadQueuedMessage } from "./thread-queued-messages.js";
 import { isPreStartThreadStatus } from "./thread-status.js";
 import { queueInputForStartingTurn } from "./thread-turn-starting.js";
 import {
+  appendPluginMentionContext,
   ensureThreadIsWritable,
   formatAgentThreadInput,
   resolveMessageSenderThreadId,
@@ -527,6 +528,7 @@ async function runDispatchAttempt(
           : futureSendAt(payload.sendAt, sendNow),
       recheckAt,
       claimed,
+      preserveSchedule: !sendNow,
     });
     if (entry === null) {
       // The row vanished under a re-queue (the user deleted it). Nothing is
@@ -659,6 +661,7 @@ async function runDispatchAttempt(
     ) {
       const outcome = queueInputForStartingTurn(deps, {
         claimed,
+        preserveSchedule: !sendNow,
         input: queuedMessage,
         threadId: thread.id,
       });
@@ -788,13 +791,15 @@ async function runDispatchAttempt(
   // --- 2. dispatch --------------------------------------------------------
 
   if (serverPlaced) {
-    const input =
-      senderThreadId === null
-        ? resolvedPayload.input
-        : formatAgentThreadInput({
-            input: resolvedPayload.input,
-            senderThreadId,
-          });
+    const { input } = await appendPluginMentionContext({
+      input:
+        senderThreadId === null
+          ? resolvedPayload.input
+          : formatAgentThreadInput({
+              input: resolvedPayload.input,
+              senderThreadId,
+            }),
+    });
     const steeredTurnId =
       attempt === "join-turn" ? getActiveTurnId(deps, thread.id) : null;
     if (attempt === "join-turn" && steeredTurnId === null) {

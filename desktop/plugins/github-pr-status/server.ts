@@ -1,16 +1,20 @@
 import {
+  definePlugin,
+  type Environments,
+  type Context,
+} from "@get-bb/plugin-sdk/next";
+import {
   cliCommand,
   defineCli,
   experimental_BbHttpError,
   experimental_PluginRpcRefusal,
   PluginCliError,
-  type BbPluginApi,
+  type PluginThreadEventPayloads,
 } from "@get-bb/plugin-sdk";
 import { assemblePullRequest } from "./assemble.js";
 import {
   HOST_VIEWS_MAX_READS,
   githubPrStatusHostContract,
-  githubPrStatusRpcContract,
   SHOW_PULL_REQUEST_SETTING,
   type EnvironmentPullRequest,
   type HostPullRequestAction,
@@ -19,7 +23,7 @@ import {
   type PullRequest,
 } from "./contract.js";
 import { createPullRequestPersistence } from "./persistence.js";
-import { environmentPullRequestTag } from "./read-contract.js";
+import { pullRequestStatus } from "./service.js";
 import { createPullRequestStore } from "./store.js";
 
 const JSON_OPTION = {
@@ -54,9 +58,7 @@ export function environmentChangeEffect(
   return null;
 }
 
-type Environment = Awaited<
-  ReturnType<BbPluginApi["sdk"]["environments"]["get"]>
->;
+type Environment = Awaited<ReturnType<Environments["get"]>>;
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -116,8 +118,25 @@ function describeEnvironmentPullRequest(
   }
 }
 
-export default function githubPrStatusPlugin(bb: BbPluginApi): void {
-  bb.settings.define({
+const dependencies = [
+  "environments",
+  "hosts",
+  "threads",
+  "logger",
+  "settings",
+  "cli",
+  "storage",
+] as const;
+const provides = { pullRequestStatus };
+export default definePlugin({
+  inject: dependencies,
+  provides,
+  apply: githubPrStatusPlugin,
+});
+function githubPrStatusPlugin(
+  ctx: Context<typeof dependencies, typeof provides>,
+): void {
+  ctx.settings.define({
     [SHOW_PULL_REQUEST_SETTING]: {
       type: "boolean",
       label: "Show pull request above the composer",
@@ -126,15 +145,13 @@ export default function githubPrStatusPlugin(bb: BbPluginApi): void {
       default: true,
     },
   });
-  const host = bb.hosts.experimental_client({
-    contract: githubPrStatusHostContract,
-  });
+  const host = ctx.remote.host(githubPrStatusHostContract);
 
   async function getEnvironment(
     environmentId: string,
   ): Promise<Environment | null> {
     try {
-      return await bb.sdk.environments.get({ environmentId });
+      return await ctx.environments.get(environmentId);
     } catch (error) {
       if (error instanceof experimental_BbHttpError && error.status === 404)
         return null;
@@ -142,7 +159,7 @@ export default function githubPrStatusPlugin(bb: BbPluginApi): void {
     }
   }
 
-  const persistence = createPullRequestPersistence(bb.storage);
+  const persistence = createPullRequestPersistence(ctx.storage);
   const savedLinks = persistence.links();
   const lookedUpBranches = new Map<string, string | null>(
     savedLinks.map((link) => [link.environmentId, link.branch]),
@@ -157,8 +174,7 @@ export default function githubPrStatusPlugin(bb: BbPluginApi): void {
     try {
       const environment = await getEnvironment(environmentId);
       if (environment?.status !== "ready" || environment.path === null) return;
-      const refs = await host.call(
-        "upstream",
+      const refs = await host.upstream(
         { path: environment.path },
         { hostId: environment.hostId },
       );
@@ -176,7 +192,7 @@ export default function githubPrStatusPlugin(bb: BbPluginApi): void {
       )
         store.pushed(environmentId);
     } catch (error) {
-      bb.log.debug(
+      ctx.logger.debug(
         `Failed to inspect refs for ${environmentId}: ${errorMessage(error)}`,
       );
     }
@@ -215,7 +231,7 @@ export default function githubPrStatusPlugin(bb: BbPluginApi): void {
       };
     }
     try {
-      const machine = await bb.sdk.hosts.get({ hostId: environment.hostId });
+      const machine = await ctx.hosts.get(environment.hostId);
       if (
         machine.status !== "connected" ||
         machine.lifecycle.phase !== "active"
@@ -289,8 +305,7 @@ export default function githubPrStatusPlugin(bb: BbPluginApi): void {
     batch: readonly { read: ViewRead; load: QueuedLoad }[],
   ): Promise<void> {
     try {
-      const results = await host.call(
-        "views",
+      const results = await host.views(
         { reads: batch.map((entry) => entry.read) },
         { hostId },
       );
@@ -400,22 +415,23 @@ export default function githubPrStatusPlugin(bb: BbPluginApi): void {
     branch: (environmentId) => lookedUpBranches.get(environmentId) ?? null,
     load: loadPullRequest,
     publish: (environmentIds) => {
-      bb.rpc.experimental_invalidate(
-        environmentIds.map(environmentPullRequestTag),
-      );
+      if (environmentIds.length)
+        publication.refresh("pullRequests", {
+          keys: [...environmentIds],
+        });
     },
     onCheckFailed: (environmentId, error) => {
-      bb.log.debug(
+      ctx.logger.debug(
         `Failed to check watched pull request for ${environmentId}: ${errorMessage(error)}`,
       );
     },
   });
 
-  bb.onDispose(() => {
+  ctx.effect(() => () => {
     store.dispose();
     clearTimeout(loadTimer);
   });
-  bb.events.on("experimental_environment.removed", ({ removal }) => {
+  ctx.on("environment/removed", ({ removal }) => {
     store.remove(removal.environmentId);
     lookedUpBranches.delete(removal.environmentId);
     upstreams.delete(removal.environmentId);
@@ -427,7 +443,7 @@ export default function githubPrStatusPlugin(bb: BbPluginApi): void {
         if (environment === null) store.remove(environmentId);
       })
       .catch((error) =>
-        bb.log.debug(
+        ctx.logger.debug(
           `Failed to check saved environment ${environmentId}: ${errorMessage(error)}`,
         ),
       );
@@ -437,29 +453,26 @@ export default function githubPrStatusPlugin(bb: BbPluginApi): void {
   let stopEnvironmentEvents: (() => void) | null = null;
   function retainEnvironmentEvents(): () => void {
     watchedCount += 1;
-    stopEnvironmentEvents ??= bb.sdk.subscribe({
-      event: "environment:changed",
-      callback: (event) => {
-        const environmentId = event.id;
-        if (environmentId === undefined || !store.isWatched(environmentId))
+    stopEnvironmentEvents ??= ctx.on("environment/changed", (event) => {
+      const environmentId = event.id;
+      if (environmentId === undefined || !store.isWatched(environmentId))
+        return;
+      switch (environmentChangeEffect(event.changes)) {
+        case "refresh":
+          store.refresh(environmentId);
           return;
-        switch (environmentChangeEffect(event.changes)) {
-          case "refresh":
-            store.refresh(environmentId);
-            return;
-          case "branch":
-            void inspectRefs(
-              environmentId,
-              event.changes.includes("git-refs-changed"),
-            );
-            return;
-          case "invalidate":
-            void inspectRefs(environmentId, true);
-            return;
-          case null:
-            return;
-        }
-      },
+        case "branch":
+          void inspectRefs(
+            environmentId,
+            event.changes.includes("git-refs-changed"),
+          );
+          return;
+        case "invalidate":
+          void inspectRefs(environmentId, true);
+          return;
+        case null:
+          return;
+      }
     });
     return () => {
       watchedCount -= 1;
@@ -487,7 +500,7 @@ export default function githubPrStatusPlugin(bb: BbPluginApi): void {
     if (environment.status !== "ready" || environment.path === null) {
       refuse("Environment is not ready");
     }
-    const machine = await bb.sdk.hosts.get({ hostId: environment.hostId });
+    const machine = await ctx.hosts.get(environment.hostId);
     if (
       machine.status !== "connected" ||
       machine.lifecycle.phase !== "active"
@@ -524,8 +537,7 @@ export default function githubPrStatusPlugin(bb: BbPluginApi): void {
     const target = await requireActionTarget(environmentId);
     assertState(target.pullRequest);
     try {
-      const result = await host.call(
-        "act",
+      const result = await host.act(
         { path: target.path, url: target.pullRequest.url, action },
         { hostId: target.environment.hostId, timeoutMs: 90_000 },
       );
@@ -568,11 +580,11 @@ export default function githubPrStatusPlugin(bb: BbPluginApi): void {
     return { message: "Pull request merge started" };
   }
 
-  bb.rpc.register(
-    githubPrStatusRpcContract,
-    {
-      async pullRequests({ keys }, context) {
-        const viewer = context.experimental_caller.kind === "client";
+  const publication = ctx.provide("pullRequestStatus", {
+    pullRequests: {
+      async read({ keys }, context) {
+        const viewer =
+          context.kind === "remote" && context.caller.kind === "client";
         const results = await Promise.all(
           keys.map(
             async (key) => [key, await store.read(key, { viewer })] as const,
@@ -580,33 +592,24 @@ export default function githubPrStatusPlugin(bb: BbPluginApi): void {
         );
         return Object.fromEntries(results);
       },
-      async refresh({ environmentId }) {
-        await store.reread(environmentId);
-        return { ok: true } as const;
+      watch({ key, signal }) {
+        store.watch(key, signal);
+        return retainEnvironmentEvents();
       },
-      markReady: ({ environmentId }) => markReady(environmentId),
-      markDraft: ({ environmentId }) => markDraft(environmentId),
-      merge: ({ environmentId, method }) => merge(environmentId, method),
     },
-    {
-      experimental_discoverable: true,
-      experimental_description:
-        "GitHub pull request status and actions for bb environments.",
+    async refresh({ environmentId }) {
+      await store.reread(environmentId);
+      return { ok: true } as const;
     },
-  );
-
-  bb.rpc.experimental_whileWatched("pullRequests", (read, signal) => {
-    if (!("key" in read)) return;
-    store.watch(read.key, signal);
-    const release = retainEnvironmentEvents();
-    signal.addEventListener("abort", release, { once: true });
+    markReady: ({ environmentId }) => markReady(environmentId),
+    markDraft: ({ environmentId }) => markDraft(environmentId),
+    merge: ({ environmentId, method }) => merge(environmentId, method),
   });
 
   async function turnRanGh(threadId: string): Promise<boolean> {
     let beforeSeq: string | undefined;
     for (;;) {
-      const events = await bb.sdk.threads.events.list({
-        threadId,
+      const events = await ctx.threads.events.list(threadId, {
         beforeSeq,
         order: "desc",
         limit: "100",
@@ -629,28 +632,30 @@ export default function githubPrStatusPlugin(bb: BbPluginApi): void {
       beforeSeq = String(events[events.length - 1]!.seq);
     }
   }
-  for (const event of ["thread.idle", "thread.failed"] as const) {
-    bb.events.on(event, async ({ thread }) => {
-      const environmentIds = [
-        ...(thread.environmentId === null ? [] : [thread.environmentId]),
-        ...thread.workEnvironmentIds,
-      ];
-      let ranGh: boolean | undefined;
-      for (const environmentId of environmentIds) {
-        const watched = store.isWatched(environmentId);
-        if (watched && !store.hasPullRequest(environmentId)) {
-          store.refresh(environmentId, true);
-          continue;
-        }
-        ranGh ??= await turnRanGh(thread.id);
-        if (!ranGh) continue;
-        if (watched) store.recheck(environmentId);
-        else void store.check(environmentId);
+  async function afterTurn({
+    thread,
+  }: PluginThreadEventPayloads["thread.idle" | "thread.failed"]) {
+    const environmentIds = [
+      ...(thread.environmentId === null ? [] : [thread.environmentId]),
+      ...thread.workEnvironmentIds,
+    ];
+    let ranGh: boolean | undefined;
+    for (const environmentId of environmentIds) {
+      const watched = store.isWatched(environmentId);
+      if (watched && !store.hasPullRequest(environmentId)) {
+        store.refresh(environmentId, true);
+        continue;
       }
-    });
+      ranGh ??= await turnRanGh(thread.id);
+      if (!ranGh) continue;
+      if (watched) store.recheck(environmentId);
+      else void store.check(environmentId);
+    }
   }
+  ctx.on("thread/idle", afterTurn);
+  ctx.on("thread/failed", afterTurn);
 
-  bb.cli.register(
+  ctx.cli.register(
     defineCli({
       name: "pull-request",
       summary: "Inspect and manage an environment's GitHub pull request",

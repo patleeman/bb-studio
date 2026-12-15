@@ -59,13 +59,6 @@ export function forkPlaceholderState(
   return hasUserWrittenRow(rows) ? null : "first-message";
 }
 
-export function threadHasNoUserMessage(
-  rows: readonly TimelineRow[] | null | undefined,
-  hasOlderRows: boolean,
-): boolean {
-  return forkPlaceholderState(rows, hasOlderRows) === "first-message";
-}
-
 export function forkPlaceholder(
   displayStatus: ThreadRuntimeDisplayStatus,
   state: ForkPlaceholderState | undefined,

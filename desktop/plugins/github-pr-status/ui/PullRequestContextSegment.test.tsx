@@ -11,6 +11,7 @@ import type { ExperimentalThreadContextSegmentReference } from "@get-bb/plugin-s
 import { Fragment, type ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { EnvironmentPullRequest, PullRequest } from "../contract";
+import { DiffPullRequest } from "./DiffPullRequest";
 import { PullRequestContextCardRow } from "./PullRequestContextCardRow";
 import { PullRequestInfoRow } from "./PullRequestInfoRow";
 import {
@@ -32,11 +33,29 @@ const sdk = vi.hoisted(() => ({
   readKeys: [] as string[][],
   openUrl: vi.fn((_url: string) => true),
   mutate: vi.fn(async () => ({ message: "Merged" })),
-  isPending: false,
 }));
 
+vi.mock("@get-bb/plugin-sdk/next/react", () => ({
+  usePluginContext: () => ({
+    status: {
+      refresh: sdk.mutate,
+      markReady: sdk.mutate,
+      markDraft: sdk.mutate,
+      merge: sdk.mutate,
+    },
+    threads: { observe: (id: string) => id },
+  }),
+  useObserve: (id?: string) =>
+    id
+      ? {
+          status: "ready",
+          thread: { workEnvironmentIds: sdk.workEnvironmentIds },
+        }
+      : undefined,
+}));
 vi.mock("@get-bb/plugin-sdk/app", () => {
   return {
+    experimental_Icon: () => null,
     experimental_useRpcKeyedQuery: (query: {
       keys: string[];
       enabled?: boolean;
@@ -44,17 +63,6 @@ vi.mock("@get-bb/plugin-sdk/app", () => {
       if (query.enabled !== false) sdk.readKeys.push(query.keys);
       return { data: sdk.rows, error: null, refetch: async () => {} };
     },
-    experimental_useRpcMutation: () => ({
-      mutate: sdk.mutate,
-      isPending: sdk.isPending,
-    }),
-    experimental_useThread: (threadId: string) =>
-      threadId === ""
-        ? { status: "notFound", thread: null }
-        : {
-            status: "ready",
-            thread: { workEnvironmentIds: sdk.workEnvironmentIds },
-          },
     useBbNavigate: () => ({ openUrl: sdk.openUrl }),
     useSettings: () => ({ values: sdk.settings, isLoading: false }),
     experimental_copyToClipboard: async () => true,
@@ -189,7 +197,6 @@ afterEach(() => {
   vi.restoreAllMocks();
   sdk.rows = {};
   sdk.settings = { showPullRequest: true };
-  sdk.isPending = false;
   sdk.workEnvironmentIds = [];
   sdk.tags = {};
   sdk.environmentReads = [];
@@ -368,6 +375,19 @@ describe("pull request context segment of a thread that runs in no environment",
       method: "merge",
     });
   });
+});
+
+it("shows the selected worktree's PR in Git without forcing a refresh or retaining a stale link", () => {
+  show(PULL_REQUEST);
+  const view = render(<DiffPullRequest environmentId="env_1" />);
+  const link = screen.getByRole("link", { name: /Pull request #128/ });
+  expect(link.getAttribute("href")).toBe(PULL_REQUEST.url);
+  fireEvent.click(link);
+  expect(sdk.openUrl).toHaveBeenCalledWith(PULL_REQUEST.url);
+  view.rerender(<DiffPullRequest environmentId="env_2" />);
+  expect(screen.queryByRole("link")).toBeNull();
+  expect(sdk.readKeys).toEqual([["env_1"], ["env_2"]]);
+  expect(sdk.mutate).not.toHaveBeenCalled();
 });
 
 describe("pull request context segment", () => {

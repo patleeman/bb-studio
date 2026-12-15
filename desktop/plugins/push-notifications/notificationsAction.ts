@@ -5,10 +5,12 @@ import {
   experimental_useRpcKeyedQuery,
   experimental_useRpcMutation,
   useSettings,
-  type PluginThreadActionDataInput,
-  type PluginThreadActionRegistration,
 } from "@get-bb/plugin-sdk/app";
-import { pushNotificationsRpcContract } from "./contract.js";
+import type {
+  ThreadActionDataInput,
+  ThreadActionRegistration,
+} from "@get-bb/plugin-sdk/next/app";
+import { notificationQueries } from "./contract.js";
 import {
   NOTIFICATION_LEVEL_LABELS,
   notificationLevelSchema,
@@ -58,9 +60,9 @@ function selectNotificationRows(
 
 function useThreadNotificationsData({
   threadIds,
-}: PluginThreadActionDataInput): ThreadNotificationsData {
+}: ThreadActionDataInput): ThreadNotificationsData {
   const { mutate: saveLevel } = experimental_useRpcMutation({
-    contract: pushNotificationsRpcContract,
+    contract: notificationQueries,
     method: "threadNotifications.set",
     optimistic: ({ threadId, level }, cache) => {
       cache.updateKey("threadNotifications.keyed", threadId, (current) => ({
@@ -71,7 +73,7 @@ function useThreadNotificationsData({
   });
   const { values } = useSettings();
   const query = experimental_useRpcKeyedQuery({
-    contract: pushNotificationsRpcContract,
+    contract: notificationQueries,
     method: "threadNotifications.keyed",
     keys: threadIds,
     select: selectNotificationRows,
@@ -124,7 +126,7 @@ function capHint(row: ThreadNotifications): string | undefined {
   return undefined;
 }
 
-export const notificationsThreadAction: PluginThreadActionRegistration<ThreadNotificationsData> =
+export const notificationsThreadAction: ThreadActionRegistration<ThreadNotificationsData> =
   {
     id: "notifications",
     title: "Notifications",
@@ -178,7 +180,7 @@ export const notificationsThreadAction: PluginThreadActionRegistration<ThreadNot
         },
       };
     },
-    experimental_bulkItem: ({ threads, data }) => {
+    bulkItem: ({ threads, data }) => {
       const active = threads.filter((thread) => thread.archivedAt === null);
       const [first] = active;
       if (first === undefined) return null;

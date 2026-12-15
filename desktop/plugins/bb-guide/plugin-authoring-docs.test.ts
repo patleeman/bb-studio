@@ -103,7 +103,18 @@ function loadSdkTypes() {
         ...part.getConstructSignatures(),
       ])
       .flatMap((signature) => signature.getParameters().slice(0, 1))
-      .flatMap((parameter) => parts(checker.getTypeOfSymbol(parameter)).filter((part) => !(part.flags & (ts.TypeFlags.StringLike | ts.TypeFlags.NumberLike | ts.TypeFlags.BooleanLike)) && !checker.isArrayType(part)).flatMap(fields));
+      .flatMap((parameter) => parts(checker.getTypeOfSymbol(parameter)).filter((part) => !checker.isArrayType(part)))
+      .filter(
+        (type) =>
+          (type.flags &
+            (ts.TypeFlags.StringLike |
+              ts.TypeFlags.NumberLike |
+              ts.TypeFlags.BooleanLike |
+              ts.TypeFlags.BigIntLike |
+              ts.TypeFlags.ESSymbolLike)) ===
+          0,
+      )
+      .flatMap((type) => fields(type));
     return [...new Set(received)];
   }
 

@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
 
-import { cleanup, render, renderHook, screen } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { cleanup, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { getPluginNavPanelKey } from "@/components/plugin/pluginNavSidebarOrder";
 import {
@@ -16,7 +15,6 @@ import { makePluginRegistrationSet } from "@/test/fixtures/plugins";
 import { buildSettingsSearchItems } from "@/components/settings/settings-search";
 import { SETTINGS_NAV_SECTIONS } from "@/components/settings/settings-sections";
 import {
-  useForkHiddenHostPage,
   useForkHostSettingHidden,
   useForkVisibleNavigationRows,
 } from "./ForkHiddenHostEntries";
@@ -34,7 +32,6 @@ function hideSkills() {
         {
           id: "skills",
           navigation: [SKILLS_NAVIGATION_ITEM_ID],
-          pages: ["skills"],
           settings: ["cli-skills"],
         },
       ],
@@ -57,22 +54,6 @@ describe("hidden host entries", () => {
     expect(keys(result.current)).toEqual(
       keys(rows).filter((key) => key !== SKILLS_NAVIGATION_ITEM_ID),
     );
-  });
-
-  it("sends a hidden page's address home", () => {
-    function HiddenSkillsPage() {
-      return useForkHiddenHostPage("skills") ?? <p>Skills</p>;
-    }
-    hideSkills();
-    render(
-      <MemoryRouter initialEntries={["/skills"]}>
-        <Routes>
-          <Route path="/" element={<p>Home</p>} />
-          <Route path="/skills" element={<HiddenSkillsPage />} />
-        </Routes>
-      </MemoryRouter>,
-    );
-    expect(screen.getByText("Home")).toBeTruthy();
   });
 
   it("hides a settings section and its search entry", () => {

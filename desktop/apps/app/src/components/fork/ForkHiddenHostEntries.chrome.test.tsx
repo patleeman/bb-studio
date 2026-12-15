@@ -115,10 +115,10 @@ describe("hidden host chrome", () => {
       {
         id: "chrome",
         navigation: [],
-        pages: [],
         settings: [],
         settingsSections: ["mobile"],
         footer: ["builtin:mobile"],
+        contextCard: [],
       },
     ]);
   });

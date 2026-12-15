@@ -14,7 +14,6 @@ import type {
   ExperimentalNewTabItemsRegistration,
   ExperimentalThreadBannerRegistration,
   ExperimentalThreadHeaderRegistration,
-  ExperimentalPaletteSearchRegistration,
   ExperimentalReplyClassifierRegistration,
   ExperimentalSidebarSectionRegistration,
   ExperimentalWindowRegistration,
@@ -27,8 +26,6 @@ interface ForkSlotBase {
 
 export interface PluginSidebarSectionSlot
   extends ExperimentalSidebarSectionRegistration, ForkSlotBase {}
-export interface PluginPaletteSearchSlot
-  extends ExperimentalPaletteSearchRegistration, ForkSlotBase {}
 
 export interface PluginReplyClassifierSlot
   extends ExperimentalReplyClassifierRegistration, ForkSlotBase {}
@@ -99,7 +96,6 @@ export interface ForkRegistrationSet {
   windows?: readonly ExperimentalWindowRegistration[];
   linkHandlers?: readonly ExperimentalLinkHandlerRegistration[];
   replyClassifiers?: readonly ExperimentalReplyClassifierRegistration[];
-  paletteSearches?: readonly ExperimentalPaletteSearchRegistration[];
   sidebarSections?: readonly ExperimentalSidebarSectionRegistration[];
 }
 
@@ -121,7 +117,6 @@ export interface ForkSlotSnapshot {
   windows: readonly PluginWindowSlot[];
   linkHandlers: readonly PluginLinkHandlerSlot[];
   replyClassifiers: readonly PluginReplyClassifierSlot[];
-  paletteSearches: readonly PluginPaletteSearchSlot[];
   sidebarSections: readonly PluginSidebarSectionSlot[];
 }
 
@@ -143,12 +138,10 @@ export const EMPTY_FORK_SLOTS: ForkSlotSnapshot = {
   windows: [],
   linkHandlers: [],
   replyClassifiers: [],
-  paletteSearches: [],
   sidebarSections: [],
 };
 
 export const FORK_SLOT_KINDS = [
-  "paletteSearches",
   "sidebarSections",
   "replyClassifiers",
   "linkHandlers",
@@ -176,7 +169,6 @@ export function stampForkSlots(
   ) => readonly (T & ForkSlotBase)[],
 ): ForkSlotSnapshot {
   return {
-    paletteSearches: stamp(set.paletteSearches),
     sidebarSections: stamp(set.sidebarSections),
     replyClassifiers: stamp(set.replyClassifiers),
     linkHandlers: stamp(set.linkHandlers),

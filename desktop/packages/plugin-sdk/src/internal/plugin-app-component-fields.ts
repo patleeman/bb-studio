@@ -42,6 +42,7 @@ export const PLUGIN_APP_COMPONENT_FIELDS: {
   >[];
 } = {
   ...FORK_COMPONENT_FIELDS,
+  appSlots: ["component"],
   homepageSections: ["component"],
   settingsSections: ["component"],
   appOverlays: ["component"],

@@ -7,8 +7,32 @@ import { afterEach, describe, expect, it } from "vitest";
 import type { EnvironmentPullRequest, PullRequest } from "./contract.js";
 import { pullRequestsReadContract } from "./read-contract.js";
 
-const app = await loadPluginApp(() => import("./app.js"));
+const requests: unknown[] = [];
+const app = await loadPluginApp(() => import("./app.js"), {
+  pluginId: "pr-copy",
+  remote: {
+    signal: new AbortController().signal,
+    async call(id, method, input) {
+      requests.push({ id, method, input });
+      if (method === "refresh") return { ok: true };
+      throw new Error("Unexpected PR command: " + method);
+    },
+  },
+});
 afterEach(cleanup);
+
+it("contributes one link to the Git Diff toolbar", () => {
+  expect(app).toMatchObject({
+    appSlots: [
+      {
+        kind: "contribution",
+        target: "bb--git:diff-actions",
+        id: "pull-request",
+        component: expect.any(Function),
+      },
+    ],
+  });
+});
 
 function thread(
   environmentId: string | null,
@@ -107,6 +131,29 @@ const passingChecks: PullRequest["checks"] = {
   failedCount: 0,
   pendingCount: 0,
 };
+
+it("refreshes the installed owner while the Info row reads the existing keyed cache", async () => {
+  const info = renderSlot(
+    app.threadInfoRows[0]!,
+    {
+      threadId: "thr_info",
+      projectId: "proj_info",
+      environment: { id: "env_info" },
+    },
+    {
+      rpc: {
+        pullRequests: () => ({
+          env_info: { outcome: "available", pullRequest: pullRequest() },
+        }),
+      },
+    },
+  );
+  await info.findByRole("link", { name: /Pull request/i });
+  expect(requests).toEqual([
+    { id: "pr-copy", method: "refresh", input: { environmentId: "env_info" } },
+  ]);
+  expect(info.rpcCalls.map((call) => call.method)).toEqual(["pullRequests"]);
+});
 
 const registration = app.threadRowMetadata[0]!;
 interface RowProps {

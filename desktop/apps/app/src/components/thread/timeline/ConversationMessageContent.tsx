@@ -19,6 +19,7 @@ import { fileNameFromPath } from "@bb/thread-view";
 import { cn } from "@bb/shared-ui/lib/utils";
 import {
   MarkdownPreview,
+  StreamingMarkdownContext,
   type MarkdownThreadMentions,
 } from "../../ui/markdown-preview.js";
 import type { MarkdownLinkRouting } from "@/components/ui/markdown-link-routing.js";
@@ -534,9 +535,11 @@ function AssistantConversationMessage({
       data-message-column="assistant"
     >
       <SelectableMessageProse onSelect={onSelectProse}>
-        <MessageCodeFences message={slotMessage} streaming={streaming}>
-          {markdown}
-        </MessageCodeFences>
+        <StreamingMarkdownContext.Provider value={streaming}>
+          <MessageCodeFences message={slotMessage} streaming={streaming}>
+            {markdown}
+          </MessageCodeFences>
+        </StreamingMarkdownContext.Provider>
       </SelectableMessageProse>
       <ConversationAttachments
         filePaths={attachmentItems.filePaths}

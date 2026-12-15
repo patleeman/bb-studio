@@ -1,11 +1,24 @@
 import type { PluginThreadEventPayloads } from "@get-bb/plugin-sdk";
+import { definePlugin, testFactory } from "@get-bb/plugin-sdk/next";
 import {
   createFakePluginHost,
   makeThreadResponse,
 } from "@get-bb/plugin-sdk/testing";
 import { describe, expect, it, vi } from "vitest";
-import { createPushNotificationsPlugin } from "./server.js";
+import { createPushNotificationsApply, inject, provides } from "./server.js";
 import type { ExpoPushMessage, PushSenderFetch } from "./sender.js";
+
+function createPushNotificationsPlugin(
+  options: Parameters<typeof createPushNotificationsApply>[0],
+) {
+  return testFactory(
+    definePlugin({
+      inject,
+      provides,
+      apply: createPushNotificationsApply(options),
+    }),
+  );
+}
 
 type ThreadResponse = PluginThreadEventPayloads["thread.idle"]["thread"];
 

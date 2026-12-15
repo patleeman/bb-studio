@@ -5,7 +5,32 @@ import { loadPluginApp, renderSlot } from "@get-bb/plugin-sdk/testing/app";
 import type { SkillSummary } from "@bb/server-contract";
 import { afterEach, expect, it, vi } from "vitest";
 
-const app = await loadPluginApp(() => import("./app"));
+const pending = { status: "loading", data: null } as const;
+const roster = { status: "ready", data: [] } as const;
+function unexpected(): never {
+  throw new Error("Unexpected provider lookup");
+}
+const hostList = { subscribe: () => () => {}, getSnapshot: () => roster };
+function observeHosts(): typeof hostList;
+function observeHosts(id: string): never;
+function observeHosts(id?: string) {
+  if (id !== undefined) throw new Error("Unexpected lookup");
+  return hostList;
+}
+const app = await loadPluginApp(() => import("./app"), {
+  system: {
+    observe: () => ({ subscribe: () => () => {}, getSnapshot: () => pending }),
+  },
+  hosts: {
+    observe: observeHosts,
+  },
+  providers: {
+    observe: () => ({ subscribe: () => () => {}, getSnapshot: () => roster }),
+    models: unexpected,
+    state: unexpected,
+    usage: unexpected,
+  },
+});
 const panel = app.navPanels.find((entry) => entry.id === "library");
 if (!panel || !panel.experimental_sidebar)
   throw new Error("Missing Skills page or sidebar");
@@ -29,7 +54,6 @@ it("edits via a seeded compose draft and returns to My skills after a confirmed 
     { subPath: "skill/skill_test" },
     {
       sdk: {
-        hosts: { list: async () => [] },
         skills: {
           list: async () => ({ skills: [skill] }),
           listFiles: async () => ({ files: ["SKILL.md"], truncated: false }),

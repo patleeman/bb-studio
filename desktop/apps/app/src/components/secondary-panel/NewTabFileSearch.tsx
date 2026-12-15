@@ -30,6 +30,8 @@ import {
 } from "@/hooks/useFileSearchSuggestions";
 import type { FileSearchSelection } from "./useThreadFileTabs";
 import {
+  threadRecentItemKey,
+  threadRecentTarget,
   useThreadRecentItems,
   THREAD_RECENT_ITEMS_VISIBLE_LIMIT,
   type ThreadRecentItem,
@@ -42,6 +44,8 @@ import { cn } from "@bb/shared-ui/lib/utils";
 import { AppCommandShortcutHint } from "@/components/commands/AppCommandShortcutHint";
 import { useAppCommandShortcut } from "@/components/commands/AppCommandProvider";
 import { formatRelativeTime } from "@/lib/relative-time";
+import type { ThreadWorktree } from "@/lib/thread-worktrees";
+import { useHosts } from "@/hooks/queries/host-queries";
 import { useHostDirectory } from "@/hooks/queries/host-browse-queries";
 import {
   LAUNCHER_ROW_BASE_CLASS,
@@ -68,6 +72,7 @@ export interface NewTabFileSearchProps {
   onAutoFocusHandled: () => void;
   onSelect: (selection: FileSearchSelection) => void;
   recentItemsThreadId?: string | null;
+  worktrees?: readonly ThreadWorktree[];
   showFileSearch?: boolean;
 }
 
@@ -96,6 +101,7 @@ interface ActionResultRowProps {
 interface RecentResultRowProps {
   id: string;
   item: ThreadRecentItem;
+  scopeLabel: string | null;
   isActive: boolean;
   nowMs: number;
   onActivate: () => void;
@@ -112,7 +118,7 @@ type FileSearchSectionEntry =
   | { kind: "action"; action: NewTabAction }
   | { kind: "host-path"; path: string }
   | { kind: "suggestion"; suggestion: FilePathSearchSuggestion }
-  | { kind: "recent"; item: ThreadRecentItem }
+  | { kind: "recent"; item: ThreadRecentItem; scopeLabel: string | null }
   | ForkNewTabEntry;
 
 interface FileSearchSectionItem {
@@ -189,9 +195,7 @@ function getFileSearchEntryId(entry: FileSearchSectionEntry): string {
   }
   if (entry.kind === "fork") return entry.item.domId;
   if (entry.kind === "recent") {
-    return `${RECENT_ENTRY_ID_PREFIX}-${entry.item.source}-${encodeURIComponent(
-      entry.item.path,
-    )}`;
+    return `${RECENT_ENTRY_ID_PREFIX}-${encodeURIComponent(threadRecentItemKey(entry.item))}`;
   }
   return getFileSearchResultId(entry.suggestion);
 }
@@ -463,6 +467,7 @@ function ActionResultRow({
 function RecentResultRow({
   id,
   item,
+  scopeLabel,
   isActive,
   nowMs,
   onActivate,
@@ -485,7 +490,7 @@ function RecentResultRow({
       isActive={isActive}
       onActivate={onActivate}
       onSelect={handleSelect}
-      title={item.path}
+      title={scopeLabel ? `${scopeLabel}: ${item.path}` : item.path}
     >
       <span className={LAUNCHER_ROW_ICON_CLASS}>
         <Icon
@@ -496,6 +501,11 @@ function RecentResultRow({
       </span>
       <span className="flex min-w-0 flex-1 items-center gap-1.5">
         <span className="truncate text-foreground">{name}</span>
+        {scopeLabel ? (
+          <span className="max-w-[45%] truncate text-muted-foreground">
+            {scopeLabel}
+          </span>
+        ) : null}
         {directory ? (
           <TruncateStart className="text-muted-foreground [flex-shrink:9999]">
             {directory}
@@ -549,6 +559,7 @@ export function NewTabFileSearch({
   onAutoFocusHandled,
   onSelect,
   recentItemsThreadId,
+  worktrees,
   showFileSearch = true,
 }: NewTabFileSearchProps) {
   const actions = useForkNewTabActions(registeredActions);
@@ -567,9 +578,8 @@ export function NewTabFileSearch({
     recentItemsThreadId === undefined
       ? defaultRecentItemsThreadId
       : recentItemsThreadId;
+  const storedItems = useThreadRecentItems(recentItemsStorageThreadId);
   const trimmedQuery = query.trim();
-  const fork = useForkNewTab({ recentItems: useThreadRecentItems(recentItemsStorageThreadId), query: trimmedQuery, threadId: recentItemsStorageThreadId });
-  const recentItems = fork.recents;
   const hasQuery = trimmedQuery.length > 0;
   const {
     suggestions,
@@ -604,17 +614,39 @@ export function NewTabFileSearch({
     () => (hasQuery ? suggestions : []),
     [hasQuery, suggestions],
   );
-  const visibleRecentItems = useMemo(
-    () =>
-      isRecentExpanded
-        ? recentItems
-        : recentItems.slice(0, THREAD_RECENT_ITEMS_VISIBLE_LIMIT),
-    [isRecentExpanded, recentItems],
-  );
-  const recentEntries = useMemo<readonly FileSearchSectionEntry[]>(
-    () => (hasQuery ? fork.results : visibleRecentItems),
-    [fork.results, hasQuery, visibleRecentItems],
-  );
+  const { data: hosts } = useHosts({
+    enabled:
+      !hasQuery &&
+      storedItems.some(
+        (item) => item.source === "host" && item.hostId !== null,
+      ),
+  });
+  const storedRecentItems = useMemo(() => {
+    const entries: { kind: "recent"; item: ThreadRecentItem; scopeLabel: string | null }[] = [];
+    for (const item of storedItems) {
+      let scopeLabel = null;
+      if (item.source === "workspace" && item.environmentId !== undefined) {
+        const worktree = worktrees?.find(
+          (candidate) => candidate.id === item.environmentId,
+        );
+        if (!worktree || worktree.unavailableLabel !== null) continue;
+        scopeLabel = worktree.tag;
+      } else if (item.source === "host" && item.hostId !== null) {
+        scopeLabel =
+          hosts?.find((host) => host.id === item.hostId)?.name ?? item.hostId;
+      }
+      entries.push({ kind: "recent", item, scopeLabel });
+    }
+    return entries;
+  }, [storedItems, worktrees, hosts]);
+  const fork = useForkNewTab({ recentItems: storedRecentItems, query: trimmedQuery, threadId: recentItemsStorageThreadId });
+  const recentItems = fork.recents;
+  const recentEntries = useMemo<readonly FileSearchSectionEntry[]>(() => {
+    if (hasQuery) return fork.results;
+    return isRecentExpanded
+      ? recentItems
+      : recentItems.slice(0, THREAD_RECENT_ITEMS_VISIBLE_LIMIT);
+  }, [fork.results, hasQuery, isRecentExpanded, recentItems]);
   const sections = useMemo(
     () =>
       groupFileSearchSections({
@@ -698,7 +730,7 @@ export function NewTabFileSearch({
 
   const handleRecentSelect = useCallback(
     (item: ThreadRecentItem) => {
-      onSelect({ source: item.source, path: item.path });
+      onSelect(threadRecentTarget(item));
     },
     [onSelect],
   );
@@ -1000,6 +1032,7 @@ function NewTabResults({
                         key={id}
                         id={id}
                         item={entry.item}
+                        scopeLabel={entry.scopeLabel}
                         isActive={isActive}
                         nowMs={nowMs}
                         onActivate={onActivate}

@@ -39,7 +39,6 @@ const FORK_API_SYMBOLS: Readonly<Record<string, readonly string[]>> = {
     "ExperimentalModelPickerGateProps",
     "ForkPluginAppSlots.experimental_hideHostEntries",
     "ExperimentalHideHostEntriesRegistration",
-    "ExperimentalHostPage",
     "ExperimentalHostSetting",
     "ExperimentalHostSettingsSection",
     "ForkPluginAppSlots.experimental_threadHeader",
@@ -50,7 +49,6 @@ const FORK_API_SYMBOLS: Readonly<Record<string, readonly string[]>> = {
   ],
   "thread-list": [
     "PluginThreadListRegistration.experimental_hideSidebarHeader",
-    "ExperimentalPaletteSearchResult.experimental_onModSelect",
     "ForkPluginAppSlots.experimental_sidebarSection",
     "ExperimentalSidebarSectionRegistration",
     "ExperimentalSidebarSectionProps",
@@ -73,9 +71,6 @@ const FORK_API_SYMBOLS: Readonly<Record<string, readonly string[]>> = {
     "ExperimentalCommandPaletteProps.experimental_onEscape",
     "experimental_useAppCommands",
     "ExperimentalAppCommand",
-    "ForkPluginAppSlots.experimental_paletteSearch",
-    "ExperimentalPaletteSearchRegistration",
-    "ExperimentalPaletteSearchResult",
   ],
   "composer-actions": [
     "ComposerCustomization.experimental_footer",

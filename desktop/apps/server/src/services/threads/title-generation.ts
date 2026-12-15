@@ -13,8 +13,7 @@ import {
 } from "@bb/domain";
 import {
   countWords,
-  displayWidth,
-  truncateToWidth,
+  truncateWithEllipsis,
   truncateToWidthAtWordBoundary,
 } from "@bb/text-utils";
 import type { AppDeps, LoggedWorkSessionDeps } from "../../types.js";
@@ -30,7 +29,6 @@ const MIN_TITLE_GENERATION_WORDS = 5;
 const MAX_GENERATED_TITLE_WIDTH = 48;
 const MAX_TITLE_FALLBACK_WIDTH = 80;
 const MAX_TITLE_PROMPT_WIDTH = 4000;
-const ELLIPSIS = "...";
 const MAX_BRANCH_SLUG_LENGTH = 48;
 const MAX_TITLE_TASK_WIDTH = 2000;
 const MAX_TITLE_FOLLOW_UP_WIDTH = 600;
@@ -69,6 +67,7 @@ export interface ThreadMetadataGenerationOutcome {
 function cleanPromptText(input: PromptInput[]): string {
   return input
     .filter((part) => part.type === "text")
+    .filter((part) => part.visibility !== "agent-only")
     .map((part) => part.text.trim())
     .join(" ")
     .replace(/\s+/gu, " ")
@@ -110,20 +109,12 @@ export async function readTitleInput(
   );
 }
 
-function clampToWidth(text: string, maxWidth: number): string {
-  if (displayWidth(text) <= maxWidth) {
-    return text;
-  }
-  const body = truncateToWidth(text, maxWidth - ELLIPSIS.length);
-  return `${body}${ELLIPSIS}`;
-}
-
 export function deriveTitleFallback(input: PromptInput[]): string | null {
   const text = cleanPromptText(input);
   if (text.length === 0) {
     return null;
   }
-  return clampToWidth(text, MAX_TITLE_FALLBACK_WIDTH);
+  return truncateWithEllipsis(text, MAX_TITLE_FALLBACK_WIDTH);
 }
 
 const FORK_TITLE_PATTERN = /^\((\d+)\) (.+)$/s;
@@ -198,7 +189,10 @@ export function shouldGenerateThreadTitle(input: PromptInput[]): boolean {
     return true;
   }
 
-  return countWords(text) >= MIN_TITLE_GENERATION_WORDS;
+  return (
+    countWords(text, { limit: MIN_TITLE_GENERATION_WORDS }) >=
+    MIN_TITLE_GENERATION_WORDS
+  );
 }
 
 export function sanitizeGeneratedTitle(value: string): string | null {
@@ -211,13 +205,17 @@ export function sanitizeGeneratedTitle(value: string): string | null {
 }
 
 export function sanitizeGeneratedBranchSlug(value: string): string | null {
-  const slug = value
+  const normalized = value
     .trim()
     .toLowerCase()
-    .replace(/[^a-z0-9]+/gu, "-")
+    .normalize("NFC")
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, "-")
+    .replace(/(^|-)\p{M}+/gu, "$1")
     .replace(/-{2,}/gu, "-")
-    .replace(/^-+|-+$/gu, "")
+    .replace(/^-+|-+$/gu, "");
+  const slug = Array.from(normalized)
     .slice(0, MAX_BRANCH_SLUG_LENGTH)
+    .join("")
     .replace(/-+$/u, "");
 
   return slug.length > 0 ? slug : null;
@@ -236,7 +234,7 @@ function formatListItems(
   const lines = texts.flatMap((text) => {
     const normalized = text.replace(/\s+/gu, " ").trim();
     return normalized.length > 0
-      ? [`- ${clampToWidth(normalized, maxWidth)}`]
+      ? [`- ${truncateWithEllipsis(normalized, maxWidth)}`]
       : [];
   });
   return lines.length > 0 ? lines.join("\n") : null;
@@ -259,7 +257,7 @@ function renderThreadTitlePrompt(
   const hasLaterMessages =
     context.followUps !== null || context.agentReplies !== null;
   return renderTemplate("generateThreadMetadata", {
-    cleanedPrompt: clampToWidth(
+    cleanedPrompt: truncateWithEllipsis(
       titlePromptText(input),
       hasLaterMessages ? MAX_TITLE_TASK_WIDTH : MAX_TITLE_PROMPT_WIDTH,
     ),

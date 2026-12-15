@@ -1,7 +1,20 @@
+import { definePlugin, testFactory } from "@get-bb/plugin-sdk/next";
 import { createFakePluginHost } from "@get-bb/plugin-sdk/testing";
 import { describe, expect, it } from "vitest";
 import { redactSecrets } from "./redact.fork.js";
-import { createPushNotificationsPlugin } from "./server.js";
+import { createPushNotificationsApply, inject, provides } from "./server.js";
+
+function createPushNotificationsPlugin(
+  options: Parameters<typeof createPushNotificationsApply>[0],
+) {
+  return testFactory(
+    definePlugin({
+      inject,
+      provides,
+      apply: createPushNotificationsApply(options),
+    }),
+  );
+}
 
 const RELAY_TOKEN = "bbpt_relay0123456789abcdefRELAYSECRET9z";
 const DEVICE_TOKEN = "ExponentPushToken[deviceSecret0123456789XyZ]";

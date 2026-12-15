@@ -159,6 +159,61 @@ export function getLatestProviderMove(
   return row ? parseRecord(row.data, row.sequence) : null;
 }
 
+const latestMoveSeqStmts = new WeakMap<
+  DbQueryConnection,
+  {
+    latest: ReturnType<typeof buildLatestMoveSeqStmt>;
+    atOrBefore: ReturnType<typeof buildAtOrBeforeMoveSeqStmt>;
+  }
+>();
+
+function buildLatestMoveSeqStmt(db: DbQueryConnection) {
+  return db
+    .select({ sequence: events.sequence })
+    .from(events)
+    .where(
+      and(
+        eq(events.threadId, sql.placeholder("threadId")),
+        eq(events.type, "system/operation"),
+        sql`json_extract(${events.data}, '$.operation') = ${PROVIDER_MOVE_OPERATION}`,
+        sql`json_extract(${events.data}, '$.status') = 'completed'`,
+      ),
+    )
+    .orderBy(desc(events.sequence))
+    .limit(1)
+    .prepare();
+}
+
+function buildAtOrBeforeMoveSeqStmt(db: DbQueryConnection) {
+  return db
+    .select({ sequence: events.sequence })
+    .from(events)
+    .where(
+      and(
+        eq(events.threadId, sql.placeholder("threadId")),
+        eq(events.type, "system/operation"),
+        sql`json_extract(${events.data}, '$.operation') = ${PROVIDER_MOVE_OPERATION}`,
+        sql`json_extract(${events.data}, '$.status') = 'completed'`,
+        lte(events.sequence, sql.placeholder("atOrBeforeSequence")),
+      ),
+    )
+    .orderBy(desc(events.sequence))
+    .limit(1)
+    .prepare();
+}
+
+function getLatestMoveSeqStmts(db: DbQueryConnection) {
+  let cached = latestMoveSeqStmts.get(db);
+  if (cached === undefined) {
+    cached = {
+      latest: buildLatestMoveSeqStmt(db),
+      atOrBefore: buildAtOrBeforeMoveSeqStmt(db),
+    };
+    latestMoveSeqStmts.set(db, cached);
+  }
+  return cached;
+}
+
 /** The sequence of the newest completed provider move, or null. */
 export function getLatestProviderMoveSequence(
   db: DbQueryConnection,
@@ -167,22 +222,14 @@ export function getLatestProviderMoveSequence(
   if (args.atOrBeforeSequence === undefined && knownUnmoved(args.threadId)) {
     return null;
   }
-  const conditions = [
-    eq(events.threadId, args.threadId),
-    eq(events.type, "system/operation"),
-    sql`json_extract(${events.data}, '$.operation') = ${PROVIDER_MOVE_OPERATION}`,
-    sql`json_extract(${events.data}, '$.status') = 'completed'`,
-  ];
-  if (args.atOrBeforeSequence !== undefined) {
-    conditions.push(lte(events.sequence, args.atOrBeforeSequence));
-  }
-  const row = db
-    .select({ sequence: events.sequence })
-    .from(events)
-    .where(and(...conditions))
-    .orderBy(desc(events.sequence))
-    .limit(1)
-    .get();
+  const stmts = getLatestMoveSeqStmts(db);
+  const row =
+    args.atOrBeforeSequence !== undefined
+      ? stmts.atOrBefore.get({
+          threadId: args.threadId,
+          atOrBeforeSequence: args.atOrBeforeSequence,
+        })
+      : stmts.latest.get({ threadId: args.threadId });
   return row?.sequence ?? null;
 }
 

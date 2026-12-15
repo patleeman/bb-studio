@@ -1,3 +1,4 @@
+import { useForkVisibleContextCardEntries } from "@/components/fork/ForkHiddenHostEntries";
 import {
   useId,
   useLayoutEffect,
@@ -30,7 +31,10 @@ import {
   createSyncedPreferenceAtom,
   type LastKnownPreferenceStore,
 } from "@/lib/ui-preferences/synced-preference-atom";
-import { InfoSectionHeading } from "@/components/secondary-panel/info/info-list";
+import {
+  InfoListMoreRowContext,
+  InfoSectionHeading,
+} from "@/components/secondary-panel/info/info-list";
 import { PluginSlotMount } from "./PluginSlotMount";
 import { useOrderedReveal } from "@/lib/lazy-parts";
 import {
@@ -43,6 +47,7 @@ import {
   useThreadContextCardSectionCollapse,
 } from "./ThreadContextCardSection";
 import { threadContextSegmentKey } from "./PluginThreadContextSegments";
+import { renderThreadContextCardMoreRow } from "./ThreadContextCardRow";
 
 export type ThreadContextCardLayout = "card" | "banner";
 
@@ -134,7 +139,7 @@ const ORDERED_CARD_ENTRIES = {
 
 export function ThreadContextCardProvider({
   enabled,
-  coreItems,
+  coreItems: rawCoreItems,
   threadId,
   projectId,
   environment,
@@ -144,6 +149,7 @@ export function ThreadContextCardProvider({
   coreItems: readonly PluginThreadContextItemSlot[];
   children: ReactNode;
 }) {
+  const coreItems = useForkVisibleContextCardEntries(rawCoreItems);
   const pluginItems = usePluginSlotKind("threadContextItems");
   const [layout, setLayout] = useState<ThreadContextCardLayout>("banner");
   const [popoverOpen, setPopoverOpen] = useState(false);
@@ -247,7 +253,9 @@ function ThreadContextCardSectionView({
   const body = (
     <div data-thread-context-card-body="" className="contents">
       <ThreadContextCardSectionScopeContext.Provider value={scope}>
-        {children}
+        <InfoListMoreRowContext.Provider value={renderThreadContextCardMoreRow}>
+          {children}
+        </InfoListMoreRowContext.Provider>
       </ThreadContextCardSectionScopeContext.Provider>
     </div>
   );

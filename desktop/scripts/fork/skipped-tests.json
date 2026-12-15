@@ -13,14 +13,6 @@
       "title": "starts a held idle fork with a message grouped behind it as one first turn"
     },
     {
-      "file": "apps/app/src/components/commands/CommandPalette.test.tsx",
-      "title": "keeps a highlighted row in view when server rows push it down"
-    },
-    {
-      "file": "apps/app/src/lib/command-palette/palette-thread-search.test.ts",
-      "title": "ranks by match quality, then update time"
-    },
-    {
       "file": "packages/scripts/test/plugin-forks.test.mjs",
       "title": "rejects workspace packages published under other names"
     },
@@ -187,10 +179,6 @@
     {
       "file": "apps/app/src/lib/split-layout/atoms.test.ts",
       "title": "seeds a new tab from the last arrangement, then reloads its own"
-    },
-    {
-      "file": "apps/app/src/lib/split-layout/openThreadInSplit.test.ts",
-      "title": "preserves search deep-link state when creating a split"
     },
     {
       "file": "apps/app/src/lib/split-layout/ops.test.ts",
@@ -721,10 +709,6 @@
       "title": "finds a setting by a word people remember instead of its title"
     },
     {
-      "file": "apps/server/test/threads/telemetry-initiator.test.ts",
-      "title": "sends the fixed value by default"
-    },
-    {
       "file": "apps/server/test/threads/thread-send-dispatch.test.ts",
       "title": "captures direct user sends"
     },
@@ -1102,6 +1086,10 @@
     {
       "file": "packages/plugin-sdk/src/testing/__tests__/app-harness.test.tsx",
       "title": "validates message metadata components and placement"
+    },
+    {
+      "file": "packages/plugin-sdk/scripts/api-parity.test.mjs",
+      "title": "requires a migration decision for every public SDK key and verifies mapped targets and evidence"
     }
   ]
 }
