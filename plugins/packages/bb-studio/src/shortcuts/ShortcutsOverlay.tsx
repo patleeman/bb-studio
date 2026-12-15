@@ -16,9 +16,11 @@ import {
   pickVimQuickEmoji,
   runVimThreadSearch,
   setVimDisableHandler,
+  setVimSettingsBridge,
   useVimState,
   VIM_QUICK_EMOJIS,
 } from "./vim";
+import { getVimCommandCompletions } from "./vim-commands";
 
 function Keycaps({ keys }: { keys: readonly string[] }) {
   return (
@@ -281,13 +283,33 @@ function ThreadQuickPickModal({ picker }: { picker: ThreadPickerState }) {
 function VimCommandBar({ mode, initial }: { mode: "command" | "search"; initial: string }) {
   const [value, setValue] = useState(initial);
   const [historyIdx, setHistoryIdx] = useState<number | null>(null);
+  const [selectedCompletion, setSelectedCompletion] = useState<number>(-1);
   const inputRef = useRef<HTMLInputElement>(null);
+
+  const barRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setValue(initial);
     setHistoryIdx(null);
+    setSelectedCompletion(-1);
     inputRef.current?.focus();
   }, [mode, initial]);
+
+  // Dismiss command/search bar if the user clicks anywhere outside it.
+  useEffect(() => {
+    const onPointerDown = (event: MouseEvent) => {
+      if (barRef.current && event.target instanceof Node && !barRef.current.contains(event.target)) {
+        cancelVimPrompt();
+      }
+    };
+    window.addEventListener("mousedown", onPointerDown, true);
+    return () => window.removeEventListener("mousedown", onPointerDown, true);
+  }, []);
+
+  const completions = useMemo(
+    () => (mode === "command" ? getVimCommandCompletions(value) : []),
+    [mode, value],
+  );
 
   const onKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
     if (event.key === "Escape") {
@@ -296,17 +318,41 @@ function VimCommandBar({ mode, initial }: { mode: "command" | "search"; initial:
       cancelVimPrompt();
       return;
     }
+    // Tab / Shift+Tab wildmenu completion!
+    if (mode === "command" && event.key === "Tab" && completions.length > 0) {
+      event.preventDefault();
+      event.stopPropagation();
+      const delta = event.shiftKey ? -1 : 1;
+      const nextIdx =
+        selectedCompletion < 0
+          ? (delta > 0 ? 0 : completions.length - 1)
+          : (selectedCompletion + delta + completions.length) % completions.length;
+      setSelectedCompletion(nextIdx);
+      const item = completions[nextIdx];
+      if (item) setValue(item.insertText);
+      return;
+    }
     if (event.key === "Enter") {
       event.preventDefault();
       event.stopPropagation();
-      if (mode === "command") executeVimCommand(value);
-      else runVimThreadSearch(value, 1);
+      if (mode === "command") {
+        const picked = selectedCompletion >= 0 ? completions[selectedCompletion] : undefined;
+        if (picked?.run) {
+          cancelVimPrompt();
+          picked.run();
+        } else {
+          executeVimCommand(value);
+        }
+      } else {
+        runVimThreadSearch(value, 1);
+      }
       return;
     }
     if (mode === "command" && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
       const history = getVimCommandHistory();
       if (!history.length) return;
       event.preventDefault();
+      setSelectedCompletion(-1);
       if (event.key === "ArrowUp") {
         const next = historyIdx === null ? history.length - 1 : Math.max(0, historyIdx - 1);
         setHistoryIdx(next);
@@ -326,22 +372,62 @@ function VimCommandBar({ mode, initial }: { mode: "command" | "search"; initial:
 
   return (
     <div
+      ref={barRef}
       data-testid="vim-command-bar"
-      className="fixed inset-x-0 bottom-0 z-50 flex items-center gap-1.5 border-t border-border bg-popover/95 px-3 py-1.5 font-mono text-xs text-foreground shadow-lg backdrop-blur-md"
+      onBlur={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+          cancelVimPrompt();
+        }
+      }}
+      className="fixed inset-x-0 bottom-0 z-50 flex flex-col border-t border-border bg-popover/95 font-mono text-xs text-foreground shadow-lg backdrop-blur-md"
     >
-      <span className="select-none font-semibold text-muted-foreground">
-        {mode === "command" ? ":" : "/"}
-      </span>
-      <input
-        ref={inputRef}
-        type="text"
-        value={value}
-        onChange={(e) => setValue(e.target.value)}
-        onKeyDown={onKeyDown}
-        placeholder={mode === "command" ? "s/old/new/g, w, q, new, archive, move, memory, vim off…" : "Search in thread…"}
-        aria-label={mode === "command" ? "Vim command line" : "Search in thread"}
-        className="w-full bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground/60"
-      />
+      {mode === "command" && completions.length > 0 ? (
+        <div
+          data-testid="vim-wildmenu"
+          className="flex flex-col border-b border-border/60 px-2 py-1"
+        >
+          {completions.map((item, idx) => (
+            <button
+              key={`${item.insertText}:${idx}`}
+              type="button"
+              onMouseDown={(e) => {
+                e.preventDefault();
+                if (item.run) {
+                  cancelVimPrompt();
+                  item.run();
+                } else {
+                  setValue(item.insertText);
+                  inputRef.current?.focus();
+                }
+              }}
+              className={`flex items-center justify-between gap-3 rounded px-2 py-1 text-left text-[11px] ${
+                idx === selectedCompletion ? "bg-state-active text-foreground" : "text-muted-foreground hover:bg-state-hover hover:text-foreground"
+              }`}
+            >
+              <span className="truncate font-medium text-foreground/90">{item.label}</span>
+              <span className="shrink-0 text-[10px] text-muted-foreground">{item.detail}</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
+      <div className="flex items-center gap-1.5 px-3 py-1.5">
+        <span className="select-none font-semibold text-muted-foreground">
+          {mode === "command" ? ":" : "/"}
+        </span>
+        <input
+          ref={inputRef}
+          type="text"
+          value={value}
+          onChange={(e) => { setValue(e.target.value); setSelectedCompletion(-1); }}
+          onKeyDown={onKeyDown}
+          placeholder={mode === "command" ? "b <thread>, bot <name>, theme <name>, set <opt>, s/old/new/g, w, q… (Tab completes)" : "Search in thread…"}
+          aria-label={mode === "command" ? "Vim command line" : "Search in thread"}
+          className="w-full bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground/60"
+        />
+        {mode === "command" ? (
+          <kbd className="shrink-0 rounded border border-border px-1 text-[10px] text-muted-foreground">Tab</kbd>
+        ) : null}
+      </div>
     </div>
   );
 }
@@ -416,14 +502,20 @@ export function ShortcutsOverlay() {
   const vimEnabled = values?.vimMode === true;
   useEffect(() => installThreeZoneKeyboard(), []);
   useEffect(() => {
-    if (!vimEnabled) return;
     setVimDisableHandler(() => { void set({ vimMode: false }); });
-    const dispose = installVimMode();
+    setVimSettingsBridge({
+      get: (key) => (values?.[key] as boolean | undefined),
+      set: (key, val) => set({ [key]: val }),
+    });
     return () => {
       setVimDisableHandler(null);
-      dispose();
+      setVimSettingsBridge(null);
     };
-  }, [vimEnabled, set]);
+  }, [set, values]);
+  useEffect(() => {
+    if (!vimEnabled) return;
+    return installVimMode();
+  }, [vimEnabled]);
   return (
     <>
       {shortcutsOpen ? <ShortcutsModal /> : null}

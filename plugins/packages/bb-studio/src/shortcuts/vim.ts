@@ -8,6 +8,7 @@
 // - Full Composer Vim Normal + Visual (v/V) editing (text objects ciw/ci"/ci(, f/t, counts, quote/code/bold/emoji)
 // - Workbench as a LazyVim buffer pane (H/L or [/] tabs, 1-9 tab jump, t new tab, x close tab, j/k/u/d/gg/G scroll)
 import { useSyncExternalStore } from "react";
+import type { StudioSettingKey } from "../settings/schema";
 import {
   cycleWorkbenchTab,
   detectFocusZone,
@@ -17,9 +18,9 @@ import {
   focusComposerElement,
   focusWorkbenchElement,
   getSidebarShortcutActions,
-  openThreadPicker,
   toggleShortcutsModal,
 } from "./state";
+import { runExtendedVimCommand } from "./vim-commands";
 import {
   appendTextToComposer,
   applySedReplace,
@@ -63,9 +64,21 @@ let commandHistory: string[] = [];
 let lastSearchQuery = "";
 let focusedRowId: string | null = null;
 let disableVimCallback: (() => void) | null = null;
+let setSettingCallback: ((key: StudioSettingKey, value: boolean) => void | Promise<void>) | null = null;
+let getSettingCallback: ((key: StudioSettingKey) => boolean | undefined) | null = null;
 
 export function setVimDisableHandler(fn: (() => void) | null): void {
   disableVimCallback = fn;
+}
+
+export function setVimSettingsBridge(
+  bridge: {
+    get: (key: StudioSettingKey) => boolean | undefined;
+    set: (key: StudioSettingKey, value: boolean) => void | Promise<void>;
+  } | null,
+): void {
+  getSettingCallback = bridge?.get ?? null;
+  setSettingCallback = bridge?.set ?? null;
 }
 
 export function getVimCommandHistory(): readonly string[] {
@@ -132,9 +145,18 @@ function findPaneElement(pane: VimPane): HTMLElement | null {
     return document.querySelector<HTMLElement>('[data-sidebar="sidebar"], [data-slot="sidebar"], [data-testid="bot-sidebar"]');
   }
   if (pane === "workbench") {
-    return findWorkbenchContainer();
+    const wb = findWorkbenchContainer();
+    if (!wb) return null;
+    // Prefer the outer split pane wrapper if present so the entire workbench pane highlights/dims cleanly as its own pane.
+    return wb.closest<HTMLElement>('[data-sidebar-split-tab-group], [data-testid="secondary-panel-shelf"]') ?? wb;
   }
-  return document.querySelector<HTMLElement>('[data-thread-window], main');
+  // Never match <main> if it wraps the Workbench too — otherwise dimming Chat would dim Workbench!
+  const threadWin = document.querySelector<HTMLElement>("[data-thread-window]");
+  if (threadWin) return threadWin;
+  const main = document.querySelector<HTMLElement>("main");
+  const wb = findWorkbenchContainer();
+  if (main && wb && main.contains(wb)) return null;
+  return main;
 }
 
 function clearRowHighlight(): void {
@@ -321,8 +343,7 @@ export function executeVimCommand(raw: string): void {
     return;
   }
 
-  const [verb = "", ...rest] = cmd.split(/\s+/);
-  const arg = rest.join(" ").toLowerCase();
+  const [verb = ""] = cmd.split(/\s+/);
   const v = verb.toLowerCase();
 
   if (v === "w" || v === "send") {
@@ -349,52 +370,17 @@ export function executeVimCommand(raw: string): void {
     }
     return;
   }
-  if (v === "new" || v === "n" || v === "t" || v === "council") {
-    getSidebarShortcutActions()?.openPage("new");
-    return;
-  }
-  if (v === "archive" || v === "a") {
-    const activeId = getSidebarShortcutActions()?.activeThreadId();
-    if (activeId) {
-      getSidebarShortcutActions()?.archiveThread(activeId);
-      flashVimStatus("Archived thread");
-    }
-    return;
-  }
-  if (v === "move" || v === "mv") {
-    const activeId = getSidebarShortcutActions()?.activeThreadId();
-    if (activeId) openThreadPicker({ mode: "move", threadId: activeId });
-    return;
-  }
-  if (v === "nest") {
-    const activeId = getSidebarShortcutActions()?.activeThreadId();
-    if (activeId) openThreadPicker({ mode: "nest", threadId: activeId });
-    return;
-  }
-  if (v === "memory" || v === "mem") {
-    getSidebarShortcutActions()?.openPage("memory");
-    return;
-  }
-  if (v === "library" || v === "lib") {
-    getSidebarShortcutActions()?.openPage("library");
-    return;
-  }
-  if (v === "conversations" || v === "history") {
-    getSidebarShortcutActions()?.openPage("conversations");
-    return;
-  }
-  if (v === "help" || v === "shortcuts" || v === "h") {
-    toggleShortcutsModal();
-    return;
-  }
-  if (v === "vim" && (arg === "off" || arg === "0" || arg === "false")) {
-    disableVimCallback?.();
-    return;
-  }
-  if (v === "vsp" || v === "sp" || v === "workbench") {
-    dispatchHostChord("j", "KeyJ");
-    return;
-  }
+
+  const handled = runExtendedVimCommand(cmd, {
+    closeActiveTab: closeActiveWorkbenchTab,
+    dispatchChord: dispatchHostChord,
+    flash: flashVimStatus,
+    setSetting: setSettingCallback ?? undefined,
+    getSetting: getSettingCallback ?? undefined,
+    disableVim: disableVimCallback ?? undefined,
+    inWorkbench: state.pane === "workbench",
+  });
+  if (handled) return;
 
   flashVimStatus(`Unknown command: :${cmd}`);
 }
@@ -482,15 +468,18 @@ function closeActiveWorkbenchTab(): boolean {
   return false;
 }
 
-function scrollPane(pane: VimPane, amount: number | "top" | "bottom"): boolean {
+function scrollPane(pane: VimPane, amount: number | "top" | "bottom" | "half-up" | "half-down"): boolean {
   const scroller = pane === "workbench"
-    ? (findWorkbenchContainer()?.querySelector<HTMLElement>('[data-radix-scroll-area-viewport], [data-scroll-area], .overflow-y-auto') ?? findWorkbenchContainer())
+    ? (findWorkbenchContainer()?.querySelector<HTMLElement>('[data-radix-scroll-area-viewport], [data-scroll-area], .overflow-y-auto, .overflow-auto') ?? findWorkbenchContainer())
     : findChatScrollContainer();
   if (!scroller) return false;
   if (amount === "top") {
     scroller.scrollTo({ top: 0, behavior: "smooth" });
   } else if (amount === "bottom") {
     scroller.scrollTo({ top: scroller.scrollHeight, behavior: "smooth" });
+  } else if (amount === "half-up" || amount === "half-down") {
+    const half = Math.max(240, Math.round((scroller.clientHeight || 840) * 0.55));
+    scroller.scrollBy({ top: amount === "half-down" ? half : -half, behavior: "smooth" });
   } else {
     scroller.scrollBy({ top: amount, behavior: "smooth" });
   }
@@ -536,20 +525,21 @@ export function installVimMode(): () => void {
 
   const onFocusIn = (event: FocusEvent) => {
     if (hasOpenModalOverlay()) return;
-    if (state.mode === "command" || state.mode === "search") return;
     const target = event.target;
     if (target instanceof HTMLElement && target.closest('[data-testid="vim-command-bar"]')) return;
+    // If focus moved outside the command/search bar, dismiss it automatically.
+    const promptClear = state.mode === "command" || state.mode === "search" ? { promptPrefix: "" } : {};
     const zone = detectFocusZone(target);
     const pane: VimPane = zone === "sidebar" ? "sidebar" : zone === "workbench" ? "workbench" : "chat";
     const inComp = isComposerTarget(target);
     if (isEditableElement(target)) {
       if (inComp && (state.mode === "normal" || state.mode === "visual" || state.mode === "visual-line") && state.inComposer) {
-        setState({ pane: "chat", inComposer: true });
+        setState({ ...promptClear, pane: "chat", inComposer: true });
       } else {
-        setState({ mode: "insert", pane, inComposer: inComp });
+        setState({ ...promptClear, mode: "insert", pane, inComposer: inComp });
       }
     } else {
-      setState({ mode: "normal", pane, inComposer: false });
+      setState({ ...promptClear, mode: "normal", pane, inComposer: false });
     }
   };
 
@@ -582,7 +572,15 @@ export function installVimMode(): () => void {
     }
 
     // Universal LazyVim pane hopping from ANY mode: Ctrl+ArrowLeft/Right or Ctrl+h/l
+    // Also Ctrl+u / Ctrl+d half-page scroll in Chat or Workbench!
     if (event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey) {
+      if ((event.key === "u" || event.key === "d") && state.pane !== "sidebar" && state.mode !== "insert") {
+        if (scrollPane(state.pane, event.key === "d" ? "half-down" : "half-up")) {
+          event.preventDefault();
+          event.stopPropagation();
+          return;
+        }
+      }
       if (event.key === "ArrowLeft" || event.key === "h") {
         if (state.pane === "workbench") { activatePane("chat"); event.preventDefault(); event.stopPropagation(); return; }
         if (state.pane === "chat") { activatePane("sidebar"); event.preventDefault(); event.stopPropagation(); return; }
@@ -590,7 +588,18 @@ export function installVimMode(): () => void {
       }
       if (event.key === "ArrowRight" || event.key === "l") {
         if (state.pane === "sidebar") { activatePane("chat"); event.preventDefault(); event.stopPropagation(); return; }
-        if (state.pane === "chat" && findWorkbenchContainer()) { activatePane("workbench"); event.preventDefault(); event.stopPropagation(); return; }
+        if (state.pane === "chat") {
+          event.preventDefault();
+          event.stopPropagation();
+          if (findWorkbenchContainer()) {
+            activatePane("workbench");
+          } else {
+            // Open Workbench if closed, then focus it cleanly as its own pane
+            dispatchHostChord("j", "KeyJ");
+            setTimeout(() => { if (findWorkbenchContainer()) activatePane("workbench"); }, 60);
+          }
+          return;
+        }
         return;
       }
     }
@@ -763,7 +772,7 @@ export function installVimMode(): () => void {
 
     // Half-page scroll u / d, bottom G, top gg
     if ((key === "d" || key === "u") && state.pane !== "sidebar") {
-      if (scrollPane(state.pane, key === "d" ? 420 : -420)) event.preventDefault();
+      if (scrollPane(state.pane, key === "d" ? "half-down" : "half-up")) event.preventDefault();
       return;
     }
     if (key === "G" && state.pane !== "sidebar") {

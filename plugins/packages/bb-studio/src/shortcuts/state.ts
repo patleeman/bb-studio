@@ -76,27 +76,69 @@ export function findWorkbenchContainer(): HTMLElement | null {
   return candidates[0] ?? null;
 }
 
-/** Moves keyboard focus into the Workbench panel (first focusable control or the scrollable body). */
+/** Moves keyboard focus into the Workbench panel container (non-editable, so Normal mode / Esc never traps focus in an input). */
 export function focusWorkbenchElement(): boolean {
   const panel = findWorkbenchContainer();
   if (!panel) return false;
-  const scrollable = panel.querySelector<HTMLElement>('[data-radix-scroll-area-viewport], [data-scroll-area], [contenteditable="true"], textarea, input, [tabindex="0"]') ?? panel;
-  if (!scrollable.hasAttribute("tabindex") && !["INPUT", "TEXTAREA", "BUTTON", "A"].includes(scrollable.tagName) && !scrollable.isContentEditable) {
-    scrollable.setAttribute("tabindex", "-1");
+  const target =
+    panel.querySelector<HTMLElement>('[data-radix-scroll-area-viewport], [data-scroll-area]') ??
+    panel;
+  if (!target.hasAttribute("tabindex")) {
+    target.setAttribute("tabindex", "-1");
   }
-  scrollable.focus({ preventScroll: true });
+  target.focus({ preventScroll: true });
   return true;
 }
 
-/** Finds the active Chat timeline scroll container so keyboard browse mode can scroll it. */
+function isScrollableY(el: HTMLElement): boolean {
+  if (el.tagName === "TEXTAREA" || el.tagName === "INPUT" || el.closest('[data-slot="composer"], [data-promptbox]')) {
+    return false;
+  }
+  if (el.scrollHeight <= el.clientHeight + 2) return false;
+  const style = window.getComputedStyle(el);
+  const oy = style.overflowY;
+  return oy === "auto" || oy === "scroll" || oy === "overlay";
+}
+
+/** Finds the active Chat timeline scroll container so keyboard browse / Vim u/d/gg/G can scroll it reliably. */
 export function findChatScrollContainer(): HTMLElement | null {
   if (typeof document === "undefined") return null;
   const threadWin = document.querySelector<HTMLElement>('[data-thread-window]');
-  if (threadWin) {
-    const scroller = threadWin.querySelector<HTMLElement>('[data-radix-scroll-area-viewport], [data-scroll-area], .overflow-y-auto');
-    return scroller ?? threadWin;
+  const root = threadWin ?? document.querySelector<HTMLElement>("main");
+  if (!root) return null;
+
+  // 1. Walk up from an actual timeline row to find its real scroll viewport.
+  const row = root.querySelector<HTMLElement>("[data-timeline-row-id]");
+  if (row) {
+    let cur: HTMLElement | null = row.parentElement;
+    while (cur && cur !== document.body) {
+      if (isScrollableY(cur)) return cur;
+      if (cur === root) break;
+      cur = cur.parentElement;
+    }
   }
-  return document.querySelector<HTMLElement>('main [data-radix-scroll-area-viewport], main .overflow-y-auto, main');
+
+  // 2. Scan descendants of root (skipping workbench and composer) for the largest scrollable container.
+  const workbench = findWorkbenchContainer();
+  let best: HTMLElement | null = null;
+  let bestArea = 0;
+  const candidates = [root, ...Array.from(root.querySelectorAll<HTMLElement>("div, section, ul"))];
+  for (const el of candidates) {
+    if (workbench && (el === workbench || workbench.contains(el))) continue;
+    if (!isScrollableY(el)) continue;
+    const area = el.clientWidth * el.clientHeight;
+    if (area > bestArea) {
+      best = el;
+      bestArea = area;
+    }
+  }
+  if (best) return best;
+
+  // 3. Structural fallback (also used in jsdom/happy-dom where layout heights are 0).
+  return (
+    root.querySelector<HTMLElement>('[data-radix-scroll-area-viewport], [data-scroll-area], .overflow-y-auto, .overflow-auto') ??
+    root
+  );
 }
 
 /** Blurs the composer and puts focus into Chat browse mode (1–9 triggers ::next, ↑/↓/j/k scrolls, i/Enter types). */
@@ -138,7 +180,7 @@ export function detectFocusZone(target: EventTarget | null): FocusZone {
 function hasOpenOverlay(): boolean {
   if (typeof document === "undefined") return false;
   return Boolean(
-    document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-testid="shortcuts-modal"], [data-testid="thread-picker-modal"]'),
+    document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"], [data-testid="shortcuts-modal"], [data-testid="thread-picker-modal"]'),
   );
 }
 
