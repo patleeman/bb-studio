@@ -43,7 +43,6 @@ import { noteBotThread } from "./bot-thread-owners";
 import { ContextMenu, ContextMenuCheckboxItem, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuSub, ContextMenuSubContent, ContextMenuSubTrigger, ContextMenuTrigger } from "../../kit/ui/context-menu";
 import { Button } from "../../kit/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "../../kit/ui/dialog";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "../../kit/ui/dropdown-menu";
 import { dragSourceProps, refDragItem, threadDragItem, writeDragItem } from "../../kit/app/item-drag";
 import { NoDragStyle } from "../../kit/ui/no-drag";
 import { usePathname } from "../../kit/app/route";
@@ -78,7 +77,7 @@ import { errorMessage } from "../../kit/format";
 import { toast } from "sonner";
 import { isThreadMoveDrag, readDraggedThreadId, THREAD_MOVE_DRAG_TYPE, UnassignedThreadsSection } from "./UnassignedThreadsSection";
 import { formatShortcutHint } from "../../shortcuts/catalog";
-import { focusComposerElement, openShortcutsModal, openThreadPicker, setSidebarShortcutActions, useModifierHeld } from "../../shortcuts/state";
+import { focusComposerElement, openThreadPicker, setSidebarShortcutActions, useModifierHeld } from "../../shortcuts/state";
 export { MEMORY_SUBPATH };
 /** "+ New" in a section head: BB's ghost button (kit/ui/button.tsx, as bb's shared Button), at the head's size, pressed while held. */
 export const OWN_SCROLL_ATTRIBUTE = "data-studio-own-scroll";
@@ -168,13 +167,10 @@ function useHoverPrefetch(threadId: string, selected: boolean, onPrefetch?: (thr
   return { onPointerDown, onMouseEnter, onMouseLeave: cancel };
 }
 
-export const ConversationRowView = memo(function ConversationRowView({ row, now, onOpen, onPrefetch, onHandled, menuTarget, providers = NO_PROVIDERS, toggle = null, showMachine = false, draggingThreadId = null, onThreadDragStart, onThreadDragEnd, onReparent, currentBotId = null, assignableBots = NO_BOTS, onAssignBot, onArchiveThread, onDeleteThread }: { row: ConversationLine; now: number; onOpen(row: ConversationLine, event?: ReactMouseEvent<HTMLButtonElement>): void; onPrefetch?(threadId: string): void; onHandled?(row: ConversationLine): void; menuTarget: PluginThreadActionTarget | null; providers?: readonly ProviderCatalogEntry[]; toggle?: ReactNode; showMachine?: boolean; draggingThreadId?: string | null; onThreadDragStart?(threadId: string): void; onThreadDragEnd?(): void; onReparent?(threadId: string, parentThreadId: string): void; currentBotId?: string | null; assignableBots?: readonly BotSpace[]; onAssignBot?(threadId: string, botId: string | null): void; onArchiveThread?(threadId: string): void; onDeleteThread?(threadId: string): void }) {
+export const ConversationRowView = memo(function ConversationRowView({ row, now, onOpen, onPrefetch, onHandled, menuTarget, providers = NO_PROVIDERS, toggle = null, showMachine = false, draggingThreadId = null, onThreadDragStart, onThreadDragEnd, onReparent }: { row: ConversationLine; now: number; onOpen(row: ConversationLine, event?: ReactMouseEvent<HTMLButtonElement>): void; onPrefetch?(threadId: string): void; onHandled?(row: ConversationLine): void; menuTarget: PluginThreadActionTarget | null; providers?: readonly ProviderCatalogEntry[]; toggle?: ReactNode; showMachine?: boolean; draggingThreadId?: string | null; onThreadDragStart?(threadId: string): void; onThreadDragEnd?(): void; onReparent?(threadId: string, parentThreadId: string): void; currentBotId?: string | null; assignableBots?: readonly BotSpace[]; onAssignBot?(threadId: string, botId: string | null): void; onArchiveThread?(threadId: string): void; onDeleteThread?(threadId: string): void }) {
   const line = secondLine(row);
   const prefetch = useHoverPrefetch(row.threadId, row.selected, onPrefetch);
   const [dropActive, setDropActive] = useState(false);
-  const [menuOpen, setMenuOpen] = useState(false);
-  const canAct = !row.isMain && (!!onArchiveThread || !!onAssignBot || !!onDeleteThread);
-  const otherBots = useMemo(() => assignableBots.filter((each) => each.id !== currentBotId), [assignableBots, currentBotId]);
   // Mark handled: a check at the end of the "Needs you" line, shown on hover or focus (a button can't sit inside the row's button).
   const dismiss = line.tone === "needs-you" && onHandled ? (
     <Tooltip label="Mark handled" side="right">
@@ -186,10 +182,9 @@ export const ConversationRowView = memo(function ConversationRowView({ row, now,
     </Tooltip>
   ) : null;
   const IDLE_FADE_MS = 12 * 3_600_000;
-  const isIdle = !row.needsYou && !row.running && !row.selected && !menuOpen && row.updatedAt > 0 && now - row.updatedAt > IDLE_FADE_MS;
+  const isIdle = !row.needsYou && !row.running && !row.selected && row.updatedAt > 0 && now - row.updatedAt > IDLE_FADE_MS;
   const reserve = dismiss ? (toggle ? "pr-12 group-hover/row:pr-[68px] group-focus-within/row:pr-[68px]" : "group-hover/row:pr-5 group-focus-within/row:pr-5") : toggle ? "pr-12" : "";
-  const titleReserve = canAct ? (menuOpen ? "pr-11" : "group-hover/row:pr-11 group-focus-within/row:pr-11") : "";
-  const hoverMetaClass = menuOpen ? "opacity-100" : "opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100";
+  const hoverMetaClass = "opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100";
   const button = (
     <button type="button" data-testid="conversation-row" data-thread-id={row.threadId} data-is-main={row.isMain ? "" : undefined} data-sidebar-nav-item="" data-needs-you={row.needsYou ? "" : undefined} data-idle={isIdle ? "" : undefined} aria-current={row.selected ? "page" : undefined}
       onClick={(event) => onOpen(row, event)}
@@ -221,8 +216,8 @@ export const ConversationRowView = memo(function ConversationRowView({ row, now,
         const draggedId = readDraggedThreadId(event.dataTransfer, draggingThreadId);
         if (draggedId && draggedId !== row.threadId) onReparent(draggedId, row.threadId);
       }}
-      className={`flex w-full min-w-0 flex-col rounded-md px-2 py-[5px] text-left outline-none transition-opacity hover:bg-state-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-[current=page]:bg-state-active ${menuOpen ? "bg-state-hover" : ""} ${row.needsYou ? "bg-warning/10 shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--warning)_45%,transparent)]" : ""} ${isIdle ? "opacity-45 hover:opacity-100 focus-visible:opacity-100" : ""} ${dropActive ? "bg-primary/10 ring-1 ring-primary" : ""}`}>
-      <span className={`flex min-w-0 items-center gap-1.5 ${titleReserve}`}>
+      className={`flex w-full min-w-0 flex-col rounded-md px-2 py-[5px] text-left outline-none transition-opacity hover:bg-state-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-[current=page]:bg-state-active ${row.needsYou ? "bg-warning/10 shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--warning)_45%,transparent)]" : ""} ${isIdle ? "opacity-45 hover:opacity-100 focus-visible:opacity-100" : ""} ${dropActive ? "bg-primary/10 ring-1 ring-primary" : ""}`}>
+      <span className="flex min-w-0 items-center gap-1.5">
         <span className="flex min-w-0 flex-1 items-center gap-1.5">
           {row.needsYou ? (
             <span
@@ -250,65 +245,9 @@ export const ConversationRowView = memo(function ConversationRowView({ row, now,
       ) : null}
     </button>
   );
-  const hoverActions = canAct ? (
-    <span className={`absolute top-[4px] right-1 flex items-center gap-0.5 ${hoverMetaClass}`} data-studio-no-drag="all">
-      {onArchiveThread ? (
-        <Tooltip label="Archive" side="top">
-          <button
-            type="button"
-            data-testid="conversation-archive"
-            aria-label={`Archive ${row.title}`}
-            onClick={(event) => { event.stopPropagation(); onArchiveThread(row.threadId); }}
-            className="flex size-5 items-center justify-center rounded text-muted-foreground outline-none hover:bg-state-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            <Icon name="Archive" className="size-3.5" />
-          </button>
-        </Tooltip>
-      ) : null}
-      <DropdownMenu open={menuOpen} onOpenChange={setMenuOpen}>
-        <Tooltip label="More actions" side="top">
-          <DropdownMenuTrigger asChild>
-            <button
-              type="button"
-              data-testid="conversation-more"
-              aria-label={`More actions for ${row.title}`}
-              onClick={(event) => event.stopPropagation()}
-              className="flex size-5 items-center justify-center rounded text-muted-foreground outline-none hover:bg-state-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <Icon name="MoreHorizontal" className="size-3.5" />
-            </button>
-          </DropdownMenuTrigger>
-        </Tooltip>
-        <DropdownMenuContent align="end">
-          {onAssignBot ? (
-            <>
-              <DropdownMenuItem onSelect={() => onAssignBot(row.threadId, null)}>Move to Threads</DropdownMenuItem>
-              {otherBots.length > 0 ? (
-                <DropdownMenuSub>
-                  <DropdownMenuSubTrigger>Move to Bot</DropdownMenuSubTrigger>
-                  <DropdownMenuSubContent>
-                    {otherBots.map((bot) => (
-                      <DropdownMenuItem key={bot.id} onSelect={() => onAssignBot(row.threadId, bot.id)}>
-                        <span className="mr-1.5">{bot.avatar}</span>
-                        <span>{bot.name}</span>
-                      </DropdownMenuItem>
-                    ))}
-                  </DropdownMenuSubContent>
-                </DropdownMenuSub>
-              ) : null}
-              <DropdownMenuSeparator />
-            </>
-          ) : null}
-          {onArchiveThread ? <DropdownMenuItem onSelect={() => onArchiveThread(row.threadId)}>Archive</DropdownMenuItem> : null}
-          {onDeleteThread ? <DropdownMenuItem variant="destructive" onSelect={() => onDeleteThread(row.threadId)}>Delete</DropdownMenuItem> : null}
-        </DropdownMenuContent>
-      </DropdownMenu>
-    </span>
-  ) : null;
   const item = (
     <div className="group/row relative">
       {button}
-      {hoverActions}
       {toggle || dismiss ? <span className="absolute bottom-[5px] right-1.5 flex items-center gap-1">{dismiss}{toggle}</span> : null}
     </div>
   );
@@ -792,9 +731,6 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
   const pathname = usePathname();
   const page = spacePageAt(pathname);
   const list = useLive("bot_list", { includeArchived: true }, { pollMs: 60_000 });
-  const archivedBots = useMemo(() => (list.data?.bots ?? []).filter((each) => each.archivedAt != null), [list.data?.bots]);
-  const [archivedOpen, setArchivedOpen] = useState(false);
-  const [restoringId, setRestoringId] = useState<string | null>(null);
   // Polled while onboarding runs: before the first Bot, and after it until its first chat starts (its problem shows on the header's line).
   const welcomeSeen = useRef<boolean | null>(null);
   const welcome = useLive("bot_welcome", {}, { enabled: !!spaces.data && (!bots.length || welcomeSeen.current !== false), pollMs: 2_000 });
@@ -880,14 +816,15 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
     setCurrentBot(botId);
     const optimistic = last ?? space.mainThreadId;
     if (!optimistic) return;
+    const projectId = mainProjectsRef.current.get(botId) ?? null;
     // If the target thread is already known-live in the cached sidebar view, navigate immediately without an HTTP round-trip.
     const cachedView = peekLive("bot_threads_view", { botId });
     if (cachedView?.conversations.some((c) => c.threadId === optimistic)) {
-      openThread(optimistic, space.projectId);
+      openThread(optimistic, projectId);
       return;
     }
     void botLanding(last, space.mainThreadId, threadLocator(sdk)).then((target) => {
-      if (target) openThread(target.threadId, space.projectId);
+      if (target) openThread(target.threadId, projectId);
       else navigate.toPluginPanel("studio", { subPath: `bot/${encodeURIComponent(botId)}` });
     });
   }, [bots, navigate, openThread, activeThreadId, sdk]);
@@ -1040,14 +977,6 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
       (cause: unknown) => { toast.error(errorMessage(cause) || `Couldn't delete ${target.name}.`); },
     ).finally(() => setDeletingBotBusy(false));
   }, [deletingBot, deletingBotBusy, call, list, spaces]);
-
-  const handleRestoreArchived = useCallback((botId: string, botName: string) => {
-    setRestoringId(botId);
-    void call("bot_unarchive", { botId }).then(
-      () => { list.refresh(); spaces.refresh(); },
-      (cause: unknown) => { toast.error(errorMessage(cause) || `Couldn't restore ${botName}.`); },
-    ).finally(() => setRestoringId((current) => (current === botId ? null : current)));
-  }, [call, list, spaces]);
 
   const canReorder = bots.length > 1;
   const resolveDropPosition = useCallback((draggedId: string | null, targetId: string, event: ReactDragEvent<HTMLDivElement>): BotDropPosition => {
@@ -1364,45 +1293,6 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
               onAssignBot={handleAssignBot}
               onReparent={handleReparent}
             />
-            {archivedBots.length > 0 ? (
-              <div className="mt-1 flex flex-col gap-0.5 px-1" data-testid="archived-bots-section">
-                <button
-                  type="button"
-                  data-testid="archived-bots-toggle"
-                  aria-expanded={archivedOpen}
-                  onClick={() => setArchivedOpen((open) => !open)}
-                  className="flex h-7 w-full items-center gap-1.5 rounded-md px-2 text-left text-xs text-muted-foreground hover:bg-state-hover hover:text-foreground"
-                >
-                  <Icon name={archivedOpen ? "ChevronDown" : "ChevronRight"} className="size-3 shrink-0" />
-                  <span className="truncate">Archived bots ({archivedBots.length})</span>
-                </button>
-                {archivedOpen ? (
-                  <div className="flex flex-col gap-0.5 pl-2" data-testid="archived-bots-list">
-                    {archivedBots.map((archived) => (
-                      <div key={archived.id} data-archived-bot={archived.id} className="flex h-7 items-center gap-1.5 rounded-md px-1.5 text-xs text-muted-foreground hover:bg-state-hover">
-                        <button
-                          type="button"
-                          onClick={() => toPanel(`bot/${encodeURIComponent(archived.id)}/controls`)}
-                          className="flex min-w-0 flex-1 items-center gap-1.5 truncate text-left hover:text-foreground"
-                        >
-                          <span className="shrink-0">{archived.avatar}</span>
-                          <span className="truncate">{archived.name}</span>
-                        </button>
-                        <button
-                          type="button"
-                          data-testid="archived-bot-restore"
-                          disabled={restoringId === archived.id}
-                          onClick={() => handleRestoreArchived(archived.id, archived.name)}
-                          className="shrink-0 rounded px-1.5 py-0.5 text-[11px] font-medium text-foreground hover:bg-state-active disabled:opacity-50"
-                        >
-                          Restore
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                ) : null}
-              </div>
-            ) : null}
           </div>
         )}
         <div className="flex-1" />
@@ -1420,21 +1310,6 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
           </DialogFooter>
         </DialogContent>
       </Dialog>
-      {editingInSidebar ? null : (
-        <footer className={glass ? "-mx-1.5 flex shrink-0 items-center gap-1 px-2 py-1.5" : "sticky bottom-0 z-10 -mx-1.5 flex items-center gap-1 border-t border-border px-2 py-1.5"} style={glass ? undefined : { background: "var(--sidebar, var(--background))" }} data-studio-no-drag="all">
-          <button type="button" data-testid="space-new" aria-label="New bot" onClick={() => toPanel("bot/new")}
-            className="flex h-7 min-w-0 flex-1 items-center gap-2 rounded-md px-2 text-left text-xs font-medium text-muted-foreground outline-none hover:bg-state-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
-            <Icon name="Plus" className="size-3.5 shrink-0" />
-            <span className="truncate">New bot</span>
-          </button>
-          <Tooltip label={`Keyboard shortcuts (${formatShortcutHint("⌘/", "Ctrl+/")})`} side="top">
-            <button type="button" data-testid="sidebar-shortcuts-btn" aria-label="Keyboard shortcuts" onClick={openShortcutsModal}
-              className="flex h-7 shrink-0 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium text-muted-foreground outline-none hover:bg-state-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring">
-              <kbd className="font-sans">{formatShortcutHint("⌘/", "Ctrl+/")}</kbd>
-            </button>
-          </Tooltip>
-        </footer>
-      )}
     </nav>
   );
 }

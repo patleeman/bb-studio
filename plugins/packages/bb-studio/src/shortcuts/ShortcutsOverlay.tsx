@@ -5,7 +5,7 @@ import { errorMessage } from "../kit/format";
 import { useCall, useLive } from "../ui/live";
 import { toast } from "sonner";
 import { filterShortcuts, isMacPlatform, SHORTCUT_CATEGORIES, type ShortcutCategory } from "./catalog";
-import { closeShortcutsModal, closeThreadPicker, useShortcutsModalOpen, useThreadPicker, type ThreadPickerState } from "./state";
+import { closeShortcutsModal, closeThreadPicker, installThreeZoneKeyboard, useShortcutsModalOpen, useThreadPicker, type ThreadPickerState } from "./state";
 
 function Keycaps({ keys }: { keys: readonly string[] }) {
   return (
@@ -268,6 +268,7 @@ function ThreadQuickPickModal({ picker }: { picker: ThreadPickerState }) {
 export function ShortcutsOverlay() {
   const shortcutsOpen = useShortcutsModalOpen();
   const picker = useThreadPicker();
+  useEffect(() => installThreeZoneKeyboard(), []);
   return (
     <>
       {shortcutsOpen ? <ShortcutsModal /> : null}

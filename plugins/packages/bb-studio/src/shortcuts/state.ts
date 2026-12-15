@@ -63,6 +63,154 @@ export function focusComposerElement(): boolean {
   return true;
 }
 
+/** Finds the active Workbench (secondary panel) container in BB's DOM. */
+export function findWorkbenchContainer(): HTMLElement | null {
+  if (typeof document === "undefined") return null;
+  return document.querySelector<HTMLElement>(
+    '[data-slot="secondary-panel"], [data-secondary-panel], [data-workbench-panel], aside[aria-label*="Workbench" i], aside[aria-label*="Panel" i]',
+  );
+}
+
+/** Moves keyboard focus into the Workbench panel (first focusable control or the scrollable body). */
+export function focusWorkbenchElement(): boolean {
+  const panel = findWorkbenchContainer();
+  if (!panel) return false;
+  const scrollable = panel.querySelector<HTMLElement>('[data-radix-scroll-area-viewport], [data-scroll-area], [contenteditable="true"], textarea, input, [tabindex="0"]') ?? panel;
+  if (!scrollable.hasAttribute("tabindex") && !["INPUT", "TEXTAREA", "BUTTON", "A"].includes(scrollable.tagName) && !scrollable.isContentEditable) {
+    scrollable.setAttribute("tabindex", "-1");
+  }
+  scrollable.focus({ preventScroll: true });
+  return true;
+}
+
+/** Finds the active Chat timeline scroll container so keyboard browse mode can scroll it. */
+export function findChatScrollContainer(): HTMLElement | null {
+  if (typeof document === "undefined") return null;
+  const threadWin = document.querySelector<HTMLElement>('[data-thread-window]');
+  if (threadWin) {
+    const scroller = threadWin.querySelector<HTMLElement>('[data-radix-scroll-area-viewport], [data-scroll-area], .overflow-y-auto');
+    return scroller ?? threadWin;
+  }
+  return document.querySelector<HTMLElement>('main [data-radix-scroll-area-viewport], main .overflow-y-auto, main');
+}
+
+/** Blurs the composer and puts focus into Chat browse mode (1–9 triggers ::next, ↑/↓/j/k scrolls, i/Enter types). */
+export function focusChatBrowseElement(): boolean {
+  if (typeof document === "undefined") return false;
+  if (document.activeElement instanceof HTMLElement) {
+    document.activeElement.blur();
+  }
+  const scroller = findChatScrollContainer();
+  if (!scroller) return false;
+  if (!scroller.hasAttribute("tabindex")) scroller.setAttribute("tabindex", "-1");
+  scroller.focus({ preventScroll: true });
+  return true;
+}
+
+/** Cycles active Workbench tabs with ⌘⇧[ / ⌘⇧] by activating the adjacent tab in the panel tab strip. */
+export function cycleWorkbenchTab(delta: -1 | 1): boolean {
+  const panel = findWorkbenchContainer();
+  if (!panel) return false;
+  const tabs = Array.from(panel.querySelectorAll<HTMLElement>('[role="tab"], [data-workbench-tab]')).filter((el) => el.offsetParent !== null);
+  if (tabs.length < 2) return false;
+  const current = tabs.findIndex((el) => el.getAttribute("aria-selected") === "true" || el.getAttribute("data-state") === "active" || el.getAttribute("data-active") === "true");
+  const nextIdx = current < 0 ? 0 : (current + delta + tabs.length) % tabs.length;
+  tabs[nextIdx]?.click();
+  return true;
+}
+
+export type FocusZone = "sidebar" | "composer" | "chat" | "workbench";
+
+export function detectFocusZone(target: EventTarget | null): FocusZone {
+  const el = target instanceof HTMLElement ? target : (typeof document !== "undefined" && document.activeElement instanceof HTMLElement ? document.activeElement : null);
+  if (!el) return "chat";
+  if (el.closest('[data-testid="bot-sidebar"], [data-slot="sidebar"]')) return "sidebar";
+  if (el.closest('[data-slot="secondary-panel"], [data-secondary-panel], [data-workbench-panel]')) return "workbench";
+  if (el.isContentEditable || el.tagName === "TEXTAREA" || el.tagName === "INPUT" || el.closest('[data-slot="composer"], [data-promptbox]')) return "composer";
+  return "chat";
+}
+
+function hasOpenOverlay(): boolean {
+  if (typeof document === "undefined") return false;
+  return Boolean(
+    document.querySelector('[role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"], [data-testid="shortcuts-modal"], [data-testid="thread-picker-modal"]'),
+  );
+}
+
+/**
+ * Installs the 3-zone keyboard controller (Sidebar ↔ Chat ↔ Workbench + Esc-to-browse + ⌘⇧[/] tabs).
+ */
+export function installThreeZoneKeyboard(): () => void {
+  if (typeof window === "undefined") return () => {};
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.defaultPrevented) return;
+    const mod = event.metaKey || event.ctrlKey;
+
+    // ⌘⇧[ / ⌘⇧] → Previous / Next Workbench tab
+    if (mod && event.shiftKey && !event.altKey && (event.key === "[" || event.key === "]" || event.code === "BracketLeft" || event.code === "BracketRight")) {
+      const delta = (event.key === "[" || event.code === "BracketLeft") ? -1 : 1;
+      if (cycleWorkbenchTab(delta)) {
+        event.preventDefault();
+        return;
+      }
+    }
+
+    if (hasOpenOverlay()) return;
+
+    const target = event.target instanceof HTMLElement ? event.target : null;
+    const isEditable = !!target && (target.isContentEditable || target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.tagName === "SELECT");
+    const zone = detectFocusZone(target);
+
+    // Esc steps out one level: Composer → Chat browse, Workbench → Chat browse, Sidebar → Composer
+    if (event.key === "Escape" && !mod && !event.altKey && !event.shiftKey) {
+      if (zone === "composer") {
+        if (focusChatBrowseElement()) {
+          event.preventDefault();
+          return;
+        }
+      } else if (zone === "workbench") {
+        if (focusChatBrowseElement()) {
+          event.preventDefault();
+          return;
+        }
+      }
+      return;
+    }
+
+    // ⌥← / ⌥→ hops focus Sidebar ↔ Chat ↔ Workbench (only when not editing text so word-jump stays intact)
+    if (event.altKey && !mod && !event.shiftKey && !isEditable && (event.key === "ArrowLeft" || event.key === "ArrowRight")) {
+      if (event.key === "ArrowLeft") {
+        if (zone === "workbench") { focusChatBrowseElement(); event.preventDefault(); return; }
+        if (zone === "chat") { getSidebarShortcutActions()?.focusSidebar(); event.preventDefault(); return; }
+      } else {
+        if (zone === "sidebar") { focusChatBrowseElement(); event.preventDefault(); return; }
+        if (zone === "chat") { if (focusWorkbenchElement()) { event.preventDefault(); return; } }
+      }
+    }
+
+    // Chat browse mode (unfocused composer): i / Enter jumps back to typing; j/k or ↑/↓ scrolls timeline
+    if (zone === "chat" && !isEditable && !mod && !event.altKey) {
+      if ((event.key === "i" && !event.shiftKey) || (event.key === "Enter" && !event.shiftKey && target?.tagName !== "BUTTON" && target?.tagName !== "A")) {
+        if (focusComposerElement()) {
+          event.preventDefault();
+          return;
+        }
+      }
+      if (event.key === "j" || event.key === "k" || event.key === "ArrowDown" || event.key === "ArrowUp") {
+        const scroller = findChatScrollContainer();
+        if (scroller) {
+          const step = event.key === "j" || event.key === "ArrowDown" ? 120 : -120;
+          scroller.scrollBy({ top: step, behavior: "smooth" });
+          event.preventDefault();
+        }
+      }
+    }
+  };
+
+  window.addEventListener("keydown", onKeyDown);
+  return () => window.removeEventListener("keydown", onKeyDown);
+}
+
 /** Matches stock BB's SHORTCUT_HINT_HOLD_DELAY_MS so Studio's hold-⌘/⌃ badges appear in lockstep with BB's. */
 export const MODIFIER_HOLD_DELAY_MS = 700;
 const modifierHeld = createStore(false);

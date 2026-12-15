@@ -14,6 +14,7 @@ import { requestVoiceSection, STUDIO_SETTINGS_PATH } from "../../settings/ui/voi
 import { currentBot, landingFor, setCurrentBot, showBotNumber } from "../../ui/conversations/state";
 import { useOpenLink } from "../../links/open";
 import { linkFor } from "../../links/router";
+import { focusWorkbenchElement, getSidebarShortcutActions, openShortcutsModal, openThreadPicker } from "../../shortcuts/state";
 import { appCommandEntries, studioCommandEntries } from "../commands";
 import { applyThemeToShownBot, cycleTheme, shownBotThemeChoices, THEME_NEXT_COMMAND, THEME_PREVIOUS_COMMAND } from "../../theme/ui/quick";
 import { setLauncherRuntime } from "../items";
@@ -60,7 +61,7 @@ export function StudioCommandPalette({ initialMode, close, experimental_onEscape
       ...items.filter((item) => !(item.pluginId === STUDIO_PLUGIN_ID && item.id === MAIN_WINDOW_APP)).map((item) => ({ ...launcherEntry(item), run: later(item.run) })),
       ...studioCommandEntries({
         themes, themeShortcuts: { next: commands.find((command) => command.id === THEME_NEXT_ID)?.shortcut, previous: commands.find((command) => command.id === THEME_PREVIOUS_ID)?.shortcut },
-        bots: spaces.bots, currentBotId: shownBotId, settings: values, windows: hasHostWindows,
+        bots: spaces.bots, currentBotId: shownBotId, activeThreadId: threadId, settings: values, windows: hasHostWindows,
       }, {
         switchBot: (botId) => {
           const index = spaces.bots.findIndex((bot) => bot.id === botId) + 1;
@@ -70,6 +71,25 @@ export function StudioCommandPalette({ initialMode, close, experimental_onEscape
             if (target) navigate.toThread(target);
             else navigate.toPluginPanel("studio", { subPath: `bot/${encodeURIComponent(botId)}` });
           });
+        },
+        openPage: (page) => {
+          if (page === "new-bot") { navigate.toPluginPanel("studio", { subPath: "bot/new" }); return; }
+          const actions = getSidebarShortcutActions();
+          if (actions) { actions.openPage(page); return; }
+          if (page === "library") navigate.toPluginPanel("studio", {});
+          else if (page === "memory") navigate.toPluginPanel("studio", { subPath: shownBotId ? `memory/${encodeURIComponent(shownBotId)}` : "memory" });
+          else if (page === "new") navigate.toPluginPanel("studio", { subPath: "new" });
+          else if (page === "conversations") navigate.toPluginPanel("studio", { subPath: shownBotId ? `bot/${encodeURIComponent(shownBotId)}/archive` : "archive" });
+        },
+        threadAction: (action) => {
+          if (!threadId) return;
+          if (action === "archive") getSidebarShortcutActions()?.archiveThread(threadId);
+          else openThreadPicker({ mode: action, threadId });
+        },
+        openShortcuts: () => openShortcutsModal(),
+        focusZone: (zone) => {
+          if (zone === "sidebar") getSidebarShortcutActions()?.focusSidebar();
+          else focusWorkbenchElement();
         },
         openSettings: (group) => { if (group === "voice") requestVoiceSection(); openAppPath(STUDIO_SETTINGS_PATH); },
         setSetting: (key, value) => set({ [key]: value }),
