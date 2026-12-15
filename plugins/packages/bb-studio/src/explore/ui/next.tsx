@@ -5,7 +5,7 @@
 // kinds earn their place. On a read-only thread (worker, mirrored, finished)
 // the row isn't drawn.
 import type { PluginMessageDirectiveProps } from "@get-bb/plugin-sdk/app";
-import { useEffect, useMemo, useRef, type ReactNode } from "react";
+import { useEffect, useMemo, useRef } from "react";
 import { toast } from "sonner";
 import { Icon } from "../../kit/ui/index";
 import { CHAT_CARD_ICON_BUTTON, ChatCard, ChatCardHeader } from "../../kit/app/chat-card";
@@ -26,10 +26,11 @@ export function resetNextShownCache(): void {
   reportedShown.clear();
 }
 
-const CHIP = "inline-flex min-h-6 items-center gap-1.5 border border-border bg-transparent px-2 py-0.5 text-left text-xs leading-4 text-foreground hover:bg-state-hover";
+const CHIP = "inline-flex min-h-7 items-center gap-1.5 border border-border/80 bg-background/40 px-2.5 py-1 text-left text-xs leading-4 text-foreground transition-colors hover:bg-state-hover";
 /** Replies are round; things the agent does (Ask for and By the way) are dashed squares. */
 const REPLY_CHIP = `${CHIP} rounded-full`;
 const ACTION_CHIP = `${CHIP} rounded-md border-dashed`;
+const BTW_CHIP = "inline-flex min-h-6 items-center gap-1.5 rounded-md border border-dashed border-border/80 bg-transparent px-2 py-0.5 text-left text-[11px] leading-4 text-foreground/90 transition-colors hover:bg-state-hover";
 const KEY_BADGE = "inline-flex size-4 shrink-0 items-center justify-center rounded bg-foreground/[0.08] font-mono text-[10px] font-medium text-muted-foreground";
 
 function isEditableElement(target: EventTarget | null): boolean {
@@ -163,57 +164,76 @@ export function NextDirective({ attributes, message }: PluginMessageDirectivePro
 
   actionsRef.current = numberedActions;
 
+  const hasBriefing = Boolean(items.summary || items.result);
+  const hasActions = replyChips.length > 0 || doChips.length > 0;
+
   return (
-    <ChatCard aria-label="What next?" className="pb-1.5">
-      <ChatCardHeader
-        icon="Explore"
-        title="What next?"
-        actions={
-          <a href={SETTINGS_HREF} aria-label="What next settings" title="Settings" className={CHAT_CARD_ICON_BUTTON}>
+    <ChatCard aria-label="What next?" className="overflow-hidden">
+      {hasBriefing ? (
+        <div className="flex items-start justify-between gap-2 px-3.5 py-2.5">
+          <div className="min-w-0 flex-1 space-y-1">
+            {items.summary ? (
+              <p data-testid="next-summary" className="text-[11px] leading-4 text-muted-foreground">
+                {items.summary}
+              </p>
+            ) : null}
+            {items.result ? (
+              <p data-testid="next-result" className="text-[13px] font-medium leading-[18px] text-foreground">
+                {items.result}
+              </p>
+            ) : null}
+          </div>
+          <a href={SETTINGS_HREF} aria-label="What next settings" title="Settings" className={`${CHAT_CARD_ICON_BUTTON} -mr-1 -mt-0.5 shrink-0`}>
             <Icon name="Settings" fallback="MoreHorizontal" className="size-3.5" />
           </a>
-        }
-      />
-      {items.summary ? (
-        <NextSection label="Summary">
-          <p data-testid="next-summary" className="pt-0.5 text-xs leading-4 text-muted-foreground">
-            {items.summary}
-          </p>
-        </NextSection>
+        </div>
+      ) : (
+        <ChatCardHeader
+          icon="Explore"
+          title="What next?"
+          actions={
+            <a href={SETTINGS_HREF} aria-label="What next settings" title="Settings" className={CHAT_CARD_ICON_BUTTON}>
+              <Icon name="Settings" fallback="MoreHorizontal" className="size-3.5" />
+            </a>
+          }
+        />
+      )}
+
+      {hasActions ? (
+        <div className={`space-y-2 px-3.5 py-2.5 ${hasBriefing ? "border-t border-border/50" : "pt-1"}`}>
+          {replyChips.length ? (
+            <div role="group" aria-label="Reply" className="flex flex-wrap gap-1.5">
+              {replyChips}
+            </div>
+          ) : null}
+          {doChips.length ? (
+            <div role="group" aria-label="Ask for" className="flex flex-wrap gap-1.5">
+              {doChips}
+            </div>
+          ) : null}
+        </div>
       ) : null}
-      {items.result ? (
-        <NextSection label="Result">
-          <p data-testid="next-result" className="pt-0.5 text-xs leading-4 text-foreground">
-            {items.result}
-          </p>
-        </NextSection>
-      ) : null}
-      {replyChips.length ? (
-        <NextSection label="Reply">
-          <div className="flex flex-wrap gap-1.5">{replyChips}</div>
-        </NextSection>
-      ) : null}
-      {doChips.length ? (
-        <NextSection label="Ask for">
-          <div className="flex flex-wrap gap-1.5">{doChips}</div>
-        </NextSection>
-      ) : null}
+
       {btwRows.length ? (
-        <NextSection label="By the way">
+        <div
+          role="group"
+          aria-label="By the way"
+          className="space-y-2 border-t border-border/50 bg-foreground/[0.025] px-3.5 py-2"
+        >
           <div className="flex flex-col gap-2" aria-label="Things the agent noticed">
             {btwRows.map(({ note, noteActions }) => (
-              <div key={labelKey(note.label)} className="flex flex-col gap-1">
-                <div className="flex items-start gap-1.5 text-xs leading-4 text-muted-foreground">
+              <div key={labelKey(note.label)} className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-xs leading-4">
+                <div className="flex min-w-0 items-start gap-1.5 text-muted-foreground">
                   <span aria-hidden="true" className="shrink-0">{note.emoji}</span>
-                  <span className="text-foreground/90">{note.text}</span>
+                  <span className="text-foreground/85">{note.text}</span>
                 </div>
-                <div className="flex flex-wrap gap-1.5 pl-4">
+                <div className="flex flex-wrap items-center gap-1.5">
                   {noteActions.map(({ actionLabel, num, run }) => (
                     <button
                       key={actionLabel}
                       type="button"
                       onClick={run}
-                      className={ACTION_CHIP}
+                      className={BTW_CHIP}
                     >
                       {num !== null ? <kbd className={KEY_BADGE}>{num}</kbd> : null}
                       <span>{actionLabel}</span>
@@ -223,21 +243,9 @@ export function NextDirective({ attributes, message }: PluginMessageDirectivePro
               </div>
             ))}
           </div>
-        </NextSection>
+        </div>
       ) : null}
     </ChatCard>
-  );
-}
-
-/** One kind of next step: a short label in the gutter. */
-function NextSection({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <div role="group" aria-label={label} className="flex gap-3 px-3 py-1">
-      <span className="w-16 shrink-0 pt-0.5 text-[11px] leading-4 text-muted-foreground">
-        {label}
-      </span>
-      <div className="min-w-0 flex-1">{children}</div>
-    </div>
   );
 }
 

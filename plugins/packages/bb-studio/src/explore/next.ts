@@ -38,7 +38,6 @@ export interface NextItems {
 
 export const MAX_SUMMARY_LENGTH = 160;
 export const MAX_RESULT_LENGTH = 240;
-const BTW_ACTION_SEPARATOR = /\s*(?:->|=>)\s*/;
 
 /** Notes are a sentence or two, not a paragraph. */
 export const MAX_NOTE_LENGTH = 280;
@@ -109,7 +108,9 @@ export function parseBtwNotes(raw: string | undefined, max: number = NEXT_LIMITS
   const texts = new Set<string>();
   const notes: BtwNote[] = [];
   for (const part of raw.slice(0, 4_000).split("|")) {
-    const [rawNote = "", rawActions] = part.split(BTW_ACTION_SEPARATOR, 2);
+    const sepIdx = Math.max(part.lastIndexOf("->"), part.lastIndexOf("=>"));
+    const rawNote = sepIdx >= 0 ? part.slice(0, sepIdx) : part;
+    const rawActions = sepIdx >= 0 ? part.slice(sepIdx + 2) : undefined;
     const item = parseExploreItem(rawNote);
     if (!item) continue;
     // parseExploreItem cleans the same way, so a leading emoji is exactly `item.emoji`.
