@@ -13,14 +13,6 @@
       "title": "starts a held idle fork with a message grouped behind it as one first turn"
     },
     {
-      "file": "apps/app/src/components/commands/CommandPalette.test.tsx",
-      "title": "keeps a highlighted row in view when server rows push it down"
-    },
-    {
-      "file": "apps/app/src/lib/command-palette/palette-thread-search.test.ts",
-      "title": "ranks by match quality, then update time"
-    },
-    {
       "file": "packages/scripts/test/plugin-forks.test.mjs",
       "title": "rejects workspace packages published under other names"
     },

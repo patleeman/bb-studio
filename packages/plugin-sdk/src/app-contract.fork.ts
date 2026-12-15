@@ -42,56 +42,6 @@ export interface ExperimentalSidebarSectionRegistration {
 }
 
 /**
- * One row a plugin contributes to bb's search palette. Experimental: see
- * docs/api_to_audit.md.
- */
-export interface ExperimentalPaletteSearchResult {
-  /** Unique among this provider's results for the query. */
-  id: string;
-  title: string;
-  /** A second, quieter line: a snippet, a kind, a date. */
-  subtitle?: string;
-  /**
-   * The bb route the row opens, such as one of the plugin's panel paths.
-   * Opened like an in-app link; a row whose path is not a bb route is
-   * dropped.
-   */
-  path: string;
-  /**
-   * What Mod+Enter (or a Mod-click) does for the row instead of opening
-   * `path`: open it beside what is on screen, for example. Runs after the
-   * palette closes.
-   */
-  experimental_onModSelect?(): void;
-  /** Names the Mod action on the highlighted row, such as "Open in workbench". */
-  experimental_modSelectLabel?: string;
-  /** A bb icon name, or an emoji, drawn before the title. */
-  icon?: string;
-}
-
-/**
- * Registration for `slots.experimental_paletteSearch`: results the search
- * palette lists under `title`, after threads. Experimental: see
- * docs/api_to_audit.md.
- */
-export interface ExperimentalPaletteSearchRegistration {
-  /** Unique within the plugin; letters, digits, `-`, `_`. */
-  id: string;
-  /** The group's heading, such as "Pages". */
-  title: string;
-  /**
-   * Called as the person types, debounced, with the trimmed query; an empty
-   * query asks for recent items. `signal` aborts when the query changes or
-   * the palette closes. bb shows the first few rows. A rejection is logged
-   * and the group is left out; it never breaks the palette.
-   */
-  search(
-    query: string,
-    options: { signal: AbortSignal },
-  ): Promise<readonly ExperimentalPaletteSearchResult[]>;
-}
-
-/**
  * Fields the fork adds to `PluginThreadListRegistration`.
  */
 export interface ForkThreadListFields {
@@ -1053,14 +1003,6 @@ export interface ForkPluginAppSlots {
    */
   experimental_sidebarSection(
     registration: ExperimentalSidebarSectionRegistration,
-  ): void;
-  /**
-   * List the plugin's own items in bb's search palette (see
-   * {@link ExperimentalPaletteSearchRegistration}). Experimental: see
-   * docs/api_to_audit.md.
-   */
-  experimental_paletteSearch(
-    registration: ExperimentalPaletteSearchRegistration,
   ): void;
   /**
    * Add the plugin's items to the side panel's New Tab page: recent items

@@ -6,7 +6,6 @@ export const FORK_COMPONENT_FIELDS: {
     ForkSlotRegistrations[K][number]
   >[];
 } = {
-  paletteSearches: [],
   sidebarSections: ["component"],
   replyClassifiers: [],
   linkHandlers: [],

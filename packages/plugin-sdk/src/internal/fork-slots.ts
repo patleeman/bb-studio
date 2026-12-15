@@ -15,7 +15,6 @@ import type {
   ExperimentalHideHostEntriesRegistration,
   ExperimentalThreadBannerRegistration,
   ExperimentalThreadHeaderRegistration,
-  ExperimentalPaletteSearchRegistration,
   ExperimentalReplyClassifierRegistration,
   ExperimentalSidebarSectionPlacement,
   ExperimentalSidebarSectionRegistration,
@@ -32,7 +31,6 @@ import {
 } from "./composer-customization-validation.js";
 
 export interface ForkSlotRegistrations {
-  paletteSearches: ExperimentalPaletteSearchRegistration[];
   sidebarSections: ExperimentalSidebarSectionRegistration[];
   replyClassifiers: ExperimentalReplyClassifierRegistration[];
   linkHandlers: ExperimentalLinkHandlerRegistration[];
@@ -54,7 +52,6 @@ export interface ForkSlotRegistrations {
 }
 
 export const FORK_SLOT_KINDS = [
-  "paletteSearches",
   "sidebarSections",
   "replyClassifiers",
   "linkHandlers",
@@ -77,7 +74,6 @@ export const FORK_SLOT_KINDS = [
 
 export function emptyForkSlots(): ForkSlotRegistrations {
   return {
-    paletteSearches: [],
     sidebarSections: [],
     replyClassifiers: [],
     linkHandlers: [],
@@ -103,7 +99,6 @@ export function forkSlotMethods(
   collected: ForkSlotRegistrations,
 ): ForkPluginAppSlots {
   const seenIds = {
-    paletteSearch: new Set<string>(),
     sidebarSection: new Set<string>(),
     replyClassifier: new Set<string>(),
     linkHandler: new Set<string>(),
@@ -396,19 +391,6 @@ export function forkSlotMethods(
         title: requireNonEmptyString(kind, "title", registration.title),
         ...(useRecents === undefined ? {} : { useRecents }),
         ...(search === undefined ? {} : { search }),
-      });
-    },
-    experimental_paletteSearch(registration) {
-      const kind = "slots.experimental_paletteSearch";
-      const id = requireSlotId(kind, registration?.id);
-      requireUniqueId(kind, seenIds.paletteSearch, id);
-      if (typeof registration.search !== "function") {
-        throw new Error(`${kind} "${id}": search must be a function`);
-      }
-      collected.paletteSearches.push({
-        id,
-        title: requireNonEmptyString(kind, "title", registration.title),
-        search: registration.search,
       });
     },
   };
