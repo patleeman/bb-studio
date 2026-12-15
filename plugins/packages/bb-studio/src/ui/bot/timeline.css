@@ -10,6 +10,14 @@
 /* Hold-⌘/⌃ numbered jump badges (⌘1..⌘9, ⌘0) on the first 10 visible sidebar threads. */
 [data-sidebar-nav-item][data-shortcut-hint] {
   position: relative;
+  padding-right: 40px !important;
+}
+[data-sidebar-nav-item][data-shortcut-hint] [data-testid="conversation-machine"],
+[data-sidebar-nav-item][data-shortcut-hint] [data-testid="conversation-time"],
+[data-sidebar-nav-item][data-shortcut-hint] [data-testid="unassigned-thread-machine"],
+.group\/row:has([data-sidebar-nav-item][data-shortcut-hint]) [data-testid="workers-toggle"] {
+  opacity: 0 !important;
+  pointer-events: none;
 }
 [data-sidebar-nav-item][data-shortcut-hint]::after {
   content: attr(data-shortcut-hint);
@@ -20,11 +28,11 @@
   padding: 1px 4px;
   border-radius: 4px;
   border: 1px solid var(--border);
-  background: color-mix(in oklab, var(--popover) 92%, transparent);
+  background: color-mix(in oklab, var(--popover) 96%, transparent);
   color: var(--foreground);
   font-size: 10px;
   font-weight: 500;
   line-height: 14px;
   pointer-events: none;
-  z-index: 5;
+  z-index: 10;
 }

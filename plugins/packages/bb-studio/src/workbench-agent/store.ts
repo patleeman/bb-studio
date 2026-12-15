@@ -45,6 +45,8 @@ export type MutateOp =
   | { op: "close"; tabId: string }
   | { op: "focus"; tabId: string }
   | { op: "reorder"; tabId: string; position: number }
+  /** Opens or closes the workbench panel without touching tabs. */
+  | { op: "panel"; open: boolean }
   /** The same tab now shows something else (a browser tab that navigated): its ref and title change in place. */
   | { op: "update"; tabId: string; tab: WorkspaceTabRef; title?: string };
 
@@ -195,6 +197,12 @@ export class WorkspaceStore {
           active = target;
           panelOpen = true;
           break;
+        }
+        case "panel": {
+          if (panelOpen === change.open) return done("unchanged", active);
+          panelOpen = change.open;
+          this.write(threadId, order, active, panelOpen, before.version + 1);
+          return done("ok", active);
         }
         case "update": {
           const tab = tabs.find((each) => each.tabId === change.tabId);

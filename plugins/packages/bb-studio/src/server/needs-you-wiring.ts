@@ -158,8 +158,29 @@ export function setupNeedsYou({ bb, db, bots, botThreads, onNeedsYouChanged, are
   onAreasRead(() => needsYou.poke());
   // A question or approval starts waiting; a thread's turn ends (the wait may be over, an area run ended); and every few minutes.
   for (const event of ["interaction.pending", "thread.active", "thread.idle", "thread.failed"] as const) bb.events.on(event, () => needsYou.poke());
-  // A plugin ask whose thread stopped under it is asked again once the thread is idle.
-  bb.events.on("thread.idle", ({ thread }) => asks.threadIdle(thread.id));
+  // Runtime-backed attention: when a conversation ends with an open ::next{reply="…"} decision or fails, surface it in Needs you.
+  bb.events.on("thread.idle", ({ thread, lastAssistantText }) => {
+    asks.threadIdle(thread.id);
+    if (!live(thread.id) || !lastAssistantText) return;
+    const match = /::next\{([^}\n]*)\}/u.exec(lastAssistantText);
+    if (!match) return;
+    const attrs = match[1] ?? "";
+    const replyMatch = /\breply="([^"]+)"/u.exec(attrs);
+    if (!replyMatch) return;
+    const existing = store.get(thread.id);
+    if (existing?.needsYou) return;
+    const resultMatch = /\bresult="([^"]+)"/u.exec(attrs);
+    const firstReply = replyMatch[1]!.split("|")[0]?.trim() ?? "Decision waiting";
+    const reason = (resultMatch?.[1]?.trim() || firstReply).slice(0, 120);
+    store.setNeedsYou(thread.id, reason, "agent");
+    needsYou.poke();
+  });
+  bb.events.on("thread.failed", ({ thread, error }) => {
+    if (!live(thread.id)) return;
+    const reason = error?.trim() ? `Run failed: ${error.trim().slice(0, 90)}` : "Run failed";
+    store.setNeedsYou(thread.id, reason, "agent");
+    needsYou.poke();
+  });
   triggers.every("needs-you", NEEDS_YOU_EVERY_MS, () => needsYou.poke());
   needsYou.poke();
   void asks.resume().catch((error: unknown) => bb.log.warn(`Needs you: asking the open plugin asks again failed: ${errorText(error)}`));

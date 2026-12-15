@@ -161,6 +161,7 @@ export function UnassignedThreadsSection({
     const selected = row.threadId === activeThreadId;
     const dropHere = rowDropTarget === row.threadId;
     const menuOpen = openMenuId === row.threadId;
+    const isIdle = !row.running && !selected && !menuOpen && row.updatedAt > 0 && now - row.updatedAt > 12 * 3_600_000;
     return (
       <div key={row.threadId} className={depth > 0 ? "pl-3" : undefined}>
         <ContextMenu>
@@ -200,7 +201,7 @@ export function UnassignedThreadsSection({
                   const draggedId = readDraggedThreadId(event.dataTransfer, draggingThreadId);
                   if (draggedId && draggedId !== row.threadId) onReparent(draggedId, row.threadId);
                 }}
-                className={`flex h-7 w-full min-w-0 items-center gap-1.5 rounded-md px-2 text-left text-[13px] text-foreground outline-none hover:bg-state-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-[current=page]:bg-state-active ${menuOpen ? "bg-state-hover pr-12" : "group-hover/thread:pr-12 group-focus-within/thread:pr-12"} ${dropHere ? "bg-primary/10 ring-1 ring-primary" : ""}`}
+                className={`flex h-7 w-full min-w-0 items-center gap-1.5 rounded-md px-2 text-left text-[13px] text-foreground outline-none transition-opacity hover:bg-state-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-[current=page]:bg-state-active ${menuOpen ? "bg-state-hover pr-12" : "group-hover/thread:pr-12 group-focus-within/thread:pr-12"} ${isIdle ? "opacity-45 hover:opacity-100 focus-visible:opacity-100" : ""} ${dropHere ? "bg-primary/10 ring-1 ring-primary" : ""}`}
               >
                 {row.running ? (
                   <span role="img" aria-label="Working" className="size-2.5 shrink-0 animate-spin rounded-full border-[1.5px] border-success border-r-transparent" />
@@ -300,6 +301,7 @@ export function UnassignedThreadsSection({
     const selected = council.id === activeCouncilId;
     const menuKey = `council:${council.id}`;
     const menuOpen = openMenuId === menuKey;
+    const isIdle = council.runningCount === 0 && council.needsInputCount === 0 && !selected && !menuOpen && council.updatedAt > 0 && now - council.updatedAt > 12 * 3_600_000;
     return (
       <div key={council.id} className="group/thread relative flex items-center">
         <button
@@ -309,7 +311,7 @@ export function UnassignedThreadsSection({
           data-sidebar-nav-item=""
           aria-current={selected ? "page" : undefined}
           onClick={() => openAppPath(`/plugins/studio/studio/councils/${encodeURIComponent(council.id)}`)}
-          className={`flex h-7 w-full min-w-0 items-center gap-1.5 rounded-md px-2 text-left text-[13px] text-foreground outline-none hover:bg-state-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-[current=page]:bg-state-active ${menuOpen ? "bg-state-hover pr-12" : "group-hover/thread:pr-12 group-focus-within/thread:pr-12"}`}
+          className={`flex h-7 w-full min-w-0 items-center gap-1.5 rounded-md px-2 text-left text-[13px] text-foreground outline-none transition-opacity hover:bg-state-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-[current=page]:bg-state-active ${menuOpen ? "bg-state-hover pr-12" : "group-hover/thread:pr-12 group-focus-within/thread:pr-12"} ${isIdle ? "opacity-45 hover:opacity-100 focus-visible:opacity-100" : ""}`}
         >
           {council.runningCount > 0 ? (
             <span role="img" aria-label="Working" className="size-2.5 shrink-0 animate-spin rounded-full border-[1.5px] border-success border-r-transparent" />

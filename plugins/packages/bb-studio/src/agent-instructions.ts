@@ -12,7 +12,7 @@
 import { MEMORY_SLOT } from "./memory/service";
 
 /** Pages: the editing rule and the card; formats are in the skill. */
-export const PAGE_POINTER = 'Pages: pages_read, small pages_edit on block ids; after creating/editing, put ::page{id="pg_…"} on its own line. No @thread: or page/design ids in backticks: code isn\'t linked. Page formats and what to save where: load the studio skill.';
+export const PAGE_POINTER = 'Pages: pages_read, pages_edit; put ::page{id="pg_…"} on its own line. No @thread: or page/design ids in backticks: code isn\'t linked. Page formats and what to save where: load the studio skill.';
 
 /** Apps: the two types, when to make an interactive one and its card line (::mini, or ::app with the App cards setting). */
 export const MINI_POINTER = 'An app is a saved output or interactive tool: apps (op: create), type "artifact" or "mini" (reusable); show minis with ::mini{id="mini_…"} on its own line; details are in the studio skill.';
@@ -21,10 +21,13 @@ export const APP_POINTER = 'An app is a saved output or interactive tool: apps (
 export const CONTINUE_POINTER = 'New topic? Offer a new conversation; call conversation_continue_new only when they agree or ask.';
 
 /** Needs you: how an ask reaches the user: a mark on the conversation and one push (src/needs-you). */
-export const NEEDS_YOU_POINTER = 'Need user input/approval? Ask in chat and call bot_needs_you with a short reason (marks thread, pushes phone once).';
+export const NEEDS_YOU_POINTER = 'Need input/approval? Ask in chat and call bot_needs_you with a short reason.';
+
+/** Workbench staging: pre-stage relevant tabs before handing back to the user. */
+export const WORKBENCH_STAGE_POINTER = 'Review/decision ready? Call workbench (op: stage) to open/focus key tabs & close stale ones.';
 
 /** Reactions: lightweight emoji/Bufo tapbacks via message_react. */
-export const REACTION_POINTER = 'React with message_react (emoji or :bufo-approve:); pair with [PASS] if no reply is needed.';
+export const REACTION_POINTER = 'React via message_react (emoji or :bufo-approve:); pair with [PASS] if silent.';
 
 /**
  * The end-of-reply line: the Next row (with which attributes are on and the
@@ -32,7 +35,7 @@ export const REACTION_POINTER = 'React with message_react (emoji or :bufo-approv
  */
 export function endOfReplyPointer(input: { next: boolean; explore: boolean; replies: readonly string[] | null }): string | null {
   if (input.next) {
-    const attributes = [input.replies ? 'reply="…"' : null, input.explore ? 'btw="…"' : null, 'do="…"'].filter(Boolean).join(" ");
+    const attributes = ['summary="…"', 'result="…"', input.replies ? 'reply="…"' : null, input.explore ? 'btw="…"' : null, 'do="…"'].filter(Boolean).join(" ");
     const replies = input.replies?.length ? ` Quick replies to prefer: ${input.replies.join(" | ")}.` : input.replies ? "" : " No reply= (quick replies are off).";
     return `When a reply has next steps, end it with one ::next{${attributes}} line; load the studio skill ("The Next row") for its rules before you write one.${replies}`;
   }
@@ -82,7 +85,7 @@ export function withoutSkillPointers(text: string): string {
 export function studioInstructions(parts: InstructionParts): string {
   const needsYou = parts.needsYou ?? !!parts.conversation;
   const reactions = parts.reactions ?? needsYou;
-  const text = [parts.bot, parts.conversation, parts.runner, MEMORY_SLOT, parts.pages ? PAGE_POINTER : "", parts.minis ? (parts.appCards ? APP_POINTER : MINI_POINTER) : "", needsYou ? NEEDS_YOU_POINTER : "", reactions ? REACTION_POINTER : "", parts.conversation ? CONTINUE_POINTER : "", parts.endOfReply ?? "", parts.routing]
+  const text = [parts.bot, parts.conversation, parts.runner, MEMORY_SLOT, parts.pages ? PAGE_POINTER : "", parts.minis ? (parts.appCards ? APP_POINTER : MINI_POINTER) : "", needsYou ? NEEDS_YOU_POINTER : "", needsYou ? WORKBENCH_STAGE_POINTER : "", reactions ? REACTION_POINTER : "", parts.conversation ? CONTINUE_POINTER : "", parts.endOfReply ?? "", parts.routing]
     .filter(Boolean).join("\n\n");
   return parts.skills === false ? withoutSkillPointers(text) : text;
 }

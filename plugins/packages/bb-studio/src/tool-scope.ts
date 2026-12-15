@@ -34,7 +34,7 @@ const BOT_OWN = ["bot_skill_list", "bot_skill_view", "bot_skill_edit", "bot_skil
 const AREA = ["area_update", "area_list", "area_get"];
 const DESIGN = ["design_save_style", "design_styles", "design_rename", "design_ask", "design_ready", "design_write_screen", "design_edit_screen", "design_capture_screen", "design_comments", "design_resolve_comments", "design_reply_comment"];
 const CODE = ["code_workspace_open", "code_editor_state", "code_show", "code_edit", "code_comments", "code_comment_reply"];
-const WORKBENCH = ["workbench_list", "workbench_open", "workbench_tab", "workbench_arrange"];
+const WORKBENCH = ["workbench_list", "workbench_open", "workbench_stage", "workbench_tab", "workbench_arrange"];
 const LOOKS = ["theme", "presence"];
 /** The user's Studio items across kinds: list, tag, move, delete; and the tabs of their Studio workspace. */
 const ITEMS = ["studio_list_items", "studio_tag_items", "studio_move_items", "studio_delete_items"];

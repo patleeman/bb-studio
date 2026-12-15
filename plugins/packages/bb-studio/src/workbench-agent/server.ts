@@ -29,7 +29,7 @@ import {
   type OpenSpec, type WorkbenchCommand, type WorkbenchLayout, type WorkbenchOp, type WorkbenchRecord,
 } from "./shared";
 
-export const WORKBENCH_TOOLS = ["workbench_list", "workbench_open", "workbench_tab", "workbench_arrange"] as const;
+export const WORKBENCH_TOOLS = ["workbench_list", "workbench_open", "workbench_stage", "workbench_tab", "workbench_arrange"] as const;
 
 export type CallOutcome = { status: "off-screen" } | { status: "timeout" } | { status: "done"; message: string; record: WorkbenchRecord };
 
@@ -234,6 +234,17 @@ export async function openOp(given: OpenInput, threadId: string, deps: Workbench
   }
 }
 
+type StageInput = {
+  tabs: OpenInput[];
+  closeStaleAgentTabs?: boolean;
+  panelOpen?: boolean;
+};
+
+const stageInput = z.object({
+  tabs: z.array(openInput).max(8).describe("Tabs to open/focus in the workbench (files with optional line/endLine, diffs, pages, designs, artifacts, or links)."),
+  closeStaleAgentTabs: z.boolean().optional().describe("Close tabs previously opened by you that are not in this staged set (default true; never touches user-opened tabs)."),
+  panelOpen: z.boolean().optional().describe("Whether to open the workbench panel (default true when staging tabs)."),
+});
 export type ToolName = (typeof WORKBENCH_TOOLS)[number];
 type TabInput = { action: "close" | "focus" | "pop_out"; key: string; force?: boolean };
 type ArrangeInput = z.infer<typeof arrangeInput>;
@@ -243,6 +254,7 @@ export async function toolOp(name: ToolName, input: object, threadId: string, de
   switch (name) {
     case "workbench_list": return { type: "list" };
     case "workbench_open": return openOp(input as OpenInput, threadId, deps);
+    case "workbench_stage": return "Use workbench_stage directly.";
     case "workbench_tab": {
       const tab = input as TabInput;
       return { type: tab.action === "pop_out" ? "popOut" : tab.action, key: tab.key, force: tab.force === true };
@@ -320,7 +332,56 @@ export function workbenchTools(deps: WorkbenchToolDeps) {
     if (!outcome.created) return op.focus ? `${name} was already open (${key}); selected it${on}.` : `${name} was already open (${key}); left it where it is${on}.`;
     return `Opened ${name} (${key}) ${op.focus ? "and selected it" : "behind the selected tab"}${on}.`;
   };
+  const runStage = async (input: StageInput, threadId: string): Promise<string> => {
+    const keptTabIds = new Set<string>();
+    const openedTitles: string[] = [];
+    const errors: string[] = [];
+    for (let i = 0; i < input.tabs.length; i++) {
+      const specInput = input.tabs[i]!;
+      const op = await openOp({ ...specInput, focus: specInput.focus ?? i === input.tabs.length - 1 }, threadId, deps);
+      if (typeof op === "string" || op.type !== "open") {
+        if (typeof op === "string") errors.push(op);
+        continue;
+      }
+      const outcome = await workspace.mutate(
+        threadId,
+        { op: "open", tab: refOfSpec(op.spec), title: op.title, focus: op.focus, force: op.force },
+        "agent",
+      );
+      if (outcome.tabId) keptTabIds.add(outcome.tabId);
+      if (outcome.result === "ok" || outcome.result === "unchanged") {
+        openedTitles.push(op.title);
+      } else if (outcome.message) {
+        errors.push(outcome.message);
+      }
+    }
+
+    let closedCount = 0;
+    if (input.closeStaleAgentTabs !== false) {
+      const current = workspace.get(threadId);
+      for (const tab of current.tabs) {
+        if (tab.openedBy === "agent" && !keptTabIds.has(tab.tabId)) {
+          const closed = await workspace.mutate(threadId, { op: "close", tabId: tab.tabId }, "agent");
+          if (closed.result === "ok") closedCount += 1;
+        }
+      }
+    }
+
+    const wantPanel = input.panelOpen ?? (openedTitles.length > 0 ? true : undefined);
+    if (wantPanel !== undefined) {
+      await workspace.mutate(threadId, { op: "panel", open: wantPanel }, "agent");
+    }
+
+    const parts: string[] = [];
+    if (openedTitles.length) parts.push(`Staged ${openedTitles.map((t) => JSON.stringify(t)).join(", ")}`);
+    if (closedCount > 0) parts.push(`closed ${closedCount} stale agent tab${closedCount === 1 ? "" : "s"}`);
+    if (errors.length) parts.push(`notes: ${errors.join("; ")}`);
+    const summary = parts.length ? `${parts.join("; ")}.` : "No workbench changes.";
+    return workspace.isShown(threadId) ? summary : `${summary} ${NOT_SHOWN}`;
+  };
+
   const run = async (name: ToolName, input: object, threadId: string): Promise<string> => {
+    if (name === "workbench_stage") return runStage(input as StageInput, threadId);
     const op = await toolOp(name, input, threadId, deps);
     if (typeof op === "string") return op;
     switch (op.type) {
@@ -350,7 +411,16 @@ export function workbenchTools(deps: WorkbenchToolDeps) {
         if (!tab) return unknownTab(op.key);
         return (await inWindow(threadId, { ...op, item: tab.item })) ?? OFF_SCREEN;
       }
-      case "arrange": return (await inWindow(threadId, op)) ?? OFF_SCREEN;
+      case "arrange": {
+        const live = await inWindow(threadId, op);
+        if (live !== null) return live;
+        if (op.layout.panel !== undefined) {
+          const isOpen = op.layout.panel === "open";
+          await workspace.mutate(threadId, { op: "panel", open: isOpen }, "agent");
+          return `Saved workbench panel ${isOpen ? "open" : "closed"} in this conversation's Workspace. ${NOT_SHOWN}`;
+        }
+        return OFF_SCREEN;
+      }
     }
   };
   const tool = <I extends object>(name: ToolName, description: string, parameters: z.ZodType<I>) => ({
@@ -360,6 +430,7 @@ export function workbenchTools(deps: WorkbenchToolDeps) {
   return [
     tool("workbench_list", "List the tabs of this conversation's workbench (its Workspace), with their keys.", z.object({})),
     tool("workbench_open", "Open a tab in this conversation's workbench (or pane \"window\" for its own window) by type+id/path/url or link. Selects if already open. Won't reopen what the user closed after you opened it.", openInput),
+    tool("workbench_stage", "Stage this conversation's workbench (works on-screen or off-screen): open/focus target tabs (files with optional line/endLine, diffs, pages, designs, artifacts, or links), optionally close stale tabs previously opened by you (never touches user-opened tabs), and set panel visibility.", stageInput),
     tool("workbench_tab", `Act on a workbench tab by key (from workbench (op: list)): action "close", "focus", or "pop_out" (into its own window; needs the conversation on screen in BB). ${FORCE_NOTE.replace("Pass", "pop_out takes force:")}`, z.object({ action: z.enum(["close", "focus", "pop_out"]), key: tabKey, force })),
     tool("workbench_arrange", `Arrange the workbench on screen in BB: layout (side by side, panel only, conversation only), widthPercent (${MIN_WIDTH_PERCENT}–${MAX_WIDTH_PERCENT}), panes (1|2), paneWidths. A setting the user changed after you set it stays theirs.`, arrangeInput),
   ];

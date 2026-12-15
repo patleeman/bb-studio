@@ -36,7 +36,7 @@ export const MERGES: readonly Merge[] = [
   { name: "design_screen", field: "op", summary: "A design's screens", ops: { write: "design_write_screen", edit: "design_edit_screen", capture: "design_capture_screen", rename: "design_rename" } },
   { name: "design_review", field: "op", summary: "Questions, review and comments on a design", ops: { ask: "design_ask", ready: "design_ready", comments: "design_comments", resolve: "design_resolve_comments", reply: "design_reply_comment" } },
   { name: "design_style", field: "op", summary: "Saved design styles", ops: { save: "design_save_style", list: "design_styles" } },
-  { name: "workbench", field: "op", summary: "The user's workbench: tabs and panes beside the chat", ops: { list: "workbench_list", open: "workbench_open", tab: "workbench_tab", arrange: "workbench_arrange" } },
+  { name: "workbench", field: "op", summary: "The user's workbench: tabs and panes beside the chat", ops: { list: "workbench_list", open: "workbench_open", stage: "workbench_stage", tab: "workbench_tab", arrange: "workbench_arrange" } },
   { name: "apps", field: "op", summary: "Apps: saved outputs and live HTML artifacts", ops: { list: "apps_list", read: "apps_read", create: "apps_create", live: "apps_live" }, rename: { live: { op: "liveOp" } } },
 ];
 

@@ -86,7 +86,7 @@ function harness(onScreen: Record<string, WorkbenchLike> = {}) {
     records.set(threadId, outcome.record);
     return outcome.message;
   };
-  return { call, published, records, tools };
+  return { call, published, records, tools, workspace: deps.workspace };
 }
 
 describe("routing a call to the window showing the conversation", () => {
@@ -510,5 +510,47 @@ describe("a tab in a window of its own", () => {
     expect(adaptWorkbench(host).popOut).toBeUndefined();
     const popOut = async (key: string) => key === "k1";
     expect(await adaptWorkbench({ ...host, popOut } as HostWorkbenchLike).popOut!("k1")).toBe(true);
+  });
+});
+
+describe("workbench_stage off-screen staging", () => {
+  it("stages tabs off-screen, sets panelOpen, closes stale agent tabs, and preserves user-opened tabs", async () => {
+    const { tools, workspace } = harness({});
+    const stageTool = tools.find((tool) => tool.name === "workbench_stage")!;
+    expect(stageTool).toBeDefined();
+
+    // Pre-populate one user-opened tab and one stale agent-opened tab in persisted workspace state
+    await workspace.mutate(
+      "thr_1",
+      { op: "open", tab: { kind: "conversation", id: "thr_other" }, title: "Release notes", focus: false },
+      "user",
+    );
+    await workspace.mutate(
+      "thr_1",
+      { op: "open", tab: { kind: "memory", id: "bot_main" }, title: "Memory", focus: false },
+      "agent",
+    );
+
+    const executeStage = stageTool.execute as (input: Record<string, unknown>, ctx: { threadId: string }) => Promise<string>;
+    const result = await executeStage(
+      {
+        tabs: [{ type: "page", id: "pg_plan", focus: true }],
+        closeStaleAgentTabs: true,
+        panelOpen: true,
+      },
+      { threadId: "thr_1" },
+    );
+
+    expect(result).toContain('Staged "Plan"');
+    expect(result).toContain("closed 1 stale agent tab");
+
+    const state = workspace.get("thr_1");
+    expect(state.panelOpen).toBe(true);
+    // User tab preserved, stale agent tab removed, newly staged page tab added and active
+    expect(state.tabs.map((t) => t.title)).toEqual(["Release notes", "Plan"]);
+    expect(state.tabs.find((t) => t.title === "Release notes")?.openedBy).toBe("user");
+    const planTab = state.tabs.find((t) => t.title === "Plan");
+    expect(planTab?.openedBy).toBe("agent");
+    expect(state.activeTabId).toBe(planTab?.tabId);
   });
 });

@@ -45,30 +45,36 @@ afterEach(() => {
 });
 
 describe("NextDirective", () => {
-  it("renders By the way items as clickable buttons that draft into the composer", () => {
+  it("renders Summary, Result, numbered Reply/Ask for, and actionable By the way items with 1-9 keyboard shortcuts", () => {
     act(() => {
       const props = {
         attributes: {
+          summary: "Fix promo set filters in Binder.tsx",
+          result: "Added filterPromoSlot() for all 9 filters; pushed 82f28bb",
           reply: "👍 Ship it",
           do: "📄 Write it up",
-          btw: "🔎 Focus first on ingesting open design systems|🐛 Retry loop has no backoff",
+          btw: "🔎 Focus first on ingesting open design systems -> Inspect ; Spin off thread|🐛 Retry loop has no backoff",
         },
         message: { id: "msg_1", threadId: "thr_1", role: "assistant" },
       } as unknown as PluginMessageDirectiveProps;
       root.render(<NextDirective {...props} />);
     });
 
+    expect(container.querySelector('[data-testid="next-summary"]')?.textContent).toBe("Fix promo set filters in Binder.tsx");
+    expect(container.querySelector('[data-testid="next-result"]')?.textContent).toBe("Added filterPromoSlot() for all 9 filters; pushed 82f28bb");
+    expect(container.textContent).toContain("Focus first on ingesting open design systems");
+
     const buttons = Array.from(container.querySelectorAll("button"));
-    const btwButton = buttons.find((button) => button.textContent?.includes("Focus first on ingesting open design systems"));
-    expect(btwButton).toBeTruthy();
+    const inspectBtn = buttons.find((button) => button.textContent?.includes("Inspect"));
+    expect(inspectBtn).toBeTruthy();
 
     act(() => {
-      btwButton!.click();
+      inspectBtn!.click();
     });
 
     expect(state.replace).toHaveBeenCalledTimes(1);
     const updater = state.replace.mock.calls[0][0] as (c: { text: string; mentions: unknown[] }) => { text: string; mentions: unknown[] };
-    expect(updater({ text: "", mentions: [] }).text).toBe("🔎 Focus first on ingesting open design systems");
+    expect(updater({ text: "", mentions: [] }).text).toBe("Inspect: Focus first on ingesting open design systems");
     expect(state.focus).toHaveBeenCalledTimes(1);
     expect(state.rpcCall).toHaveBeenCalledWith("explore.nextClicked", {
       threadId: "thr_1",
@@ -78,10 +84,10 @@ describe("NextDirective", () => {
       label: "Focus first on ingesting open design systems",
     });
 
-    const bugButton = buttons.find((button) => button.textContent?.includes("Retry loop has no backoff"));
-    expect(bugButton).toBeTruthy();
+    const fixBtn = buttons.find((button) => button.textContent?.includes("Fix it"));
+    expect(fixBtn).toBeTruthy();
     act(() => {
-      bugButton!.click();
+      fixBtn!.click();
     });
     expect(state.rpcCall).toHaveBeenCalledWith("explore.nextClicked", {
       threadId: "thr_1",
@@ -90,6 +96,15 @@ describe("NextDirective", () => {
       emoji: "🐛",
       label: "Retry loop has no backoff",
     });
+
+    // Single-key "1" triggers the first numbered action (Reply: Ship it) when unfocused.
+    state.replace.mockClear();
+    act(() => {
+      window.dispatchEvent(new KeyboardEvent("keydown", { key: "1", bubbles: true }));
+    });
+    expect(state.replace).toHaveBeenCalledTimes(1);
+    const keyUpdater = state.replace.mock.calls[0][0] as (c: { text: string; mentions: unknown[] }) => { text: string; mentions: unknown[] };
+    expect(keyUpdater({ text: "", mentions: [] }).text).toBe("👍 Ship it");
   });
 
   it("deduplicates explore.nextShown across unmount and remount for the same card", () => {

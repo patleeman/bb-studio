@@ -184,11 +184,13 @@ export const ConversationRowView = memo(function ConversationRowView({ row, now,
       </button>
     </Tooltip>
   ) : null;
+  const IDLE_FADE_MS = 12 * 3_600_000;
+  const isIdle = !row.needsYou && !row.running && !row.selected && !menuOpen && row.updatedAt > 0 && now - row.updatedAt > IDLE_FADE_MS;
   const reserve = dismiss ? (toggle ? "pr-12 group-hover/row:pr-[68px] group-focus-within/row:pr-[68px]" : "group-hover/row:pr-5 group-focus-within/row:pr-5") : toggle ? "pr-12" : "";
   const titleReserve = canAct ? (menuOpen ? "pr-11" : "group-hover/row:pr-11 group-focus-within/row:pr-11") : "";
   const hoverMetaClass = menuOpen ? "opacity-100" : "opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100";
   const button = (
-    <button type="button" data-testid="conversation-row" data-thread-id={row.threadId} data-is-main={row.isMain ? "" : undefined} data-sidebar-nav-item="" data-needs-you={row.needsYou ? "" : undefined} aria-current={row.selected ? "page" : undefined}
+    <button type="button" data-testid="conversation-row" data-thread-id={row.threadId} data-is-main={row.isMain ? "" : undefined} data-sidebar-nav-item="" data-needs-you={row.needsYou ? "" : undefined} data-idle={isIdle ? "" : undefined} aria-current={row.selected ? "page" : undefined}
       onClick={(event) => onOpen(row, event)}
       onPointerDown={prefetch.onPointerDown}
       onMouseEnter={prefetch.onMouseEnter}
@@ -218,9 +220,16 @@ export const ConversationRowView = memo(function ConversationRowView({ row, now,
         const draggedId = readDraggedThreadId(event.dataTransfer, draggingThreadId);
         if (draggedId && draggedId !== row.threadId) onReparent(draggedId, row.threadId);
       }}
-      className={`flex w-full min-w-0 flex-col rounded-md px-2 py-[5px] text-left outline-none hover:bg-state-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-[current=page]:bg-state-active ${menuOpen ? "bg-state-hover" : ""} ${row.needsYou ? "bg-warning/10 shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--warning)_45%,transparent)]" : ""} ${dropActive ? "bg-primary/10 ring-1 ring-primary" : ""}`}>
-      <span className={`flex min-w-0 items-baseline gap-1.5 ${titleReserve}`}>
-        <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
+      className={`flex w-full min-w-0 flex-col rounded-md px-2 py-[5px] text-left outline-none transition-opacity hover:bg-state-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-[current=page]:bg-state-active ${menuOpen ? "bg-state-hover" : ""} ${row.needsYou ? "bg-warning/10 shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--warning)_45%,transparent)]" : ""} ${isIdle ? "opacity-45 hover:opacity-100 focus-visible:opacity-100" : ""} ${dropActive ? "bg-primary/10 ring-1 ring-primary" : ""}`}>
+      <span className={`flex min-w-0 items-center gap-1.5 ${titleReserve}`}>
+        <span className="flex min-w-0 flex-1 items-center gap-1.5">
+          {row.needsYou ? (
+            <span
+              data-testid="conversation-needs-you-dot"
+              aria-label="Needs you"
+              className="size-2 shrink-0 rounded-full bg-warning shadow-[0_0_6px_color-mix(in_oklab,var(--warning)_75%,transparent)]"
+            />
+          ) : null}
           <ProviderMark provider={row} providers={providers} />
           <span data-testid="conversation-title" className="min-w-0 truncate text-[13px] font-medium leading-[18px] text-foreground">{row.title}</span>
         </span>
@@ -231,9 +240,8 @@ export const ConversationRowView = memo(function ConversationRowView({ row, now,
         ) : null}
         <span data-testid="conversation-time" className={`shrink-0 text-xs tabular-nums ${INK_55} ${hoverMetaClass}`}>{shortAge(row.updatedAt, now)}</span>
       </span>
-      {line.text || line.tone !== "quiet" || toggle ? (
+      {(!isIdle || toggle) && (line.text || line.tone !== "quiet" || toggle) ? (
         <span data-testid="conversation-line" data-tone={line.tone} className={`flex min-h-[17px] min-w-0 items-center gap-1.5 text-xs leading-[17px] ${reserve} ${line.tone === "needs-you" ? "text-warning" : line.tone === "failed" ? "text-destructive" : INK_55}`}>
-          {line.tone === "needs-you" ? <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-warning" /> : null}
           {line.tone === "running" ? <span role="img" aria-label="Working" className="size-2.5 shrink-0 animate-spin rounded-full border-[1.5px] border-success border-r-transparent" /> : null}
           {line.tone === "failed" ? <Icon name="X" className="size-3 shrink-0" aria-hidden /> : null}
           <span className="min-w-0 truncate">{line.text}</span>

@@ -20,18 +20,25 @@ export type NextKind = (typeof NEXT_KINDS)[number];
 /** Each group's cap. */
 export const NEXT_LIMITS = { reply: 5, btw: 3, do: 3 } as const;
 
-/** A note back to the user. `label` identifies it (for the click log); `text` is what the user reads. */
+/** A note back to the user. `label` identifies it (for the click log); `text` is what the user reads; `actions` are optional quick-select buttons. */
 export interface BtwNote {
   emoji: string;
   label: string;
   text: string;
+  actions?: string[];
 }
 
 export interface NextItems {
+  summary?: string;
+  result?: string;
   reply: ExploreItem[];
   btw: BtwNote[];
   do: ExploreItem[];
 }
+
+export const MAX_SUMMARY_LENGTH = 160;
+export const MAX_RESULT_LENGTH = 240;
+const BTW_ACTION_SEPARATOR = /\s*(?:->|=>)\s*/;
 
 /** Notes are a sentence or two, not a paragraph. */
 export const MAX_NOTE_LENGTH = 280;
@@ -102,10 +109,11 @@ export function parseBtwNotes(raw: string | undefined, max: number = NEXT_LIMITS
   const texts = new Set<string>();
   const notes: BtwNote[] = [];
   for (const part of raw.slice(0, 4_000).split("|")) {
-    const item = parseExploreItem(part);
+    const [rawNote = "", rawActions] = part.split(BTW_ACTION_SEPARATOR, 2);
+    const item = parseExploreItem(rawNote);
     if (!item) continue;
     // parseExploreItem cleans the same way, so a leading emoji is exactly `item.emoji`.
-    const whole = clean(part);
+    const whole = clean(rawNote);
     const full = whole.startsWith(item.emoji) ? whole.slice(item.emoji.length).trim() : whole;
     const text = cutText(full, MAX_NOTE_LENGTH);
     if (!text || texts.has(labelKey(full))) continue;
@@ -114,7 +122,14 @@ export function parseBtwNotes(raw: string | undefined, max: number = NEXT_LIMITS
     if (labels.has(labelKey(label))) label = `${cutText(full, MAX_LABEL_LENGTH - 9)} #${noteHash(full)}`;
     if (labels.has(labelKey(label))) continue;
     labels.add(labelKey(label));
-    notes.push({ emoji: item.emoji, label, text });
+    const actions = rawActions
+      ? rawActions
+          .split(";")
+          .map((action) => cutText(clean(action), 60))
+          .filter(Boolean)
+          .slice(0, 2)
+      : [];
+    notes.push(actions.length ? { emoji: item.emoji, label, text, actions } : { emoji: item.emoji, label, text });
     if (notes.length >= max) break;
   }
   return notes;
@@ -140,7 +155,11 @@ export function parseNextItems(attributes: Readonly<Record<string, string | unde
     reply.push({ emoji: note.emoji, label: note.text });
   }
   const btw = notes.filter((note) => !isQuickAnswer(note)).slice(0, NEXT_LIMITS.btw);
+  const summary = typeof attributes.summary === "string" ? cutText(clean(attributes.summary), MAX_SUMMARY_LENGTH) : "";
+  const result = typeof attributes.result === "string" ? cutText(clean(attributes.result), MAX_RESULT_LENGTH) : "";
   return {
+    ...(summary ? { summary } : {}),
+    ...(result ? { result } : {}),
     reply,
     btw: notes.length ? btw : legacy,
     do: parseExploreItems(attributes.do, NEXT_LIMITS.do),
@@ -148,7 +167,7 @@ export function parseNextItems(attributes: Readonly<Record<string, string | unde
 }
 
 export function nextItemCount(items: NextItems): number {
-  return items.reply.length + items.btw.length + items.do.length;
+  return items.reply.length + items.btw.length + items.do.length + (items.summary ? 1 : 0) + (items.result ? 1 : 0);
 }
 
 /** One suggestion's identity in the click log: the same label in the same message is one suggestion. */
