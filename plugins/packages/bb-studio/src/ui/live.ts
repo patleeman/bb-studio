@@ -137,14 +137,25 @@ export function peekLive<M extends Method>(method: M, input: RpcInput<M>): Plugi
   return (liveEntries.get(key)?.state.data as PluginRpcResult<Contract[M]> | null | undefined) ?? null;
 }
 
+/** Studio-internal RPCs that cannot be invalidated by an add-on (pages/draw/design/artifacts) item edit. */
+const STUDIO_ONLY_METHOD = /^(?:bot_|accounts\.|loops\.|themes_|presences_|needsYou\.|threads_unassigned|project_lead)/;
+
+function shouldRefreshForSignal(method: string, payload: unknown): boolean {
+  if (typeof document !== "undefined" && document.visibilityState === "hidden") return false;
+  const pluginId = payload && typeof payload === "object" ? (payload as { pluginId?: unknown }).pluginId : undefined;
+  if (typeof pluginId === "string" && pluginId !== "studio" && STUDIO_ONLY_METHOD.test(method)) return false;
+  return true;
+}
+
 /** Active readers share one request and scheduler. After the last unsubscribe,
  * loaded entries stay cached for a short grace period so switching back reuses
  * them without a refetch, while pending work and timers stop immediately. */
-export function useLive<M extends Method>(method: M, input: RpcInput<M>, options: { enabled?: boolean; pollMs?: number } = {}) {
+export function useLive<M extends Method>(method: M, input: RpcInput<M>, options: { enabled?: boolean; pollMs?: number; realtime?: boolean } = {}) {
   const call = useCall();
-  const { enabled = true, pollMs = 60_000 } = options;
+  const { enabled = true, pollMs = 60_000, realtime = true } = options;
   const json = JSON.stringify(input ?? null);
   const key = `${method}:${json}`;
+  const freshMs = Math.max(2_000, Math.min(pollMs || 15_000, 15_000));
   const subscribe = useCallback((listener: () => void) => {
     if (!enabled) return () => {};
     const entry = liveEntry(key);
@@ -156,11 +167,14 @@ export function useLive<M extends Method>(method: M, input: RpcInput<M>, options
     entry.listeners.add(listener);
     entry.subscribers.set(listener, pollMs);
     if (!entry.visible) {
-      entry.visible = () => { if (document.visibilityState === "visible") scheduleLive(entry); };
+      entry.visible = () => {
+        if (document.visibilityState === "visible" && (entry.loadedAt === 0 || Date.now() - entry.loadedAt > freshMs)) {
+          scheduleLive(entry);
+        }
+      };
       document.addEventListener("visibilitychange", entry.visible);
     }
     pollLive(entry);
-    const freshMs = Math.max(2_000, Math.min(pollMs || 15_000, 15_000));
     if (entry.loadedAt === 0 || entry.state.error !== null || Date.now() - entry.loadedAt > freshMs) loadLive(entry, false);
     return () => {
       entry.listeners.delete(listener);
@@ -196,11 +210,12 @@ export function useLive<M extends Method>(method: M, input: RpcInput<M>, options
     const entry = liveEntries.get(key);
     if (entry) loadLive(entry);
   }, [enabled, key]);
-  const soon = useCallback(() => {
-    if (!enabled) return;
+  const soon = useCallback((payload?: unknown) => {
+    if (!enabled || !realtime) return;
+    if (payload !== undefined && !shouldRefreshForSignal(method, payload)) return;
     const entry = liveEntries.get(key);
     if (entry) scheduleLive(entry);
-  }, [enabled, key]);
+  }, [enabled, realtime, method, key]);
   useRealtime(STUDIO_REALTIME_CHANNEL, soon);
   // Signals are not replayed after a socket reconnect. Reconcile anything
   // created, changed or deleted while this window was disconnected.

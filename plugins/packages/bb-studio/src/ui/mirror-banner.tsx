@@ -52,19 +52,33 @@ function mirrorEntry(threadId: string): MirrorEntry {
  * so the composer's replacement and its check ask once. Null while unknown
  * or on a BB without the routes.
  */
+function sameMirrorStatus(a: MirrorStatus | null, b: MirrorStatus | null): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  return a.mirrored === b.mirrored && a.readOnly === b.readOnly && a.sourceStatus === b.sourceStatus && a.sourceQueuedMessages === b.sourceQueuedMessages;
+}
+
 export function useMirrorStatus(threadId: string | null): MirrorStatus | null {
   const subscribe = useCallback((listener: () => void) => {
     if (!threadId) return () => {};
     const entry = mirrorEntry(threadId);
     entry.listeners.add(listener);
-    if (!entry.timer) {
+    if (!entry.timer && entry.status?.mirrored !== false) {
       entry.control = new AbortController();
       const control = entry.control;
-      const load = () => void readStatus(threadId, control.signal).then((next) => {
-        if (control.signal.aborted) return;
-        entry.status = next;
-        for (const each of entry.listeners) each();
-      });
+      const load = () => {
+        if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
+        void readStatus(threadId, control.signal).then((next) => {
+          if (control.signal.aborted) return;
+          if (next && !next.mirrored && entry.timer) {
+            clearInterval(entry.timer);
+            entry.timer = null;
+          }
+          if (sameMirrorStatus(entry.status, next)) return;
+          entry.status = next;
+          for (const each of entry.listeners) each();
+        });
+      };
       load();
       entry.timer = setInterval(load, REFRESH_MS);
     }

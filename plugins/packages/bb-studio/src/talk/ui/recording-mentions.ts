@@ -66,21 +66,54 @@ export function linkRecordingMentions(open: (href: string) => void, signal: Abor
   const style = document.createElement("style");
   style.textContent = `[${LINK}] { cursor: pointer !important; } [${LINK}]:hover { background: var(--state-hover); } [${LINK}]:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; }`;
   document.head.append(style);
+  let frame = 0;
+  const pendingNodes = new Set<Element>();
+  const pendingAttrTargets = new Set<HTMLElement>();
+  let needFullPrune = false;
+  const flush = () => {
+    frame = 0;
+    if (needFullPrune) {
+      needFullPrune = false;
+      prune();
+    }
+    for (const target of pendingAttrTargets) {
+      if (!target.isConnected) { restore(target); continue; }
+      if (target.matches(SELECTOR)) syncElement(target);
+      else if (target.hasAttribute("contenteditable")) syncSubtree(target);
+      else restore(target);
+    }
+    pendingAttrTargets.clear();
+    for (const node of pendingNodes) {
+      if (node.isConnected) syncSubtree(node);
+    }
+    pendingNodes.clear();
+  };
+  const scheduleFlush = () => {
+    if (frame) return;
+    frame = requestAnimationFrame(flush);
+  };
   const observer = new MutationObserver((records) => {
-    prune();
+    let dirty = false;
     for (const record of records) {
       if (record.type === "attributes") {
         if (record.target instanceof HTMLElement) {
-          if (record.attributeName === "contenteditable") syncSubtree(record.target);
-          else if (record.target.matches(SELECTOR)) syncElement(record.target);
-          else restore(record.target);
+          pendingAttrTargets.add(record.target);
+          dirty = true;
         }
         continue;
       }
+      if (record.removedNodes.length > 0 && originals.size > 0) {
+        needFullPrune = true;
+        dirty = true;
+      }
       for (const node of record.addedNodes) {
-        if (node instanceof Element) syncSubtree(node);
+        if (node instanceof Element) {
+          pendingNodes.add(node);
+          dirty = true;
+        }
       }
     }
+    if (dirty) scheduleFlush();
   });
   observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-prompt-mention-resource", "contenteditable"] });
   window.addEventListener("click", activate, { capture: true, signal });
@@ -88,6 +121,9 @@ export function linkRecordingMentions(open: (href: string) => void, signal: Abor
   syncAll();
   signal.addEventListener("abort", () => {
     observer.disconnect();
+    if (frame) cancelAnimationFrame(frame);
+    pendingNodes.clear();
+    pendingAttrTargets.clear();
     style.remove();
     for (const element of originals.keys()) restore(element);
   }, { once: true });

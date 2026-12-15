@@ -136,12 +136,16 @@ export function mountSideThreadRows(
     frame = requestAnimationFrame(() => { frame = undefined; sweep(); });
   };
   const ours = (node: Node) => !!(node instanceof HTMLElement ? node : node.parentElement)?.closest(`[${FOOTER}]`) || (node instanceof HTMLElement && node.hasAttribute(FOOTER));
-  const hasElementNode = (list: NodeList) => {
-    for (let i = 0; i < list.length; i += 1) if (list[i]!.nodeType === 1) return true;
+  const INLINE_TAGS = new Set(["SPAN", "P", "CODE", "PRE", "STRONG", "EM", "A", "LI", "BR", "SVG", "PATH"]);
+  const hasRelevantElementNode = (list: NodeList) => {
+    for (let i = 0; i < list.length; i += 1) {
+      const node = list[i]!;
+      if (node.nodeType === 1 && !INLINE_TAGS.has((node as Element).tagName)) return true;
+    }
     return false;
   };
   const observer = new MutationObserver((records) => {
-    if (records.every((record) => (!hasElementNode(record.addedNodes) && !hasElementNode(record.removedNodes)) || ours(record.target) || (record.addedNodes.length + record.removedNodes.length > 0 && [...record.addedNodes, ...record.removedNodes].every(ours)))) return;
+    if (records.every((record) => (!hasRelevantElementNode(record.addedNodes) && !hasRelevantElementNode(record.removedNodes)) || ours(record.target) || (record.addedNodes.length + record.removedNodes.length > 0 && [...record.addedNodes, ...record.removedNodes].every(ours)))) return;
     const path = location.pathname;
     const threadId = threadInPath(path);
     const known = threadId ? chats.get(threadId) : undefined;

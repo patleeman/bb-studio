@@ -24,6 +24,7 @@ export interface EngineDeps {
   size(): { width: number; height: number };
   column?(): { left: number; top: number; right: number; bottom: number } | null;
   layout?(): LayoutSample | null;
+  observeLayout?(run: () => void): () => void;
   every?(ms: number, run: () => void): () => void;
   scenes?: boolean;
   drivers?: SceneDrivers;
@@ -100,6 +101,27 @@ export function defaultEngineDeps(doc: Document = document): EngineDeps {
       return rect && rect.width > 0 && rect.height > 0 ? { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom } : null;
     },
     layout: () => measureLayout(doc),
+    observeLayout: (run) => {
+      let frame = 0;
+      const schedule = () => {
+        if (frame) return;
+        frame = view.requestAnimationFrame(() => { frame = 0; run(); });
+      };
+      const RO = (view as unknown as { ResizeObserver?: typeof ResizeObserver }).ResizeObserver;
+      const ro = typeof RO === "function" ? new RO(schedule) : null;
+      if (ro) {
+        if (doc.body) ro.observe(doc.body);
+        const aside = doc.querySelector("aside");
+        if (aside) ro.observe(aside);
+      }
+      view.addEventListener("resize", schedule);
+      schedule();
+      return () => {
+        if (frame) view.cancelAnimationFrame(frame);
+        ro?.disconnect();
+        view.removeEventListener("resize", schedule);
+      };
+    },
     every: (ms, run) => {
       const handle = view.setInterval(run, ms);
       return () => view.clearInterval(handle);
@@ -271,8 +293,12 @@ export class ThemeEngine {
   }
 
   private watchLayout(): void {
-    const wanted = !this.disposed && this.layers.length > 0 && this.currentMode() !== "paused" && !!this.deps.layout && !!this.deps.every;
-    if (wanted && !this.stopLayout) this.stopLayout = this.deps.every!(LAYOUT_SETTLE_MS, () => this.sampleLayout());
+    const wanted = !this.disposed && this.layers.length > 0 && this.currentMode() !== "paused" && !!this.deps.layout && (!!this.deps.observeLayout || !!this.deps.every);
+    if (wanted && !this.stopLayout) {
+      this.stopLayout = this.deps.observeLayout
+        ? this.deps.observeLayout(() => this.sampleLayout())
+        : this.deps.every!(LAYOUT_SETTLE_MS, () => this.sampleLayout());
+    }
     if (!wanted && this.stopLayout) { this.stopLayout(); this.stopLayout = null; }
   }
 

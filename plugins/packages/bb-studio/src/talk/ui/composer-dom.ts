@@ -99,6 +99,7 @@ export function interceptBuiltInMic(options: MicInterceptOptions, signal: AbortS
     const enabled = options.enabled();
     for (const button of claimed) syncButton(button, enabled);
   };
+  const SKIP_TAGS = new Set(["SPAN", "P", "CODE", "PRE", "STRONG", "EM", "A", "LI", "UL", "OL", "BR", "SVG", "PATH"]);
   const relevantMutation = (records: readonly MutationRecord[]): boolean => {
     for (const button of claimed) if (!button.isConnected) return true;
     for (const record of records) {
@@ -108,6 +109,7 @@ export function interceptBuiltInMic(options: MicInterceptOptions, signal: AbortS
       for (const node of record.addedNodes) {
         if (!(node instanceof Element)) continue;
         if (node.hasAttribute("data-promptbox")) return true;
+        if (SKIP_TAGS.has(node.tagName)) continue;
         if (node.firstElementChild !== null && node.querySelector("[data-promptbox]") !== null) return true;
       }
     }

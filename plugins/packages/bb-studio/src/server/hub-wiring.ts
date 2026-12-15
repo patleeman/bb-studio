@@ -156,7 +156,13 @@ export async function setupHubWiring({
       const providers = await mentionProviders(firstThreadMentionPlugins(events));
       if (disposed) return;
       const refs = firstThreadItemRefs(events, { providers });
-      if (refs === null) return;
+      if (refs === null) {
+        // Once a thread is past initial creation and still has no item refs, stop re-querying it.
+        if (events.length > 0 || thread.status === "idle" || thread.status === "error") {
+          checkedThreads.add(thread.id);
+        }
+        return;
+      }
       for (const ref of refs) {
         services.linkThread({ threadId: thread.id, ref, role: "new-thread", state: thread.status, createdAt: thread.createdAt, updatedAt: Date.now(), metadata: {} });
       }
@@ -179,12 +185,15 @@ export async function setupHubWiring({
     void linkComposerThread(thread).catch(() => { /* The first input may not be saved yet. */ });
   };
   bb.events.on("thread.created", ({ thread }) => tryLinkComposerThread(thread));
-  bb.events.on("experimental_thread.events", ({ thread }) => tryLinkComposerThread(thread));
   bb.events.on("thread.active", ({ thread }) => tryLinkComposerThread(thread));
   bb.events.on("thread.idle", ({ thread }) => tryLinkComposerThread(thread));
-  void bb.sdk.threads.list({ limit: 200 }).then((threads) => {
+  void bb.sdk.threads.list({ limit: 200 }).then(async (threads) => {
     if (disposed) return;
-    for (const thread of threads) tryLinkComposerThread(thread);
+    const CONCURRENCY = 6;
+    for (let i = 0; i < threads.length; i += CONCURRENCY) {
+      if (disposed) return;
+      await Promise.all(threads.slice(i, i + CONCURRENCY).map((thread) => linkComposerThread(thread).catch(() => {})));
+    }
   }).catch(() => {});
   bb.events.on("interaction.pending", () => {
     if (disposed) return;

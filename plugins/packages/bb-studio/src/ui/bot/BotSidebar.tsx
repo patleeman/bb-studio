@@ -24,7 +24,7 @@ import { runningCount, statusLabel } from "./BotHome";
 import { BOT_STYLES, botProvider, colorForName } from "./BotAvatar";
 import { BotFace } from "../../presence/ui/BotFace";
 import { Elapsed, ProviderStatusMark, runningLabel, threadStatusTone, type ProviderCatalogEntry } from "./ProviderStatusMark";
-import { EVERYTHING_LIST_PROVIDER, isBotPath, isStudioPath, noteBotThread, restoreThreadList, syncThreadList, threadIdForPath } from "./threadListSwitch";
+import { EVERYTHING_LIST_PROVIDER, isBotPath, isStudioPath, nextListMode, noteBotThread, restoreThreadList, syncThreadList, threadIdForPath } from "./threadListSwitch";
 import type { SidebarSectionProps } from "../../kit/app/host-sdk";
 import { forgetUnifiedSidebar, useUnifiedSidebarShown } from "../unified-sidebar-shown";
 import { ArchiveButton, BOT_THREAD_DRAG, RenameInput, THREAD_DRAG, ThreadsSection } from "./ThreadsSection";
@@ -113,13 +113,18 @@ export function BotsSidebarSection({ onNavigate, activeThreadId }: SidebarSectio
 export function ThreadListSwitcher() {
   const sdk = useSdk();
   const pathname = usePathname();
+  const mode = nextListMode(pathname);
+  const pathRef = useRef(pathname);
+  pathRef.current = pathname;
   useEffect(() => {
     noteOpenThread(threadIdForPath(pathname));
-    const sync = () => void syncThreadList(sdk, pathname);
+  }, [pathname]);
+  useEffect(() => {
+    const sync = () => void syncThreadList(sdk, pathRef.current);
     sync();
     window.addEventListener("focus", sync);
     return () => window.removeEventListener("focus", sync);
-  }, [sdk, pathname]);
+  }, [sdk, mode]);
   return null;
 }
 

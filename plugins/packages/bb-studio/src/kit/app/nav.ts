@@ -65,7 +65,7 @@ export function openAppPath(path: string, options: AppPathOptions = {}): void {
 /** Has BB route a click on a link to `path`; false when nothing took it. */
 function clickAppLink(path: string): boolean {
   // A slot's own element, which BB listens on; retained views are portalled.
-  const root = document.querySelector<HTMLElement>("[data-bb-plugin-root]:not([data-bb-portaled-overlay])");
+  const root = document.querySelector<HTMLElement>("[data-bb-plugin][data-bb-plugin-root]:not([data-bb-portaled-overlay])");
   if (!root) return false;
   const link = document.createElement("a");
   link.href = path;

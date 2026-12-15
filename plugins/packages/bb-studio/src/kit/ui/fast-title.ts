@@ -13,7 +13,7 @@
 
 const INSTALLED = Symbol.for("bb-studio.fast-title");
 const DEFAULT_OWNER = "studio";
-const SCOPE = "[data-bb-plugin-root]";
+const SCOPE = "[data-bb-plugin][data-bb-plugin-root]";
 const HELD = "data-bb-fast-title";
 export const FAST_TITLE_DELAY_MS = 300;
 // After a tooltip closes, the next one within this window opens at once, so

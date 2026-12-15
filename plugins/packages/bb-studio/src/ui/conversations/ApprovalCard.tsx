@@ -16,7 +16,7 @@
 // worker's pending interaction through BB's own resolution; afterwards the
 // card says "Approved", "Approved for this worker" or "Denied".
 import { useBbNavigate, type PluginMessageDirectiveProps } from "@get-bb/plugin-sdk/app";
-import { useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { Icon } from "../../kit/app/index";
 import { CHAT_CARD, CHAT_CARD_BODY } from "../../kit/app/chat-card";
 import { cn } from "../../kit/ui/index";
@@ -149,13 +149,17 @@ export function ApprovalCard({ attributes }: PluginMessageDirectiveProps) {
   const valid = ID.test(threadId) && ID.test(interactionId);
   const live = useShownLive(threadId, interactionId);
   const resolve = useResolve(threadId, interactionId, () => query.refresh());
-  const settledHere = resolve.decided !== null;
-  const query = useLive("bot_worker_approval", { threadId, interactionId }, { enabled: valid, pollMs: settledHere ? 0 : PENDING_POLL_MS });
-  if (!valid) return null;
+  const [settledInData, setSettledInData] = useState(false);
+  const settled = resolve.decided !== null || settledInData;
+  const query = useLive("bot_worker_approval", { threadId, interactionId }, { enabled: valid, pollMs: settled ? 0 : PENDING_POLL_MS, realtime: !settled });
   const data = query.data;
-  if (!data) return query.error ? <p className="text-xs text-muted-foreground">Approval unavailable</p> : null;
-  const approval = data.approval;
+  const approval = data?.approval ?? null;
   const waiting = !approval || approval.state === "pending" || approval.state === "resolving";
+  useEffect(() => {
+    if (data && !waiting && !settledInData) setSettledInData(true);
+  }, [data, waiting, settledInData]);
+  if (!valid) return null;
+  if (!data) return query.error ? <p className="text-xs text-muted-foreground">Approval unavailable</p> : null;
   const state: ApprovalState = waiting && resolve.decided ? resolve.decided : approval?.state ?? "gone";
   return (
     <div className="my-2">
