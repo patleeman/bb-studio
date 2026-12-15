@@ -341,10 +341,6 @@ export function registerPages(bb: BbPluginApi, db: Database.Database, settings: 
     "pages.snapshots": ({ id }) => ({
       snapshots: store.snapshots(id).map((row) => ({ id: row.id, label: row.label, actor: row.actor, createdAt: row.created_at })),
     }),
-    "pages.snapshotBytes": ({ id, snapshotId }) => {
-      const snapshot = store.snapshotState(snapshotId);
-      return { bytes: snapshot?.page_id === id ? snapshot.state.toString("base64") : null };
-    },
     "pages.snapshot": ({ id, label }) => {
       requireMeta(id);
       const row = store.addSnapshot(id, Y.encodeStateAsUpdate(service.hub.open(id).doc), label?.trim() || "Saved version", HUMAN_USER_ID);

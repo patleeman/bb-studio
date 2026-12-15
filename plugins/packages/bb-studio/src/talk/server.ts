@@ -322,7 +322,6 @@ export async function registerTalk(bb: BbPluginApi, db: Database.Database, setti
       await meetingNotes(id, true);
       return { recording: mustGet(id) };
     },
-    "recordings.notes_status": async () => ({ pagesAvailable: true }),
     "recordings.notes_make": async ({ id }) => {
       const result = await notes.run(id);
       return { ...result, recording: mustGet(id) };

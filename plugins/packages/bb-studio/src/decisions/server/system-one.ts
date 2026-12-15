@@ -60,8 +60,6 @@ async function errorDetail(response: Response): Promise<string | null> {
 
 const OMITTED = "omitted a required decision.";
 const UNKNOWN_OPTION = "returned an unknown decision option.";
-/** Whether a failed ask's message says an answer failed checkedAnswers (missing, the wrong type, an unknown option), not the provider. */
-export const failedAnswerCheck = (message: string) => message.includes(OMITTED) || message.includes(UNKNOWN_OPTION);
 
 /** Every question answered with its own type, and every choice one of its options. */
 function checkedAnswers(route: JevRoute, questions: Questions, answers: Answers): Answers {

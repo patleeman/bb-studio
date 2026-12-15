@@ -1,21 +1,12 @@
 import { expect, it } from "vitest";
 import type { ConversationRow, WorkerRow } from "../../bot/threads-contract";
-import { conversationLines, staleFailure, landingThread, olderBotFromPath, olderPath, secondLine, shortAge, spaceDots, summarySections, swipeStep, switchTarget, SWIPE_IDLE_MS, SWIPE_START, SWIPE_THRESHOLD, workerLines, doneLabel, hiddenThreadTarget, workerNests, foldLevel, subtree, nestLabel, nextRunText, type WorkerNode } from "./model";
+import { conversationLines, staleFailure, landingThread, olderBotFromPath, olderPath, secondLine, shortAge, summarySections, swipeStep, switchTarget, SWIPE_IDLE_MS, SWIPE_START, SWIPE_THRESHOLD, workerLines, doneLabel, hiddenThreadTarget, workerNests, foldLevel, subtree, nestLabel, nextRunText, type WorkerNode } from "./model";
 
 const bots = [
   { id: "cos", name: "Chief of Staff", needsYou: false },
   { id: "home", name: "Home", needsYou: true },
   { id: "work", name: "Work", needsYou: false },
 ];
-
-it("draws one dot per Bot: the shown one active, amber for a Bot that needs the user, a number for the first nine", () => {
-  const dots = spaceDots(bots, "cos");
-  expect(dots.map((dot) => [dot.id, dot.active, dot.amber, dot.shortcut])).toEqual([["cos", true, false, 1], ["home", false, true, 2], ["work", false, false, 3]]);
-  expect(dots[1]!.label).toBe("Home, needs you");
-  // The active Bot keeps its amber too; an unknown current one falls back to the first.
-  expect(spaceDots([{ ...bots[0]!, needsYou: true }], "gone")[0]).toMatchObject({ active: true, amber: true });
-  expect(spaceDots(Array.from({ length: 10 }, (_, n) => ({ id: `b${n}`, name: `B${n}`, needsYou: false })), "b0")[9]!.shortcut).toBeNull();
-});
 
 it("switches by number or by a step, without wrapping", () => {
   expect(switchTarget(bots, "cos", { index: 2 })).toBe("home");

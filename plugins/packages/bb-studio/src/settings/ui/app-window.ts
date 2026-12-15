@@ -14,7 +14,6 @@ export function uiToken(): Promise<string | null> {
   })();
   return token;
 }
-export function resetUiTokenForTests(): void { token = null; }
 
 let appWindow: Promise<boolean> | null = null;
 /** Whether this page may change app-window-only settings: BB Studio's own window, on a server that knows its token. */

@@ -48,15 +48,6 @@ export class TabStore {
     })();
   }
 
-  /** Pins or unpins a tab, opening it to pin it; false when nothing changed. */
-  pin(item: ItemRef, pinned: boolean): boolean {
-    return this.db.transaction(() => {
-      if (pinned) this.open(item);
-      return this.db.prepare("UPDATE tabs SET pinned = ? WHERE plugin_id = ? AND item_id = ? AND pinned != ?")
-        .run(pinned ? 1 : 0, item.pluginId, item.id, pinned ? 1 : 0).changes > 0;
-    })();
-  }
-
   /** false when it wasn't open. */
   close(item: ItemRef): boolean {
     return this.db.prepare("DELETE FROM tabs WHERE plugin_id = ? AND item_id = ?").run(item.pluginId, item.id).changes > 0;

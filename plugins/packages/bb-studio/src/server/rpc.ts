@@ -383,12 +383,8 @@ export function registerStudioRpc({
     bot_runners: async ({ botId }) => { const [list, adoptable] = await Promise.all([runners.list(botId), runners.adoptable(botId)]); return { runners: list, adoptable }; },
     bot_runner_create: ({ botId, ...input }) => { bots.requireStudio(botId, "runners"); return runners.create(input, botId); },
     bot_runner_update: async ({ botId, ...input }) => { automations.guardRunner(input.id, botId); return runners.update(input, botId); },
-    bot_runner_migrate: ({ botId, ...input }) => runners.migrate(input, botId),
     // Only the user moves a Main (src/bot/main-move.ts): never another plugin.
     ...mainMoveRpc(mainMoves),
-    bot_runner_machines: () => runners.machines(),
-    bot_runner_preflight: ({ botId, ...input }) => runners.preflight(input, botId),
-    bot_runner_install_provider: ({ botId, ...input }) => runners.installProvider(input, botId),
     bot_runner_pause: async ({ botId, id }) => { automations.guardRunner(id, botId); return runners.setState(id, "paused", botId); },
     bot_runner_resume: async ({ botId, id }) => { automations.guardRunner(id, botId); return runners.setState(id, "active", botId); },
     bot_runner_run_now: async ({ botId, id }) => { automations.guardRunner(id, botId); return runners.runNow(id, botId); },
@@ -428,10 +424,6 @@ export function registerStudioRpc({
       let closed = false;
       for (const item of items) closed = tabs.close(item) || closed;
       if (closed) tabsChanged();
-      return { ok: true };
-    },
-    pinTab: ({ pluginId, id, pinned }) => {
-      if (tabs.pin({ pluginId, id }, pinned)) tabsChanged();
       return { ok: true };
     },
     setSidebar: async ({ visible: show }) => {

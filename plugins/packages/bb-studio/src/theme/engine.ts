@@ -620,9 +620,3 @@ export class ThemeEngine {
     }
   }
 }
-
-export function accentOf(theme: ThemePackage | null, mode: Mode): string | null {
-  if (!theme) return null;
-  const variant = theme.variants[mode] ?? theme.variants.dark ?? theme.variants.light;
-  return variant ? variant.accent : null;
-}

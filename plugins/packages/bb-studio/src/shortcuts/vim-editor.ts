@@ -66,10 +66,6 @@ export function getEditorVimPendingDisplay(): string {
   return `${regPart}${countDigits}${opPart}`;
 }
 
-export function getYankRegister(): string {
-  return yankRegister;
-}
-
 export function getVimRegister(name?: string): string {
   if (!name || name === '"') return yankRegister;
   return namedRegisters.get(name.toLowerCase()) ?? "";

@@ -20,10 +20,8 @@ export type Mark = {
   said?: string;
 };
 
-export const MAX_MARKS = 40;
 export const MAX_MARK_POINTS = 400;
 export const MAX_MARK_TEXT = 200;
-export const MAX_MARK_WORDS = 400;
 /** Pen points closer than this (frame pixels) to the last kept one are dropped. */
 export const PEN_STEP = 3;
 export { MAX_PAGE_PERCENT };

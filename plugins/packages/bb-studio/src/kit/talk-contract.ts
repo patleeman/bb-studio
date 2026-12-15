@@ -185,11 +185,6 @@ export const rpcContract = defineRpcContract({
     input: z.object({ id: recordingId }),
     output: z.object({ recording: recordingSchema }),
   },
-  /** Whether Studio Pages is there to hold notes. */
-  "recordings.notes_status": {
-    input: z.null(),
-    output: z.object({ pagesAvailable: z.boolean() }),
-  },
   /** Writes the recording's notes page, or updates the one it has. */
   "recordings.notes_make": {
     input: z.object({ id: recordingId }),

@@ -22,7 +22,6 @@
       "experimental_icons": {
         "studio": "./icons/studio.svg",
         "tag": "./icons/tag.svg",
-        "hash": "./icons/hash.svg",
         "link": "./icons/link.svg",
         "bookmark": "./icons/bookmark.svg",
         "artifact": "./icons/artifact.svg",
@@ -36,11 +35,8 @@
         "call": "./icons/call.svg",
         "pages": "./icons/pages.svg",
         "explore": "./icons/explore.svg",
-        "handsfree": "./icons/handsfree.svg",
-        "phone-off": "./icons/phone-off.svg",
         "library": "./icons/library.svg",
         "conversations": "./icons/conversations.svg",
-        "thumb": "./icons/thumb.svg",
         "moon": "./icons/moon.svg",
         "home": "./icons/home.svg"
       }
@@ -87,7 +83,6 @@
     "react-is": "19.3.0",
     "recharts": "3.10.1",
     "shiki": "4.4.3",
-    "sucrase": "3.35.1",
     "tailwind-merge": "^3.4.0",
     "y-prosemirror": "^1.3.7",
     "y-protocols": "1.0.7",
@@ -105,7 +100,6 @@
     "better-sqlite3": "^12.11.1",
     "date-fns": "4.4.0",
     "esbuild": "0.28.2",
-    "fake-indexeddb": "6.2.4",
     "happy-dom": "^21.0.4",
     "jsdom": "29.0.1",
     "lucide-react": "0.525.0",

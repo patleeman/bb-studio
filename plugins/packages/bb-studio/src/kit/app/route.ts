@@ -75,8 +75,3 @@ function subscribe(notify: () => void): () => void {
 export function usePathname(): string {
   return useSyncExternalStore(subscribe, current, () => "/");
 }
-
-/** The path now, outside React (a command's run). */
-export function currentPathname(): string {
-  return current();
-}

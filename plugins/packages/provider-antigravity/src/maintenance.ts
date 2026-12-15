@@ -163,7 +163,3 @@ export async function getAntigravityInstallationRun(
     verification: installationVerification(status, "update"),
   };
 }
-
-export function resetLatestVersionCacheForTests(): void {
-  cachedLatest = null;
-}

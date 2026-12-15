@@ -52,10 +52,6 @@ export const rpcContract = defineRpcContract({
     input: z.object({ id: idSchema }),
     output: z.object({ artifact: artifactSchema.nullable(), versions: z.array(versionSchema) }),
   },
-  "artifacts.versionBytes": {
-    input: z.object({ id: idSchema, versionId: idSchema }),
-    output: z.object({ bytes: z.string().nullable(), sha256: z.string().nullable() }),
-  },
   /** A text version's contents, for the viewer and Copy. */
   "artifacts.text": {
     input: z.object({ id: idSchema, versionId: idSchema }),

@@ -120,13 +120,5 @@ export function ownerThread(owner: string, botThreadId: string | null, resolved?
   return resolved ? resolved.threadId : owner.slice("thread:".length);
 }
 
-
-/** The source link's text, or null when there's nothing to show. */
-export function sourceText(source: Loop["source"]): string | null {
-  if (!source || source.kind === "interaction") return null;
-  if (source.kind === "thread") return "Thread";
-  return source.ref.length > 60 ? `${source.ref.slice(0, 57)}…` : source.ref;
-}
-
 /** Whether a URL is safe to open from a card (http, https or mailto). */
 export const safeUrl = (url: string | undefined): string | null => url && /^(https?:|mailto:)/i.test(url) ? url : null;

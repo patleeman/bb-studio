@@ -44,7 +44,6 @@ export const reactionPack = z.object({
   label: z.string(),
   entries: z.array(bufoPackEntry).optional(),
 });
-export type ReactionPack = z.infer<typeof reactionPack>;
 
 export const reactionPacksResponse = z.object({
   defaultPack: reactionPackId,

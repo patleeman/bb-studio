@@ -318,11 +318,6 @@ export function registerArtifacts(bb: BbPluginApi, db: Database.Database, servic
       const artifact = getArtifact(id);
       return { artifact, versions: artifact ? store.versions(id).map(toVersionDto) : [] };
     },
-    "artifacts.versionBytes"({ id, versionId }) {
-      const version = store.version(id, versionId);
-      const bytes = version ? store.bytes(version.sha256) : null;
-      return { bytes: bytes?.toString("base64") ?? null, sha256: version?.sha256 ?? null };
-    },
     "artifacts.text": ({ id, versionId }) => readText(id, versionId),
     "artifacts.update"({ id, title, description }) {
       store.update(id, { title, description }, "app");

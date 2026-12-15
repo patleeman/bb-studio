@@ -692,16 +692,12 @@ export const rpcContract = defineRpcContract({
   /** Makes a runner: its thread (first run now) and its schedule. */
   bot_runner_create: { input: z.object({ botId, name: runnerName, job: runnerJob, schedule: runnerSchedule, machine: z.string().nullable().optional(), confirm: z.boolean().optional() }), output: runner },
   bot_runner_update: { input: z.object({ botId, id: runnerId, name: runnerName.optional(), job: runnerJob.optional(), schedule: runnerSchedule.optional(), machine: z.string().nullable().optional(), confirm: z.boolean().optional() }), output: runner },
-  bot_runner_migrate: { input: z.object({ botId, id: runnerId, machine: z.string().nullable(), confirm: z.boolean().optional() }), output: runner },
   /** Moves the Bot's Main (and the conversations listed) to another machine with a handoff; the old threads are archived (src/bot/main-move.ts). machine null or "server": the server's own personal workspace. */
   bot_main_migrate: { input: z.object({ botId, machine: z.string().nullable().optional(), environmentId: z.string().optional(), includeConversations: z.array(z.string()).max(50).optional() }), output: mainMoveResult },
   /** Undoes the newest move of the Main (or of a moved thread, old or new id). */
   bot_main_migrate_rollback: { input: z.object({ botId, threadId: z.string().optional() }), output: mainMoveRecord },
   /** The Bot's Main and conversation moves. */
   bot_main_moves: { input: forBot, output: z.array(mainMoveRecord) },
-  bot_runner_machines: { input: forBot, output: z.array(z.object({ id: z.string(), name: z.string(), connected: z.boolean() })) },
-  bot_runner_install_provider: { input: z.object({ botId, id: runnerId.optional(), machine: z.string() }), output: z.object({ ok: z.literal(true) }) },
-  bot_runner_preflight: { input: z.object({ botId, id: runnerId.optional(), machine: z.string().nullable().optional(), job: runnerJob }), output: z.object({ machine: z.string().nullable(), machineName: z.string().nullable(), warnings: z.array(z.string()), blocked: z.string().nullable(), install: z.boolean(), providerName: z.string(), signInHint: z.string().nullable() }) },
   bot_runner_pause: { input: z.object({ botId, id: runnerId }), output: runner },
   bot_runner_resume: { input: z.object({ botId, id: runnerId }), output: runner },
   bot_runner_run_now: { input: z.object({ botId, id: runnerId }), output: runner },
@@ -744,8 +740,6 @@ export const rpcContract = defineRpcContract({
     }),
     output: z.object({ ok: z.boolean() }),
   },
-  /** Pins or unpins an item's tab; pinning opens it if it isn't open. */
-  pinTab: { input: z.object({ pluginId, id: z.string().min(1).max(200), pinned: z.boolean() }), output: z.object({ ok: z.boolean() }) },
   setSidebar: { input: z.object({ visible: z.boolean() }), output: sidebar },
   /** The item a path opens, or an item by id, with its kind. Studio Chat calls it. */
   itemAt: schemas.itemAt,

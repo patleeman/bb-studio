@@ -724,11 +724,6 @@ export function setupCouncils({ bb, db }: SetupCouncilsDeps): { store: CouncilSt
       publishChanged();
       return { preset };
     },
-    "councils.presetDelete": async (input) => {
-      const ok = store.deletePreset(input.id);
-      publishChanged();
-      return { ok };
-    },
     "councils.list": async (input) => {
       const rows = store.listCouncils(Boolean(input?.archived));
       const councils = await Promise.all(rows.map((row) => buildSummary(row)));

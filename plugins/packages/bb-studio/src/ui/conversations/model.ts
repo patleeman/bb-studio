@@ -45,28 +45,6 @@ const isBusy = (thread: LiveThread | undefined) =>
   (hasBackgroundActivity(thread) ||
     (!idlePending(thread) && (BUSY.has(thread.status ?? "") || BUSY.has(thread.runtimeStatus ?? ""))));
 
-export interface SpaceDot {
-  id: string;
-  name: string;
-  active: boolean;
-  /** That Bot has a conversation that needs the user. */
-  amber: boolean;
-  /** "Chief of Staff, needs you" for the dot's label. */
-  label: string;
-  /** Its number for "Studio: Show Bot <n>" (Ctrl+Option+<n>), for the first nine. */
-  shortcut: number | null;
-}
-
-/** One dot per Bot, in order; the current one filled, amber when that Bot needs the user. */
-export function spaceDots(bots: readonly Pick<BotSpace, "id" | "name" | "needsYou">[], currentId: string | null): SpaceDot[] {
-  const current = bots.some((bot) => bot.id === currentId) ? currentId : bots[0]?.id ?? null;
-  return bots.map((bot, index) => ({
-    id: bot.id, name: bot.name, active: bot.id === current, amber: bot.needsYou,
-    label: `${bot.name}${bot.needsYou ? ", needs you" : ""}${bot.id === current ? " (shown)" : ""}`,
-    shortcut: index < 9 ? index + 1 : null,
-  }));
-}
-
 /** The Bot a switch goes to: by number (Ctrl+Option+1…9, from 1) or a step left or right. Null: nowhere (no wrap). */
 export function switchTarget(bots: readonly { id: string }[], currentId: string | null, move: { index: number } | { step: -1 | 1 }): string | null {
   if (!bots.length) return null;

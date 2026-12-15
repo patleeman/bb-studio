@@ -50,42 +50,6 @@ describe("tabs", () => {
     expect(list).toHaveLength(MAX_TABS);
     expect(list[0]!.id).toBe("pg_1");
   });
-
-  it("list pinned tabs first, keeping their opened order", () => {
-    const tabs = store();
-    for (const id of ["a", "b", "c", "d"]) tabs.open({ pluginId: "pages", id });
-    expect(tabs.pin({ pluginId: "pages", id: "c" }, true)).toBe(true);
-    expect(tabs.pin({ pluginId: "pages", id: "c" }, true)).toBe(false);
-    tabs.pin({ pluginId: "pages", id: "b" }, true);
-    expect(tabs.list().map((tab) => [tab.id, tab.pinned])).toEqual([["b", true], ["c", true], ["a", false], ["d", false]]);
-    expect(tabs.pin({ pluginId: "pages", id: "b" }, false)).toBe(true);
-    expect(ids(tabs)).toEqual(["c", "a", "b", "d"]);
-    // Pinning an item that isn't open opens it.
-    expect(tabs.pin({ pluginId: "pages", id: "e" }, true)).toBe(true);
-    expect(ids(tabs)).toEqual(["c", "e", "a", "b", "d"]);
-    expect(tabs.pin({ pluginId: "pages", id: "f" }, false)).toBe(false);
-  });
-
-  it("never close pinned tabs to make room", () => {
-    const tabs = store();
-    tabs.open({ pluginId: "pages", id: "pinned" });
-    tabs.pin({ pluginId: "pages", id: "pinned" }, true);
-    for (let index = 0; index < MAX_TABS + 5; index++) tabs.open({ pluginId: "pages", id: `pg_${index}` });
-    const list = tabs.list();
-    expect(list).toHaveLength(MAX_TABS);
-    expect(list[0]).toEqual({ pluginId: "pages", id: "pinned", pinned: true });
-    expect(list[1]!.id).toBe("pg_6");
-    expect(list.at(-1)!.id).toBe(`pg_${MAX_TABS + 4}`);
-  });
-
-  it("close pinned tabs of deleted items", () => {
-    const tabs = store();
-    tabs.pin(page, true);
-    tabs.pin(drawing, true);
-    expect(tabs.forget("pages", ["pg_1"])).toBe(true);
-    expect(tabs.prune("excalidraw", new Set())).toBe(true);
-    expect(tabs.list()).toEqual([]);
-  });
 });
 
 describe("itemAtPath", () => {

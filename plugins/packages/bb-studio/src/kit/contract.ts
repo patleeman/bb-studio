@@ -37,8 +37,6 @@ export const STUDIO_CHANGED_METHOD = "studio_changed";
 export const STUDIO_CHANGED_MAX_IDS = 500;
 /** Studio's realtime channel; payload `{ pluginId, ids?, removed? }`. */
 export const STUDIO_REALTIME_CHANNEL = "studio-changed";
-/** Studio's RPC that finds the item a path opens, or an item by id. */
-export const STUDIO_ITEM_AT_METHOD = "itemAt";
 
 /**
  * Kinds built into Studio, by the plugin id they had as add-ons (their item

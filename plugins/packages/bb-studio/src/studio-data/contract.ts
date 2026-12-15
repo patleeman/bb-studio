@@ -26,7 +26,6 @@ export const studioDataStatusSchema = z.object({
     problem: z.string().nullable(),
   }).nullable(),
 });
-export type StudioDataStatusView = z.infer<typeof studioDataStatusSchema>;
 
 export const studioDataContract = defineRpcContract({
   "studioData.status": {

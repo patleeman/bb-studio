@@ -50,7 +50,7 @@ import { BotPresence } from "../../presence/ui/BotPresence";
 import { useNeedsYouActions, useNeedsYouHidden } from "../../needs-you/ui/dismiss";
 import { resolveTheme } from "../../theme/appearance";
 import { peekLive, useCall, useLive } from "../live";
-import { conversationLines, doneLabel, foldLevel, hiddenThreadTarget, landingThread, nestLabel, nextRunText, olderPath, secondLine, shortAge, shortMachineName, spaceDots, subtree, switchTarget, workerLines, workerNests, type ConversationLine, type LiveThread, type WorkerLine, type WorkerNest, type WorkerNode } from "./model";
+import { conversationLines, doneLabel, foldLevel, hiddenThreadTarget, landingThread, nestLabel, nextRunText, olderPath, secondLine, shortAge, shortMachineName, subtree, switchTarget, workerLines, workerNests, type ConversationLine, type LiveThread, type WorkerLine, type WorkerNest, type WorkerNode } from "./model";
 export { shortMachineName };
 import { collapsedBots, currentBot, hasLanded, isLaunchPage, lastConversation, markLanded, newThreadAsked, openWorkerNests, rememberConversation, setBotCollapsed, setBotSwitcher, setCurrentBot, setConversationStarter, setFocusHandler, setThreadOpener, setWorkerNestOpen, useCurrentBot, watchNewThreadArrivals } from "./state";
 
@@ -327,60 +327,6 @@ export function WorkerNestLevel({ nodes, foldKey, now, row: rowProps, folds, onF
     ) : null}
     {open ? level.done.map((node) => draw(node, false)) : null}
   </>;
-}
-
-/**
- * The Bot switcher at the bottom (round 7): each Bot's own icon, the shown
- * one highlighted, an amber mark on one that needs the user, and "+" for a new
- * Bot. Right-click an icon for Edit space and its Theme submenu. Ctrl+Option+n shows the nth.
- */
-export function SpaceDots({ bots, current, onSwitch, onNew, onEdit, accents, themes, themeOf, onTheme }: { bots: readonly BotSpace[]; current: string | null; onSwitch(botId: string): void; onNew(): void; onEdit(botId: string): void; accents?: Readonly<Record<string, string>>; themes?: readonly ThemeChoice[]; themeOf?: Readonly<Record<string, string | null>>; onTheme?(botId: string, themeId: string | null): void }) {
-  const dots = spaceDots(bots, current);
-  const onKeyDown = (event: ReactKeyboardEvent<HTMLDivElement>) => {
-    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
-    const next = switchTarget(bots, current, { step: event.key === "ArrowRight" ? 1 : -1 });
-    if (next) { event.preventDefault(); onSwitch(next); }
-  };
-  return (
-    <div className="flex items-center justify-center gap-1.5 py-2" data-studio-no-drag="all">
-      <div role="tablist" aria-label="Bots" data-testid="space-dots" onKeyDown={onKeyDown} className="flex items-center gap-1.5">
-        {dots.map((dot) => {
-          const bot = bots.find((each) => each.id === dot.id)!;
-          return (
-            <ContextMenu key={dot.id}>
-              <ContextMenuTrigger asChild>
-                <button type="button" role="tab" aria-selected={dot.active} aria-label={dot.label} tabIndex={dot.active ? 0 : -1}
-                  title={dot.shortcut ? `${dot.name} (⌃⌥${dot.shortcut})` : dot.name} aria-keyshortcuts={dot.shortcut ? `Control+Alt+${dot.shortcut}` : undefined}
-                  data-testid="space-dot" data-bot-id={dot.id} data-active={dot.active ? "" : undefined} data-amber={dot.amber ? "" : undefined}
-                  {...dragSourceProps(refDragItem({ kind: "bot", id: dot.id }, dot.name))}
-                  onClick={() => onSwitch(dot.id)}
-                  className={`relative flex size-7 items-center justify-center rounded-md outline-none hover:bg-state-hover focus-visible:ring-2 focus-visible:ring-ring ${dot.active ? "bg-state-active" : "opacity-60 hover:opacity-100"}`}>
-                  <BotPresence bot={bot} size={24} still={!dot.active && !dot.amber && !bot.activity?.turn && !bot.activity?.workers} />
-                  {accents?.[dot.id] ? <span aria-hidden data-testid="space-dot-accent" className="absolute inset-x-1.5 bottom-0 h-0.5 rounded-full" style={{ background: accents[dot.id] }} /> : null}
-                  {dot.amber ? <span aria-hidden data-testid="space-dot-amber" className="absolute right-0.5 top-0.5 size-2 rounded-full border border-[var(--sidebar,var(--background))] bg-warning" /> : null}
-                </button>
-              </ContextMenuTrigger>
-              <ContextMenuContent>
-                <ContextMenuItem onSelect={() => onEdit(dot.id)}>Edit {dot.name}…</ContextMenuItem>
-                {themes?.length && onTheme ? (
-                  <ContextMenuSub>
-                    <ContextMenuSubTrigger data-testid="space-dot-theme">Theme<span aria-hidden className="ml-auto pl-3 text-muted-foreground">›</span></ContextMenuSubTrigger>
-                    <ContextMenuSubContent className="max-h-[var(--radix-context-menu-content-available-height)] overflow-y-auto">
-                      {themes.map((choice) => (
-                        <ContextMenuCheckboxItem key={choice.id ?? NONE_ID} checked={(themeOf?.[dot.id] ?? null) === choice.id} onSelect={() => onTheme(dot.id, choice.id)}>{choice.name}</ContextMenuCheckboxItem>
-                      ))}
-                    </ContextMenuSubContent>
-                  </ContextMenuSub>
-                ) : null}
-              </ContextMenuContent>
-            </ContextMenu>
-          );
-        })}
-      </div>
-      <button type="button" data-testid="space-new" aria-label="New Bot" onClick={onNew}
-        className="flex size-7 items-center justify-center rounded-md text-muted-foreground outline-none hover:bg-state-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"><Icon name="Plus" className="size-4" /></button>
-    </div>
-  );
 }
 
 interface BotListEntry {

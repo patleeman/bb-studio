@@ -34,7 +34,6 @@ export const councilTimelineEntry = z.object({
   command: z.string().nullable().optional(),
   createdAt: z.number().nullable().optional(),
 });
-export type CouncilTimelineEntry = z.infer<typeof councilTimelineEntry>;
 
 export const councilMemberState = z.object({
   id: z.string(),
@@ -128,10 +127,6 @@ export const councilsContract = defineRpcContract({
       members: z.array(councilMemberSpec).min(1).max(8),
     }),
     output: z.object({ preset: councilPreset }),
-  },
-  "councils.presetDelete": {
-    input: z.object({ id: z.string().min(1) }),
-    output: z.object({ ok: z.boolean() }),
   },
   "councils.list": {
     input: z.object({ archived: z.boolean().optional() }).optional(),
