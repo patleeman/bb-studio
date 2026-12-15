@@ -114,4 +114,11 @@ final class DictationGateTests: XCTestCase {
         view.removeDictationResultPlaceholder(placeholder, willInsertResult: false)
         XCTAssertEqual(events, [.transcribing(.keyboard), .failed(.keyboard), .placeholderAdded, .placeholderRemoved])
     }
+
+    func testDictationConfigPrefersBluetoothMicWithoutA2DP() {
+        let config = VoiceAudioConfig.dictation(echoCancelling: false)
+        XCTAssertEqual(config.category, .playAndRecord)
+        XCTAssertTrue(config.options.contains(.allowBluetoothHFP))
+        XCTAssertFalse(config.options.contains(.allowBluetoothA2DP))
+    }
 }

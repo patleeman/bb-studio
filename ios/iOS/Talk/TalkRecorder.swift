@@ -1,6 +1,9 @@
 import AVFoundation
 import Foundation
 import os
+#if canImport(UIKit)
+import UIKit
+#endif
 
 private let log = Logger(subsystem: "nyc.plee.bbgo", category: "talk")
 
@@ -43,6 +46,34 @@ final class TalkRecorder: ObservableObject {
     private var stoppedSegments: Int?
     private var completing = false
     private var captureSession: TalkCaptureJournal.Session?
+    private var keepingAwake = false
+    private static var activeKeepAwakeCount = 0
+
+    deinit {
+        if keepingAwake {
+            Task { @MainActor in
+                TalkRecorder.activeKeepAwakeCount = max(0, TalkRecorder.activeKeepAwakeCount - 1)
+                #if canImport(UIKit)
+                if TalkRecorder.activeKeepAwakeCount == 0 {
+                    UIApplication.shared.isIdleTimerDisabled = false
+                }
+                #endif
+            }
+        }
+    }
+
+    private func setKeepAwake(_ active: Bool) {
+        guard keepingAwake != active else { return }
+        keepingAwake = active
+        if active {
+            Self.activeKeepAwakeCount += 1
+        } else {
+            Self.activeKeepAwakeCount = max(0, Self.activeKeepAwakeCount - 1)
+        }
+        #if canImport(UIKit)
+        UIApplication.shared.isIdleTimerDisabled = Self.activeKeepAwakeCount > 0
+        #endif
+    }
 
     init(client: BBClient, capture: SegmentCapture = SegmentCapture(),
          permission: @escaping () async -> Bool = { await AVAudioApplication.requestRecordPermission() }) {
@@ -107,6 +138,8 @@ final class TalkRecorder: ObservableObject {
             let config = VoiceAudioConfig.dictation(echoCancelling: echoCancelling)
             try config.apply(to: session)
             try session.setActive(true)
+            // iOS often exposes Bluetooth HFP (AirPods) in availableInputs only after setActive(true).
+            try? VoiceAudioConfig.preferBluetoothInput(session)
             // Set up again if the mic reads 0 Hz (a voice session's unit not yet let go of it).
             capture.sessionConfig = config
 
@@ -157,6 +190,7 @@ final class TalkRecorder: ObservableObject {
             startedAt = Date()
             silentInput = nil
             phase = .recording
+            setKeepAwake(true)
             if kind == "recording" { LiveItems.recordingStarted(recording.id) }
             _ = try? await client.setRecordingState(recording.id, "recording")
             startHeartbeat(recording.id)
@@ -263,7 +297,7 @@ final class TalkRecorder: ObservableObject {
         // Late segments from the capture's last cut go nowhere.
         handoff = nil
         if phase == .recording || phase == .finishing { _ = stopCapture() }
-        else { heartbeatTask?.cancel() }
+        else { heartbeatTask?.cancel(); setKeepAwake(false) }
         needsRecovery = false
         phase = .idle
         startedAt = nil
@@ -278,6 +312,7 @@ final class TalkRecorder: ObservableObject {
 
     /// Always releases the microphone, including when enqueueing failed.
     private func stopCapture() -> Int {
+        setKeepAwake(false)
         if let stoppedSegments { return stoppedSegments }
         let segments = capture.stop()
         stoppedSegments = segments
@@ -514,6 +549,7 @@ final class SegmentCapture: @unchecked Sendable {
             self.engine.removeTap()
             self.queue.sync { self.lastAudioAt = Date() }
             try? self.audioSession.setActive(true, options: [])
+            try? VoiceAudioConfig.preferBluetoothInput(self.audioSession)
             do { try await self.startEngineRecovering() } catch {
                 if !Task.isCancelled {
                     log.error("capture restart failed: \(error.localizedDescription, privacy: .public)")

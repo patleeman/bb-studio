@@ -22,13 +22,14 @@ struct VoiceAudioConfig: Equatable, Sendable {
         options: [.allowBluetoothHFP, .allowBluetoothA2DP, .bluetoothHighQualityRecording, .defaultToSpeaker, .duckOthers],
         prefersEchoCancelledInput: true)
 
-    /// Talk dictation. HFP is allowed now so a headset or car mic records; it's
-    /// chosen before the engine starts, and a later route change restarts the
-    /// capture engine (SegmentCapture.restart) instead of stalling it.
+    /// Talk dictation. HFP is allowed (and A2DP is omitted) so AirPods or a car
+    /// headset switch to their Bluetooth microphone instead of staying on output-only
+    /// A2DP with the phone's built-in mic. A later route change restarts capture
+    /// (SegmentCapture.restart) instead of stalling it.
     static func dictation(echoCancelling: Bool) -> VoiceAudioConfig {
         VoiceAudioConfig(
             category: .playAndRecord, mode: echoCancelling ? .voiceChat : .default,
-            options: [.allowBluetoothHFP, .allowBluetoothA2DP, .bluetoothHighQualityRecording, .defaultToSpeaker],
+            options: [.allowBluetoothHFP, .bluetoothHighQualityRecording, .defaultToSpeaker],
             prefersEchoCancelledInput: echoCancelling)
     }
 
