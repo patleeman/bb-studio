@@ -112,9 +112,9 @@
       "budget": 19
     },
     "apps/app/src/lib/plugin-navigation-hooks.ts": {
-      "seam": "app-route, pop-out",
-      "intent": "createBbNavigate spreads createForkNavigate(pluginId, latest) (plugin-navigation.fork.ts: experimental_toAppPath, experimental_popOut, experimental_workbench, experimental_renameTab, experimental_closeFixedTab) first into the navigate object it returns, so useBbNavigate and every plugin action context (usePluginActionContextBinder, which thread actions use) carry the fork's methods. One import at the top of the file.",
-      "budget": 2
+      "seam": "app-route, pop-out, thread-switch-perf",
+      "intent": "createBbNavigate spreads createForkNavigate(pluginId, latest) (plugin-navigation.fork.ts: experimental_toAppPath, experimental_popOut, experimental_workbench, experimental_renameTab, experimental_closeFixedTab) first into the navigate object it returns, so useBbNavigate and every plugin action context (usePluginActionContextBinder, which thread actions use) carry the fork's methods. One import at the top of the file. On non-split toThread() cache misses (hidden Bot threads), navigates immediately to /threads/:id while prefetching bootstrap data in parallel instead of blocking route transition on an HTTP round-trip.",
+      "budget": 18
     },
     "apps/app/src/lib/plugin-panel-controller.ts": {
       "seam": "workbench-global-tabs",
