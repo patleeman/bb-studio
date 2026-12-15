@@ -37,9 +37,9 @@ vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 import { filterShortcuts, SHORTCUT_CATALOG, studioShortcutCommands } from "./catalog";
 import { ShortcutsOverlay } from "./ShortcutsOverlay";
 import { MODIFIER_HOLD_DELAY_MS, openShortcutsModal, openThreadPicker, resetShortcutsState, setSidebarShortcutActions, useModifierHeld } from "./state";
-import { executeVimCommand, getVimState, installVimMode, runVimThreadSearch } from "./vim";
+import { executeVimCommand, getVimState, installVimMode, runVimSidebarSearch, runVimThreadSearch } from "./vim";
 import { getVimCommandCompletions } from "./vim-commands";
-import { applySedReplace } from "./vim-editor";
+import { applySedReplace, getVimRegister } from "./vim-editor";
 
 let root: Root;
 let host: HTMLDivElement;
@@ -327,6 +327,123 @@ it("supports :b thread switching, wildmenu completions, Workbench Esc/independen
     wbInput.focus();
     expect(getVimState().mode).toBe("insert");
     expect(getVimState().pane).toBe("workbench");
+  } finally {
+    dispose();
+  }
+});
+
+it("supports Vim #2 (., r, ~, J, %, viw, showcmd), #3 (? search & sidebar /), #4 (Workbench editor Vim & Ctrl+w), and #5 (registers & macros)", async () => {
+  const nav = document.createElement("nav");
+  nav.setAttribute("data-testid", "bot-sidebar");
+  const thr1 = document.createElement("button");
+  thr1.setAttribute("data-sidebar-nav-item", "");
+  thr1.setAttribute("data-thread-id", "thr_alpha");
+  thr1.textContent = "Alpha Project";
+  Object.defineProperty(thr1, "offsetParent", { value: nav });
+  const thr2 = document.createElement("button");
+  thr2.setAttribute("data-sidebar-nav-item", "");
+  thr2.setAttribute("data-thread-id", "thr_beta");
+  thr2.textContent = "Beta Launch";
+  Object.defineProperty(thr2, "offsetParent", { value: nav });
+  nav.append(thr1, thr2);
+
+  const chat = document.createElement("div");
+  chat.setAttribute("data-thread-window", "");
+  const composer = document.createElement("textarea");
+  composer.setAttribute("data-testid", "composer-field");
+  composer.value = "hello (world)\nnext line";
+  chat.appendChild(composer);
+
+  const workbench = document.createElement("div");
+  workbench.setAttribute("data-sidebar-split-container", "");
+  workbench.setAttribute("data-sidebar-split-tab-group", "");
+  const wbEditor = document.createElement("textarea");
+  wbEditor.value = "abc def";
+  workbench.appendChild(wbEditor);
+
+  host.append(nav, chat, workbench);
+
+  const dispose = installVimMode();
+  try {
+    // Enter composer Normal mode
+    composer.focus();
+    composer.setSelectionRange(0, 0);
+    composer.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(getVimState()).toMatchObject({ mode: "normal", inComposer: true });
+
+    // r<char> + . (dot repeat)
+    composer.dispatchEvent(new KeyboardEvent("keydown", { key: "r", bubbles: true }));
+    expect(getVimState().pendingCmd).toBe("r"); // showcmd!
+    composer.dispatchEvent(new KeyboardEvent("keydown", { key: "H", bubbles: true }));
+    expect(composer.value.startsWith("Hello")).toBe(true);
+    composer.setSelectionRange(1, 1);
+    composer.dispatchEvent(new KeyboardEvent("keydown", { key: ".", bubbles: true }));
+    expect(composer.value.startsWith("HHllo")).toBe(true);
+
+    // ~ toggles case
+    composer.setSelectionRange(0, 0);
+    composer.dispatchEvent(new KeyboardEvent("keydown", { key: "~", bubbles: true }));
+    expect(composer.value.startsWith("hHllo")).toBe(true);
+
+    // % jumps to matching paren
+    composer.setSelectionRange(6, 6); // at '('
+    composer.dispatchEvent(new KeyboardEvent("keydown", { key: "%", bubbles: true }));
+    expect(composer.selectionStart).toBe(12); // at ')'
+
+    // J joins lines
+    composer.setSelectionRange(0, 0);
+    composer.dispatchEvent(new KeyboardEvent("keydown", { key: "J", bubbles: true }));
+    expect(composer.value).toBe("hHllo (world) next line");
+
+    // Visual text object: viw selects word under cursor
+    composer.setSelectionRange(1, 1);
+    composer.dispatchEvent(new KeyboardEvent("keydown", { key: "v", bubbles: true }));
+    composer.dispatchEvent(new KeyboardEvent("keydown", { key: "i", bubbles: true }));
+    composer.dispatchEvent(new KeyboardEvent("keydown", { key: "w", bubbles: true }));
+    expect(composer.value.slice(composer.selectionStart ?? 0, composer.selectionEnd ?? 0)).toBe("hHllo");
+    composer.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+
+    // Named register: "ayw yanks word into register "a
+    composer.setSelectionRange(0, 0);
+    composer.dispatchEvent(new KeyboardEvent("keydown", { key: '"', bubbles: true }));
+    expect(getVimState().pendingCmd).toBe('"');
+    composer.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true }));
+    composer.dispatchEvent(new KeyboardEvent("keydown", { key: "y", bubbles: true }));
+    composer.dispatchEvent(new KeyboardEvent("keydown", { key: "w", bubbles: true }));
+    expect(getVimRegister("a")).toBe("hHllo ");
+
+    // Macro recording & replay: qa -> x -> q -> @a
+    composer.setSelectionRange(0, 0);
+    composer.dispatchEvent(new KeyboardEvent("keydown", { key: "q", bubbles: true }));
+    composer.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true }));
+    expect(getVimState().recordingMacro).toBe("a");
+    composer.dispatchEvent(new KeyboardEvent("keydown", { key: "x", bubbles: true }));
+    composer.dispatchEvent(new KeyboardEvent("keydown", { key: "q", bubbles: true }));
+    expect(getVimState().recordingMacro).toBeNull();
+    const afterFirst = composer.value;
+    composer.dispatchEvent(new KeyboardEvent("keydown", { key: "@", bubbles: true }));
+    composer.dispatchEvent(new KeyboardEvent("keydown", { key: "a", bubbles: true }));
+    expect(composer.value).toBe(afterFirst.slice(1));
+
+    // Sidebar / search focuses matching thread
+    runVimSidebarSearch("beta", 1);
+    expect(document.activeElement).toBe(thr2);
+
+    // Workbench multi-line editor Vim: Esc -> Workbench Editor Normal -> x deletes char -> Esc -> Workbench Pane Normal
+    wbEditor.focus();
+    wbEditor.setSelectionRange(0, 0);
+    wbEditor.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(getVimState()).toMatchObject({ mode: "normal", pane: "workbench", inComposer: true });
+    wbEditor.dispatchEvent(new KeyboardEvent("keydown", { key: "x", bubbles: true }));
+    expect(wbEditor.value).toBe("bc def");
+    wbEditor.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(getVimState()).toMatchObject({ mode: "normal", pane: "workbench", inComposer: false });
+
+    // Ctrl+w > widens Workbench pane
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "w", ctrlKey: true, bubbles: true }));
+    expect(getVimState().pendingCmd).toBe("^W");
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: ">", bubbles: true }));
+    expect(workbench.style.width).toMatch(/^\d+px$/);
   } finally {
     dispose();
   }

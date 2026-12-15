@@ -14,6 +14,7 @@ import {
   getVimCommandHistory,
   installVimMode,
   pickVimQuickEmoji,
+  runVimSidebarSearch,
   runVimThreadSearch,
   setVimDisableHandler,
   setVimSettingsBridge,
@@ -280,7 +281,17 @@ function ThreadQuickPickModal({ picker }: { picker: ThreadPickerState }) {
   );
 }
 
-function VimCommandBar({ mode, initial }: { mode: "command" | "search"; initial: string }) {
+function VimCommandBar({
+  mode,
+  initial,
+  searchDirection = 1,
+  searchScope = "chat",
+}: {
+  mode: "command" | "search";
+  initial: string;
+  searchDirection?: 1 | -1;
+  searchScope?: "chat" | "sidebar";
+}) {
   const [value, setValue] = useState(initial);
   const [historyIdx, setHistoryIdx] = useState<number | null>(null);
   const [selectedCompletion, setSelectedCompletion] = useState<number>(-1);
@@ -343,8 +354,10 @@ function VimCommandBar({ mode, initial }: { mode: "command" | "search"; initial:
         } else {
           executeVimCommand(value);
         }
+      } else if (searchScope === "sidebar") {
+        runVimSidebarSearch(value, searchDirection);
       } else {
-        runVimThreadSearch(value, 1);
+        runVimThreadSearch(value, searchDirection, true);
       }
       return;
     }
@@ -412,7 +425,7 @@ function VimCommandBar({ mode, initial }: { mode: "command" | "search"; initial:
       ) : null}
       <div className="flex items-center gap-1.5 px-3 py-1.5">
         <span className="select-none font-semibold text-muted-foreground">
-          {mode === "command" ? ":" : "/"}
+          {mode === "command" ? ":" : searchDirection < 0 ? "?" : "/"}
         </span>
         <input
           ref={inputRef}
@@ -420,8 +433,16 @@ function VimCommandBar({ mode, initial }: { mode: "command" | "search"; initial:
           value={value}
           onChange={(e) => { setValue(e.target.value); setSelectedCompletion(-1); }}
           onKeyDown={onKeyDown}
-          placeholder={mode === "command" ? "b <thread>, bot <name>, theme <name>, set <opt>, s/old/new/g, w, q… (Tab completes)" : "Search in thread…"}
-          aria-label={mode === "command" ? "Vim command line" : "Search in thread"}
+          placeholder={
+            mode === "command"
+              ? "b <thread>, bot <name>, theme <name>, set <opt>, s/old/new/g, only, res, reg… (Tab completes)"
+              : searchScope === "sidebar"
+                ? "Filter sidebar threads…"
+                : searchDirection < 0
+                  ? "Search backward in thread…"
+                  : "Search in thread…"
+          }
+          aria-label={mode === "command" ? "Vim command line" : searchScope === "sidebar" ? "Filter sidebar threads" : "Search in thread"}
           className="w-full bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground/60"
         />
         {mode === "command" ? (
@@ -436,7 +457,14 @@ function VimStatusPill() {
   const vim = useVimState();
   if (!vim.enabled) return null;
   if (vim.mode === "command" || vim.mode === "search") {
-    return <VimCommandBar mode={vim.mode} initial={vim.promptPrefix} />;
+    return (
+      <VimCommandBar
+        mode={vim.mode}
+        initial={vim.promptPrefix}
+        searchDirection={vim.searchDirection}
+        searchScope={vim.searchScope}
+      />
+    );
   }
   const modeLabel =
     vim.mode === "insert" ? "INSERT"
@@ -482,8 +510,24 @@ function VimStatusPill() {
         <span className={modeTone}>{modeLabel}</span>
         <span className="text-muted-foreground/60">·</span>
         <span className="uppercase text-muted-foreground">
-          {vim.inComposer ? "COMPOSER" : vim.pane}
+          {vim.inComposer ? (vim.pane === "workbench" ? "WB EDITOR" : "COMPOSER") : vim.pane}
         </span>
+        {vim.recordingMacro ? (
+          <>
+            <span className="text-muted-foreground/60">·</span>
+            <span data-testid="vim-recording" className="normal-case text-rose-400">
+              recording @{vim.recordingMacro}
+            </span>
+          </>
+        ) : null}
+        {vim.pendingCmd ? (
+          <>
+            <span className="text-muted-foreground/60">·</span>
+            <span data-testid="vim-showcmd" className="normal-case text-amber-400">
+              {vim.pendingCmd}
+            </span>
+          </>
+        ) : null}
         {vim.statusMessage ? (
           <>
             <span className="text-muted-foreground/60">·</span>

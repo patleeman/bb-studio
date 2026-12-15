@@ -1,11 +1,12 @@
-// Full-featured Vim Normal + Visual (v / V) editing engine for BB Studio's composer
-// (supports both <textarea> and contenteditable / ProseMirror / TipTap editors).
+// Full-featured Vim Normal + Visual (v / V) editing engine for BB Studio's editors
+// (supports both <textarea> and contenteditable / ProseMirror / CodeMirror editors).
 //
 // Features:
 // - Numeric counts (3j, 2w, 4dd, 3x, 5l)
-// - Motions: h/j/k/l, w/b/e, 0/^/$, gg/G, f/t/F/T<char> + ; repeat
-// - Text objects: ciw/diw/yiw, caw/daw/yaw, ci"/di"/yi", ci'/ci`/ci(/ci[/ci{ (inner & around)
-// - Operators: x, dd, dw, D, cc, cw, C, yy, yw, p, u
+// - Motions: h/j/k/l, w/b/e, 0/^/$, gg/G, %, {/}, f/t/F/T<char> + ; repeat
+// - Text objects (Normal & Visual): ciw/diw/yiw/viw, caw/daw/yaw/vaw, ci"/vi"/ci'/ci`/ci(/ci[/ci{
+// - Operators: x, X, r<ch>, ~, J, s, S, dd, dw, D, cc, cw, C, yy, yw, p, P, u, . (dot repeat)
+// - Named registers ("a.."z, "A.."Z append, "+ clipboard, "0 yank)
 // - Visual (v) & Visual-Line (V): y, d/x, c, q/> (quote), ` (code), * (bold), e (quick emoji)
 // - sed-style :s/old/new/g, :%s/old/new/g, :'<,'>s/old/new/g replacement
 
@@ -20,24 +21,91 @@ export interface EditorVimResult {
   triggerEmoji?: boolean;
 }
 
+type LastEditAction =
+  | { type: "x" | "X" | "~" | "J" | "dd" | "dw" | "D" | "p" | "P"; count: number; reg?: string | null }
+  | { type: "r"; count: number; ch: string }
+  | { type: "textobj"; op: "d" | "c"; scope: "i" | "a"; obj: string };
+
 let yankRegister = "";
+const namedRegisters = new Map<string, string>();
+let pendingRegisterSelect = false;
+let activeRegister: string | null = null;
 let pendingOp: "d" | "c" | "y" | "g" | null = null;
 let pendingTextObj: { op: "d" | "c" | "y"; scope: "i" | "a" } | null = null;
+let pendingVisualTextObj: "i" | "a" | null = null;
 let pendingFind: "f" | "t" | "F" | "T" | null = null;
+let pendingReplace = false;
 let lastFind: { kind: "f" | "t" | "F" | "T"; ch: string } | null = null;
+let lastEdit: LastEditAction | null = null;
 let countDigits = "";
 let pendingAt = 0;
 
 export function resetEditorVimPending(): void {
+  pendingRegisterSelect = false;
+  activeRegister = null;
   pendingOp = null;
   pendingTextObj = null;
+  pendingVisualTextObj = null;
   pendingFind = null;
+  pendingReplace = false;
   countDigits = "";
   pendingAt = 0;
 }
 
+export function getEditorVimPendingDisplay(): string {
+  const regPart = pendingRegisterSelect ? '"' : activeRegister ? `"${activeRegister}` : "";
+  const opPart = pendingReplace
+    ? "r"
+    : pendingFind
+      ? pendingFind
+      : pendingTextObj
+        ? `${pendingTextObj.op}${pendingTextObj.scope}`
+        : pendingVisualTextObj
+          ? pendingVisualTextObj
+          : pendingOp ?? "";
+  return `${regPart}${countDigits}${opPart}`;
+}
+
 export function getYankRegister(): string {
   return yankRegister;
+}
+
+export function getVimRegister(name?: string): string {
+  if (!name || name === '"') return yankRegister;
+  return namedRegisters.get(name.toLowerCase()) ?? "";
+}
+
+export function listVimRegisters(): Array<{ name: string; value: string }> {
+  const out: Array<{ name: string; value: string }> = [];
+  if (yankRegister) out.push({ name: '"', value: yankRegister });
+  for (const [k, v] of namedRegisters.entries()) {
+    if (v) out.push({ name: k, value: v });
+  }
+  return out;
+}
+
+function writeRegister(value: string, isYank = false): void {
+  yankRegister = value;
+  if (isYank) namedRegisters.set("0", value);
+  const reg = activeRegister;
+  activeRegister = null;
+  if (reg && /^[a-z]$/.test(reg)) {
+    namedRegisters.set(reg, value);
+  } else if (reg && /^[A-Z]$/.test(reg)) {
+    const lower = reg.toLowerCase();
+    namedRegisters.set(lower, (namedRegisters.get(lower) ?? "") + value);
+  }
+  if (isYank || reg === "+") {
+    void navigator.clipboard?.writeText(value).catch(() => {});
+  }
+}
+
+function readRegister(): string {
+  const reg = activeRegister;
+  activeRegister = null;
+  if (!reg || reg === '"') return yankRegister;
+  if (reg === "+") return yankRegister;
+  return namedRegisters.get(reg.toLowerCase()) ?? "";
 }
 
 function takeCount(): number {
@@ -240,6 +308,184 @@ function wrapCode(text: string): string {
   return `\`${text}\``;
 }
 
+const BRACKET_PAIRS: Record<string, { match: string; dir: 1 | -1 }> = {
+  "(": { match: ")", dir: 1 },
+  "[": { match: "]", dir: 1 },
+  "{": { match: "}", dir: 1 },
+  ")": { match: "(", dir: -1 },
+  "]": { match: "[", dir: -1 },
+  "}": { match: "{", dir: -1 },
+};
+
+function findMatchingBracket(text: string, pos: number): number | null {
+  const { end: lineEnd } = lineBounds(text, pos);
+  let idx = pos;
+  if (!BRACKET_PAIRS[text[idx] ?? ""]) {
+    // Vim `%` scans forward on current line to find the next bracket
+    let found = -1;
+    for (let i = pos; i < lineEnd; i++) {
+      if (BRACKET_PAIRS[text[i] ?? ""]) { found = i; break; }
+    }
+    if (found === -1) return null;
+    idx = found;
+  }
+  const openCh = text[idx]!;
+  const info = BRACKET_PAIRS[openCh]!;
+  let depth = 0;
+  for (let i = idx; i >= 0 && i < text.length; i += info.dir) {
+    const c = text[i]!;
+    if (c === openCh) depth++;
+    else if (c === info.match) {
+      depth--;
+      if (depth === 0) return i;
+    }
+  }
+  return null;
+}
+
+function jumpParagraph(text: string, pos: number, dir: -1 | 1, count = 1): number {
+  let cur = pos;
+  for (let step = 0; step < count; step++) {
+    if (dir === 1) {
+      let i = lineBounds(text, cur).end;
+      while (i < text.length) {
+        const nextStart = i + 1;
+        const b = lineBounds(text, nextStart);
+        if (text.slice(b.start, b.end).trim() === "") {
+          cur = b.start;
+          break;
+        }
+        i = b.end;
+      }
+      if (i >= text.length) cur = text.length;
+    } else {
+      let start = lineBounds(text, cur).start;
+      let moved = false;
+      while (start > 0) {
+        const b = lineBounds(text, start - 1);
+        if (text.slice(b.start, b.end).trim() === "") {
+          cur = b.start;
+          moved = true;
+          break;
+        }
+        start = b.start;
+      }
+      if (!moved) cur = 0;
+    }
+  }
+  return cur;
+}
+
+function toggleCaseChar(ch: string): string {
+  const upper = ch.toUpperCase();
+  const lower = ch.toLowerCase();
+  return ch === upper ? lower : upper;
+}
+
+function joinLinesAt(el: HTMLTextAreaElement | HTMLInputElement, count: number): void {
+  let text = el.value;
+  let pos = el.selectionStart ?? 0;
+  for (let i = 0; i < count; i++) {
+    const { end } = lineBounds(text, pos);
+    if (end >= text.length) break;
+    const rest = text.slice(end + 1);
+    const trimmed = rest.replace(/^[ \t]+/, "");
+    const sep = end > 0 && text[end - 1] !== " " && trimmed.length > 0 ? " " : "";
+    text = text.slice(0, end) + sep + trimmed;
+    pos = end;
+  }
+  setNativeValue(el, text, pos);
+}
+
+function replayLastEditTextarea(el: HTMLTextAreaElement | HTMLInputElement, overrideCount: number | null): EditorVimResult {
+  if (!lastEdit) return { handled: true };
+  const text = el.value;
+  const selStart = el.selectionStart ?? 0;
+  const count = overrideCount ?? ("count" in lastEdit ? lastEdit.count : 1);
+
+  switch (lastEdit.type) {
+    case "x": {
+      if (selStart < text.length) {
+        const end = Math.min(text.length, selStart + count);
+        writeRegister(text.slice(selStart, end));
+        setNativeValue(el, text.slice(0, selStart) + text.slice(end), selStart);
+      }
+      return { handled: true };
+    }
+    case "X": {
+      if (selStart > 0) {
+        const start = Math.max(0, selStart - count);
+        writeRegister(text.slice(start, selStart));
+        setNativeValue(el, text.slice(0, start) + text.slice(selStart), start);
+      }
+      return { handled: true };
+    }
+    case "r": {
+      if (selStart < text.length) {
+        const end = Math.min(text.length, selStart + count);
+        const rep = lastEdit.ch.repeat(end - selStart);
+        setNativeValue(el, text.slice(0, selStart) + rep + text.slice(end), Math.min(end - 1, text.length - 1));
+      }
+      return { handled: true };
+    }
+    case "~": {
+      if (selStart < text.length) {
+        const end = Math.min(text.length, selStart + count);
+        let toggled = "";
+        for (let i = selStart; i < end; i++) toggled += toggleCaseChar(text[i]!);
+        setNativeValue(el, text.slice(0, selStart) + toggled + text.slice(end), Math.min(text.length, end));
+      }
+      return { handled: true };
+    }
+    case "J": {
+      joinLinesAt(el, count);
+      return { handled: true };
+    }
+    case "dd": {
+      const first = lineBounds(text, selStart);
+      let end = first.end;
+      for (let i = 1; i < count && end < text.length; i++) end = lineBounds(text, end + 1).end;
+      const cutEnd = end < text.length ? end + 1 : end;
+      const cutStart = end === text.length && first.start > 0 ? first.start - 1 : first.start;
+      writeRegister(text.slice(first.start, end));
+      setNativeValue(el, text.slice(0, cutStart) + text.slice(cutEnd), cutStart);
+      return { handled: true };
+    }
+    case "dw": {
+      let end = selStart;
+      for (let i = 0; i < count; i++) end = nextWordStart(text, end);
+      writeRegister(text.slice(selStart, end));
+      setNativeValue(el, text.slice(0, selStart) + text.slice(end), selStart);
+      return { handled: true };
+    }
+    case "D": {
+      const { end } = lineBounds(text, selStart);
+      writeRegister(text.slice(selStart, end));
+      setNativeValue(el, text.slice(0, selStart) + text.slice(end), selStart);
+      return { handled: true };
+    }
+    case "p":
+    case "P": {
+      const content = lastEdit.reg ? getVimRegister(lastEdit.reg) : yankRegister;
+      if (content) {
+        const pasted = content.repeat(count);
+        const at = lastEdit.type === "p" ? Math.min(text.length, selStart + 1) : selStart;
+        setNativeValue(el, text.slice(0, at) + pasted + text.slice(at), at + pasted.length);
+      }
+      return { handled: true };
+    }
+    case "textobj": {
+      const range = resolveTextObjectRange(text, selStart, lastEdit.scope, lastEdit.obj);
+      if (range) {
+        writeRegister(text.slice(range.start, range.end));
+        setNativeValue(el, text.slice(0, range.start) + text.slice(range.end), range.start);
+        return { handled: true, nextMode: lastEdit.op === "c" ? "insert" : "normal" };
+      }
+      return { handled: true };
+    }
+  }
+}
+
 // ---------------------------------------------------------------------------
 // Textarea / Input Vim handler
 // ---------------------------------------------------------------------------
@@ -256,8 +502,43 @@ function handleTextareaVim(
   const pos = el.selectionDirection === "backward" ? selStart : selEnd;
   const anchor = el.selectionDirection === "backward" ? selEnd : selStart;
   const now = Date.now();
-  if ((pendingOp || pendingTextObj || pendingFind || countDigits) && now - pendingAt > 1200) {
+  if ((pendingRegisterSelect || pendingOp || pendingTextObj || pendingVisualTextObj || pendingFind || pendingReplace || countDigits) && now - pendingAt > 1500) {
     resetEditorVimPending();
+  }
+
+  // --- Pending register selection ("a.."z, "A.."Z, "+, "0, "") ---
+  if (pendingRegisterSelect) {
+    pendingRegisterSelect = false;
+    if (/^[a-zA-Z0"+]$/.test(key)) {
+      activeRegister = key;
+      pendingAt = now;
+    }
+    return { handled: true };
+  }
+
+  // --- Pending single-char replace (r<char>) ---
+  if (pendingReplace) {
+    pendingReplace = false;
+    const count = takeCount();
+    if (key.length === 1 && selStart < text.length) {
+      const end = Math.min(text.length, selStart + count);
+      const rep = key.repeat(end - selStart);
+      lastEdit = { type: "r", count, ch: key };
+      setNativeValue(el, text.slice(0, selStart) + rep + text.slice(end), Math.min(end - 1, text.length - 1));
+    }
+    return { handled: true };
+  }
+
+  // --- Pending Visual text object (viw, va", vi(, etc.) ---
+  if (pendingVisualTextObj) {
+    const scope = pendingVisualTextObj;
+    pendingVisualTextObj = null;
+    countDigits = "";
+    const range = resolveTextObjectRange(text, selStart, scope, key);
+    if (range) {
+      el.setSelectionRange(range.start, range.end, "forward");
+    }
+    return { handled: true };
   }
 
   // --- Pending f/t/F/T character ---
@@ -285,9 +566,9 @@ function handleTextareaVim(
     countDigits = "";
     const range = resolveTextObjectRange(text, selStart, scope, key);
     if (range) {
-      yankRegister = text.slice(range.start, range.end);
-      void navigator.clipboard?.writeText(yankRegister).catch(() => {});
+      writeRegister(text.slice(range.start, range.end), op === "y");
       if (op === "y") return { handled: true };
+      lastEdit = { type: "textobj", op, scope, obj: key };
       setNativeValue(el, text.slice(0, range.start) + text.slice(range.end), range.start);
       return { handled: true, nextMode: op === "c" ? "insert" : "normal" };
     }
@@ -317,25 +598,32 @@ function handleTextareaVim(
       }
       const cutEnd = end < text.length ? end + 1 : end;
       const cutStart = end === text.length && first.start > 0 ? first.start - 1 : first.start;
-      yankRegister = text.slice(first.start, end);
-      void navigator.clipboard?.writeText(yankRegister).catch(() => {});
+      writeRegister(text.slice(first.start, end), op === "y");
       if (op === "y") return { handled: true };
       if (op === "c") {
         setNativeValue(el, text.slice(0, first.start) + text.slice(end), first.start);
         return { handled: true, nextMode: "insert" };
       }
+      lastEdit = { type: "dd", count };
       setNativeValue(el, text.slice(0, cutStart) + text.slice(cutEnd), cutStart);
       return { handled: true };
     }
     if ((op === "d" || op === "c" || op === "y") && key === "w") {
       let end = selStart;
       for (let i = 0; i < count; i++) end = nextWordStart(text, end);
-      yankRegister = text.slice(selStart, end);
-      void navigator.clipboard?.writeText(yankRegister).catch(() => {});
+      writeRegister(text.slice(selStart, end), op === "y");
       if (op === "y") return { handled: true };
+      if (op === "d") lastEdit = { type: "dw", count };
       setNativeValue(el, text.slice(0, selStart) + text.slice(end), selStart);
       return { handled: true, nextMode: op === "c" ? "insert" : "normal" };
     }
+    return { handled: true };
+  }
+
+  // --- Register prefix (") ---
+  if (key === '"') {
+    pendingRegisterSelect = true;
+    pendingAt = now;
     return { handled: true };
   }
 
@@ -353,24 +641,33 @@ function handleTextareaVim(
     const selected = text.slice(a, b);
 
     if (key === "y") {
-      yankRegister = selected;
-      void navigator.clipboard?.writeText(selected).catch(() => {});
+      writeRegister(selected, true);
       el.setSelectionRange(a, a);
       countDigits = "";
       return { handled: true, nextMode: "normal" };
     }
     if (key === "d" || key === "x") {
-      yankRegister = selected;
-      void navigator.clipboard?.writeText(selected).catch(() => {});
+      writeRegister(selected);
       setNativeValue(el, text.slice(0, a) + text.slice(b), a);
       countDigits = "";
       return { handled: true, nextMode: "normal" };
     }
     if (key === "c") {
-      yankRegister = selected;
+      writeRegister(selected);
       setNativeValue(el, text.slice(0, a) + text.slice(b), a);
       countDigits = "";
       return { handled: true, nextMode: "insert" };
+    }
+    if (key === "~") {
+      const toggled = Array.from(selected).map(toggleCaseChar).join("");
+      setNativeValue(el, text.slice(0, a) + toggled + text.slice(b), a);
+      countDigits = "";
+      return { handled: true, nextMode: "normal" };
+    }
+    if (submode === "visual" && (key === "i" || key === "a")) {
+      pendingVisualTextObj = key;
+      pendingAt = now;
+      return { handled: true };
     }
     if (key === "q" || key === ">") {
       const quoted = quoteText(selected);
@@ -411,6 +708,9 @@ function handleTextareaVim(
     else if (key === "j" || key === "ArrowDown") nextPos = moveVerticalTextarea(text, pos, 1, count).pos;
     else if (key === "k" || key === "ArrowUp") nextPos = moveVerticalTextarea(text, pos, -1, count).pos;
     else if (key === "G") nextPos = text.length;
+    else if (key === "%") nextPos = findMatchingBracket(text, pos);
+    else if (key === "{") nextPos = jumpParagraph(text, pos, -1, count);
+    else if (key === "}") nextPos = jumpParagraph(text, pos, 1, count);
 
     if (nextPos !== null) {
       if (submode === "visual-line") {
@@ -485,35 +785,94 @@ function handleTextareaVim(
     return { handled: true };
   }
 
+  // Dot repeat (.)
+  if (key === ".") {
+    const override = countDigits ? takeCount() : null;
+    return replayLastEditTextarea(el, override);
+  }
+
   // Operators
+  if (key === "r") {
+    pendingReplace = true;
+    pendingAt = now;
+    return { handled: true };
+  }
+  if (key === "~") {
+    const count = takeCount();
+    if (selStart < text.length) {
+      const end = Math.min(text.length, selStart + count);
+      let toggled = "";
+      for (let i = selStart; i < end; i++) toggled += toggleCaseChar(text[i]!);
+      lastEdit = { type: "~", count };
+      setNativeValue(el, text.slice(0, selStart) + toggled + text.slice(end), Math.min(text.length, end));
+    }
+    return { handled: true };
+  }
+  if (key === "J") {
+    const count = takeCount();
+    lastEdit = { type: "J", count };
+    joinLinesAt(el, count);
+    return { handled: true };
+  }
   if (key === "x") {
     const count = takeCount();
     if (selStart < text.length) {
       const end = Math.min(text.length, selStart + count);
-      yankRegister = text.slice(selStart, end);
+      writeRegister(text.slice(selStart, end));
+      lastEdit = { type: "x", count };
       setNativeValue(el, text.slice(0, selStart) + text.slice(end), selStart);
     }
     return { handled: true };
   }
+  if (key === "X") {
+    const count = takeCount();
+    if (selStart > 0) {
+      const start = Math.max(0, selStart - count);
+      writeRegister(text.slice(start, selStart));
+      lastEdit = { type: "X", count };
+      setNativeValue(el, text.slice(0, start) + text.slice(selStart), start);
+    }
+    return { handled: true };
+  }
+  if (key === "s") {
+    const count = takeCount();
+    if (selStart < text.length) {
+      const end = Math.min(text.length, selStart + count);
+      writeRegister(text.slice(selStart, end));
+      setNativeValue(el, text.slice(0, selStart) + text.slice(end), selStart);
+    }
+    return { handled: true, nextMode: "insert" };
+  }
+  if (key === "S") {
+    countDigits = "";
+    const { start, end } = lineBounds(text, selStart);
+    writeRegister(text.slice(start, end));
+    setNativeValue(el, text.slice(0, start) + text.slice(end), start);
+    return { handled: true, nextMode: "insert" };
+  }
   if (key === "D") {
     countDigits = "";
     const { end } = lineBounds(text, selStart);
-    yankRegister = text.slice(selStart, end);
+    writeRegister(text.slice(selStart, end));
+    lastEdit = { type: "D", count: 1 };
     setNativeValue(el, text.slice(0, selStart) + text.slice(end), selStart);
     return { handled: true };
   }
   if (key === "C") {
     countDigits = "";
     const { end } = lineBounds(text, selStart);
-    yankRegister = text.slice(selStart, end);
+    writeRegister(text.slice(selStart, end));
     setNativeValue(el, text.slice(0, selStart) + text.slice(end), selStart);
     return { handled: true, nextMode: "insert" };
   }
-  if (key === "p") {
+  if (key === "p" || key === "P") {
     const count = takeCount();
-    if (yankRegister) {
-      const pasted = yankRegister.repeat(count);
-      const at = Math.min(text.length, selStart + 1);
+    const regName = activeRegister;
+    const content = readRegister();
+    if (content) {
+      const pasted = content.repeat(count);
+      const at = key === "p" ? Math.min(text.length, selStart + 1) : selStart;
+      lastEdit = { type: key, count, reg: regName };
       setNativeValue(el, text.slice(0, at) + pasted + text.slice(at), at + pasted.length);
     }
     return { handled: true };
@@ -568,6 +927,21 @@ function handleTextareaVim(
     el.setSelectionRange(text.length, text.length);
     return { handled: true };
   }
+  if (key === "%") {
+    const match = findMatchingBracket(text, selStart);
+    if (match !== null) el.setSelectionRange(match, match);
+    return { handled: true };
+  }
+  if (key === "{") {
+    const target = jumpParagraph(text, selStart, -1, count);
+    el.setSelectionRange(target, target);
+    return { handled: true };
+  }
+  if (key === "}") {
+    const target = jumpParagraph(text, selStart, 1, count);
+    el.setSelectionRange(target, target);
+    return { handled: true };
+  }
   if (key === "j" || key === "ArrowDown") {
     const moved = moveVerticalTextarea(text, selStart, 1, count);
     el.setSelectionRange(moved.pos, moved.pos);
@@ -601,7 +975,28 @@ function handleContentEditableVim(
   const key = event.key;
   const alter: "move" | "extend" = submode === "normal" ? "move" : "extend";
   const now = Date.now();
-  if ((pendingOp || pendingTextObj || countDigits) && now - pendingAt > 1200) resetEditorVimPending();
+  if ((pendingRegisterSelect || pendingOp || pendingTextObj || pendingReplace || countDigits) && now - pendingAt > 1500) {
+    resetEditorVimPending();
+  }
+
+  if (pendingRegisterSelect) {
+    pendingRegisterSelect = false;
+    if (/^[a-zA-Z0"+]$/.test(key)) {
+      activeRegister = key;
+      pendingAt = now;
+    }
+    return { handled: true };
+  }
+
+  if (pendingReplace) {
+    pendingReplace = false;
+    const count = takeCount();
+    if (key.length === 1) {
+      for (let i = 0; i < count; i++) sel.modify("extend", "forward", "character");
+      document.execCommand("insertText", false, key.repeat(count));
+    }
+    return { handled: true };
+  }
 
   if (pendingTextObj) {
     const { op } = pendingTextObj;
@@ -610,8 +1005,7 @@ function handleContentEditableVim(
     if (key === "w") {
       sel.modify("move", "backward", "word");
       sel.modify("extend", "forward", "word");
-      yankRegister = sel.toString();
-      void navigator.clipboard?.writeText(yankRegister).catch(() => {});
+      writeRegister(sel.toString(), op === "y");
       if (op === "y") { sel.collapseToStart(); return { handled: true }; }
       document.execCommand("delete");
       return { handled: true, nextMode: op === "c" ? "insert" : "normal" };
@@ -636,20 +1030,24 @@ function handleContentEditableVim(
     if ((op === "d" && key === "d") || (op === "c" && key === "c") || (op === "y" && key === "y")) {
       sel.modify("move", "backward", "lineboundary");
       for (let i = 0; i < count; i++) sel.modify("extend", "forward", "lineboundary");
-      yankRegister = sel.toString();
-      void navigator.clipboard?.writeText(yankRegister).catch(() => {});
+      writeRegister(sel.toString(), op === "y");
       if (op === "y") { sel.collapseToStart(); return { handled: true }; }
       document.execCommand("delete");
       return { handled: true, nextMode: op === "c" ? "insert" : "normal" };
     }
     if ((op === "d" || op === "c" || op === "y") && key === "w") {
       for (let i = 0; i < count; i++) sel.modify("extend", "forward", "word");
-      yankRegister = sel.toString();
-      void navigator.clipboard?.writeText(yankRegister).catch(() => {});
+      writeRegister(sel.toString(), op === "y");
       if (op === "y") { sel.collapseToStart(); return { handled: true }; }
       document.execCommand("delete");
       return { handled: true, nextMode: op === "c" ? "insert" : "normal" };
     }
+    return { handled: true };
+  }
+
+  if (key === '"') {
+    pendingRegisterSelect = true;
+    pendingAt = now;
     return { handled: true };
   }
 
@@ -662,21 +1060,23 @@ function handleContentEditableVim(
   if (submode === "visual" || submode === "visual-line") {
     const selected = sel.toString();
     if (key === "y") {
-      yankRegister = selected;
-      void navigator.clipboard?.writeText(selected).catch(() => {});
+      writeRegister(selected, true);
       sel.collapseToStart();
       return { handled: true, nextMode: "normal" };
     }
     if (key === "d" || key === "x") {
-      yankRegister = selected;
-      void navigator.clipboard?.writeText(selected).catch(() => {});
+      writeRegister(selected);
       document.execCommand("delete");
       return { handled: true, nextMode: "normal" };
     }
     if (key === "c") {
-      yankRegister = selected;
+      writeRegister(selected);
       document.execCommand("delete");
       return { handled: true, nextMode: "insert" };
+    }
+    if (key === "~") {
+      document.execCommand("insertText", false, Array.from(selected).map(toggleCaseChar).join(""));
+      return { handled: true, nextMode: "normal" };
     }
     if (key === "q" || key === ">") {
       document.execCommand("insertText", false, quoteText(selected));
@@ -705,17 +1105,36 @@ function handleContentEditableVim(
       sel.modify("extend", "forward", "lineboundary");
       return { handled: true, nextMode: "visual-line" };
     }
-    if (key === "x") {
+    if (key === "r") {
+      pendingReplace = true;
+      pendingAt = now;
+      return { handled: true };
+    }
+    if (key === "~") {
       const count = takeCount();
       for (let i = 0; i < count; i++) sel.modify("extend", "forward", "character");
-      yankRegister = sel.toString();
+      const s = sel.toString();
+      if (s) document.execCommand("insertText", false, Array.from(s).map(toggleCaseChar).join(""));
+      return { handled: true };
+    }
+    if (key === "x" || key === "X") {
+      const count = takeCount();
+      for (let i = 0; i < count; i++) sel.modify("extend", key === "x" ? "forward" : "backward", "character");
+      writeRegister(sel.toString());
       document.execCommand("delete");
       return { handled: true };
+    }
+    if (key === "s") {
+      const count = takeCount();
+      for (let i = 0; i < count; i++) sel.modify("extend", "forward", "character");
+      writeRegister(sel.toString());
+      document.execCommand("delete");
+      return { handled: true, nextMode: "insert" };
     }
     if (key === "D" || key === "C") {
       countDigits = "";
       sel.modify("extend", "forward", "lineboundary");
-      yankRegister = sel.toString();
+      writeRegister(sel.toString());
       document.execCommand("delete");
       return { handled: true, nextMode: key === "C" ? "insert" : "normal" };
     }
@@ -724,9 +1143,10 @@ function handleContentEditableVim(
       document.execCommand("undo");
       return { handled: true };
     }
-    if (key === "p" && yankRegister) {
+    if (key === "p" || key === "P") {
       const count = takeCount();
-      document.execCommand("insertText", false, yankRegister.repeat(count));
+      const content = readRegister();
+      if (content) document.execCommand("insertText", false, content.repeat(count));
       return { handled: true };
     }
     if (key === "d" || key === "c" || key === "y" || key === "g") {
