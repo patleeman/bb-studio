@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, renderHook, screen } from "@testing-library/react";
 import { Provider as JotaiProvider, createStore } from "jotai";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -18,13 +18,27 @@ import {
 import { makePluginRegistrationSet } from "@/test/fixtures/plugins";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { CORE_THREAD_CONTEXT_ITEMS } from "@/lib/core-thread-context";
-import { studioCoreCardEntries } from "./threadContextCardCore.fork";
+import { useForkVisibleContextCardEntries } from "./threadContextCardCore.fork";
 
 function PluginSection({ threadId }: ExperimentalThreadContextCardProps) {
   return (
     <SurfaceInfoSection label="Deploys">
       <p>Deploys for {threadId}</p>
     </SurfaceInfoSection>
+  );
+}
+
+function hideChildThreads() {
+  setPluginSlotRegistrations(
+    "studio",
+    makePluginRegistrationSet({
+      hiddenHostEntries: [
+        {
+          id: "context-card",
+          contextCard: ["childThreads"],
+        },
+      ],
+    }),
   );
 }
 
@@ -61,26 +75,31 @@ function renderPane(paneWidth: number) {
 afterEach(() => {
   cleanup();
   removePluginSlotRegistrations("first");
+  removePluginSlotRegistrations("studio");
   vi.restoreAllMocks();
 });
 
 describe("Studio's thread context card entries", () => {
-  it("drop core's Child threads section and keep the parent row", () => {
-    expect(CORE_THREAD_CONTEXT_ITEMS.map((item) => item.id)).toEqual([
-      "parent-thread",
-    ]);
-    expect(
-      studioCoreCardEntries([{ id: "childThreads" }, { id: "other" }]),
-    ).toEqual([{ id: "other" }]);
+  it("keep core's entries until a plugin hides them via experimental_hideHostEntries", () => {
+    const entries = [{ id: "childThreads" }, { id: "other" }];
+    const { result, rerender } = renderHook(() =>
+      useForkVisibleContextCardEntries(entries),
+    );
+    expect(result.current).toEqual(entries);
+    hideChildThreads();
+    rerender();
+    expect(result.current).toEqual([{ id: "other" }]);
   });
 
   it("draw no pinned card in card layout when nothing has content", () => {
+    hideChildThreads();
     renderPane(1600);
     expect(screen.queryByRole("group", { name: "Thread context" })).toBeNull();
     expect(screen.queryByText("Child threads")).toBeNull();
   });
 
   it("list no child threads in the banner layout's popover", () => {
+    hideChildThreads();
     renderPane(900);
     fireEvent.click(screen.getByRole("button", { name: "Thread context" }));
     const card = screen.getByRole("group", { name: "Thread context" });
@@ -89,6 +108,7 @@ describe("Studio's thread context card entries", () => {
   });
 
   it("still show a plugin's section", () => {
+    hideChildThreads();
     setPluginSlotRegistrations(
       "first",
       makePluginRegistrationSet({

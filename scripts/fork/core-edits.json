@@ -841,10 +841,10 @@
       "intent": "Relationship is ParentRelationship and COPY has a reply entry (REPLY_COPY), both from components/promptbox/banner/parentRelationship.fork.ts, imported at the top of the file. useParentThread returns relationship parentRelationship(thread.originKind, thread.originPluginId), so a fork a plugin made reads \"Reply to <title>\" with its own icon in the banner and the card; upstream's own fork-or-parent rule still picks the related thread.",
       "budget": 6
     },
-    "apps/app/src/lib/core-thread-context.ts": {
-      "seam": "no-child-threads-card",
-      "intent": "CORE_THREAD_CONTEXT_ITEMS goes through studioCoreCardEntries (views/thread-detail/threadContextCardCore.fork.ts, imported at the top of the file), which drops core's \"childThreads\" item: the thread context card shows no Child threads list; the parent item and plugin items are untouched.",
-      "budget": 5
+    "apps/app/src/components/plugin/PluginThreadContextCard.tsx": {
+      "seam": "host-entries",
+      "intent": "ThreadContextCardProvider filters coreItems through useForkVisibleContextCardEntries (components/fork/ForkHiddenHostEntries.tsx, imported at the top of the file), so plugins' slots.experimental_hideHostEntries({ contextCard }) can hide core thread context card entries such as \"childThreads\" while leaving plugin items untouched.",
+      "budget": 4
     },
     "plugins/provider-pi/src/bridge/bb-pi-extension.ts": {
       "seam": "pi-open-map-schemas",

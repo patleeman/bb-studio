@@ -9,6 +9,7 @@ interface HiddenHostEntries {
   settings: ReadonlySet<string>;
   settingsSections: ReadonlySet<string>;
   footer: ReadonlySet<string>;
+  contextCard: ReadonlySet<string>;
 }
 
 export function useForkHiddenHostEntries(): HiddenHostEntries {
@@ -22,6 +23,7 @@ export function useForkHiddenHostEntries(): HiddenHostEntries {
         entries.flatMap((entry) => entry.settingsSections ?? []),
       ),
       footer: new Set(entries.flatMap((entry) => entry.footer ?? [])),
+      contextCard: new Set(entries.flatMap((entry) => entry.contextCard ?? [])),
     };
   }, [registrations]);
 }
@@ -70,4 +72,17 @@ export function useForkVisibleFooterItems<Item extends { key: string }>(
   return footer.size === 0
     ? items
     : items.filter((item) => !footer.has(item.key));
+}
+
+export function useForkVisibleContextCardEntries<Entry extends { id: string }>(
+  entries: readonly Entry[],
+): readonly Entry[] {
+  const { contextCard } = useForkHiddenHostEntries();
+  return useMemo(
+    () =>
+      contextCard.size === 0
+        ? entries
+        : entries.filter((entry) => !contextCard.has(entry.id)),
+    [contextCard, entries],
+  );
 }

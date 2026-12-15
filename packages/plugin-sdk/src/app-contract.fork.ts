@@ -868,6 +868,7 @@ export interface ExperimentalHideHostEntriesRegistration {
   settings?: readonly ExperimentalHostSetting[];
   settingsSections?: readonly ExperimentalHostSettingsSection[];
   footer?: readonly string[];
+  contextCard?: readonly string[];
 }
 
 /**

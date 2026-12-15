@@ -327,6 +327,7 @@ export function forkSlotMethods(
           registration.settingsSections,
         ),
         footer: list("footer", registration.footer),
+        contextCard: list("contextCard", registration.contextCard),
       });
     },
     experimental_threadHeader(registration) {
