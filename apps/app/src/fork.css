@@ -972,38 +972,6 @@ html[data-fork-title-rows]
   filter: none;
 }
 
-html[data-fork-cards]
-  :is(
-    [data-page-scroll-viewport],
-    [data-resource-collection-viewport],
-    [data-fork-overlay-scroll],
-    [data-sidebar="inset"]
-      .relative.h-full.overflow-hidden
-      > .h-full.overflow-y-auto
-  ) {
-  scrollbar-width: none;
-}
-
-[data-fork-scroll-thumb] {
-  position: fixed;
-  z-index: 40;
-  width: 5px;
-  border-radius: 3px;
-  background: color-mix(in oklab, var(--ink) 26%, transparent);
-  opacity: 0;
-  pointer-events: none;
-  transition: opacity 160ms ease;
-}
-
-[data-fork-scroll-thumb][data-visible] {
-  opacity: 1;
-  pointer-events: auto;
-}
-
-[data-fork-scroll-thumb]:is(:hover, [data-dragging]) {
-  background: color-mix(in oklab, var(--ink) 52%, transparent);
-}
-
 @media (width >= 48rem) {
   html[data-fork-cards]
     [data-sidebar="inset"]
