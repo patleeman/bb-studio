@@ -418,7 +418,7 @@ function VimCommandBar({
               type="button"
               onMouseDown={(e) => {
                 e.preventDefault();
-                if (item.run) {
+                if (item.run || !item.insertText.endsWith(" ")) {
                   executeVimCommand(item.insertText);
                 } else {
                   setValue(item.insertText);

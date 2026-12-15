@@ -26,12 +26,14 @@ import { runExtendedVimCommand } from "./vim-commands";
 import {
   appendTextToComposer,
   applySedReplace,
+  clearEditorRedo,
   collapseBlockCaret,
   getEditorVimPendingDisplay,
   getWordUnderCursor,
   handleEditorVimKey,
   insertEmojiAtComposerSelection,
   listVimRegisters,
+  pushUndoSnapshot,
   redoEditorVim,
   resetEditorVimPending,
 } from "./vim-editor";
@@ -93,10 +95,19 @@ let pendingWindowAt = 0;
 const MARKS_STORAGE_KEY = "bb-studio:vim-thread-marks";
 let jumpList: string[] = [];
 let jumpIdx = -1;
-let isJumpingHistory = false;
+let pendingJumpTargetId: string | null = null;
+let pendingJumpTimer: ReturnType<typeof setTimeout> | null = null;
 let pendingMarkSet = false;
 let pendingMarkJump = false;
 let threadMarks: Record<string, { threadId: string; title: string }> = {};
+
+function setPendingJumpTarget(threadId: string | null): void {
+  pendingJumpTargetId = threadId;
+  if (pendingJumpTimer) clearTimeout(pendingJumpTimer);
+  pendingJumpTimer = threadId
+    ? setTimeout(() => { pendingJumpTargetId = null; pendingJumpTimer = null; }, 500)
+    : null;
+}
 
 function loadThreadMarks(): void {
   try {
@@ -119,25 +130,27 @@ function saveThreadMarks(): void {
 
 export function recordVimThreadVisit(threadId?: string | null): void {
   const id = threadId ?? getSidebarShortcutActions()?.activeThreadId() ?? null;
-  if (!id || isJumpingHistory) return;
+  if (!id) return;
+  if (pendingJumpTargetId) {
+    if (id === pendingJumpTargetId) {
+      setPendingJumpTarget(null);
+    }
+    return;
+  }
   if (jumpIdx >= 0 && jumpList[jumpIdx] === id) return;
   clearSearchHighlights();
   jumpList = [...jumpList.slice(0, jumpIdx + 1), id].slice(-40);
   jumpIdx = jumpList.length - 1;
 }
 
-function openSidebarThreadById(threadId: string): boolean {
+function openSidebarThreadById(threadId: string, suppressRecord = true): boolean {
   if (typeof document === "undefined") return false;
   const el = document.querySelector<HTMLElement>(
     `[data-testid="bot-sidebar"] [data-sidebar-nav-item][data-thread-id="${CSS.escape(threadId)}"]`,
   );
   if (!el) return false;
-  isJumpingHistory = true;
-  try {
-    el.click();
-  } finally {
-    isJumpingHistory = false;
-  }
+  if (suppressRecord) setPendingJumpTarget(threadId);
+  el.click();
   return true;
 }
 
@@ -203,7 +216,7 @@ export function jumpVimThreadMark(letter: string): boolean {
     return false;
   }
   recordVimThreadVisit();
-  if (!openSidebarThreadById(mark.threadId)) {
+  if (!openSidebarThreadById(mark.threadId, false)) {
     flashVimStatus(`Mark '${letter} (${mark.title}) not in sidebar`);
     return false;
   }
@@ -600,8 +613,33 @@ function openOrExpandRow(row: HTMLElement): boolean {
 
 export function executeVimCommand(raw: string): void {
   const cmd = raw.trim();
+  const prevFocus = previousPromptFocusEl;
+  previousPromptFocusEl = null;
   setState({ mode: "normal", promptPrefix: "" });
-  if (!cmd) return;
+  const restorePromptFocusIfLost = () => {
+    if (typeof document === "undefined") return;
+    const active = document.activeElement;
+    const dropped =
+      !active ||
+      active === document.body ||
+      active === document.documentElement ||
+      Boolean((active as HTMLElement).closest?.('[data-testid="vim-command-bar"]'));
+    if (!dropped) return;
+    if (prevFocus && prevFocus.isConnected && !prevFocus.closest('[data-testid="vim-command-bar"]')) {
+      prevFocus.focus({ preventScroll: true });
+      if (state.inComposer) collapseBlockCaret(prevFocus);
+    } else if (state.pane === "sidebar") {
+      getSidebarShortcutActions()?.focusSidebar();
+    } else if (state.pane === "workbench") {
+      focusWorkbenchElement();
+    } else {
+      focusChatBrowseElement();
+    }
+  };
+  if (!cmd) {
+    restorePromptFocusIfLost();
+    return;
+  }
   if (commandHistory[commandHistory.length - 1] !== cmd) {
     commandHistory = [...commandHistory.slice(-29), cmd];
   }
@@ -609,17 +647,17 @@ export function executeVimCommand(raw: string): void {
   // sed substitution: :s/old/new/g, :%s/old/new/g, :'<,'>s/old/new/g
   if (/^(?:%|'<,'>)?s[^\w\s]/.test(cmd)) {
     const targetEd =
-      previousPromptFocusEl && previousPromptFocusEl.isConnected && isMultiLineEditorTarget(previousPromptFocusEl)
-        ? previousPromptFocusEl
+      prevFocus && prevFocus.isConnected && isMultiLineEditorTarget(prevFocus)
+        ? prevFocus
         : findComposerElement();
     if (!targetEd) {
       flashVimStatus("No editor to substitute in");
+      restorePromptFocusIfLost();
       return;
     }
     const res = applySedReplace(targetEd, cmd);
     targetEd.focus({ preventScroll: true });
     collapseBlockCaret(targetEd);
-    previousPromptFocusEl = null;
     if (!res.ok) {
       flashVimStatus(res.error);
     } else if (res.count === 0) {
@@ -643,15 +681,17 @@ export function executeVimCommand(raw: string): void {
     } else {
       flashVimStatus("Nothing to send");
     }
+    restorePromptFocusIfLost();
     return;
   }
   if (v === "q" || v === "close") {
     if (state.pane === "workbench") {
-      if (closeActiveWorkbenchTab()) {
+      if (closeActiveWorkbenchTab(prevFocus)) {
         flashVimStatus("Closed tab");
       } else {
         flashVimStatus("Tab cannot be closed");
       }
+      restorePromptFocusIfLost();
       return;
     }
     const activeId = getSidebarShortcutActions()?.activeThreadId();
@@ -659,6 +699,7 @@ export function executeVimCommand(raw: string): void {
       getSidebarShortcutActions()?.archiveThread(activeId);
       flashVimStatus("Archived thread");
     }
+    restorePromptFocusIfLost();
     return;
   }
 
@@ -673,6 +714,7 @@ export function executeVimCommand(raw: string): void {
     } else {
       flashVimStatus(entries.slice(0, 6).map(([k, m]) => `'${k}:${m.title.slice(0, 14)}`).join("  "), 4000);
     }
+    restorePromptFocusIfLost();
     return;
   }
   if (v === "only" || v === "on") {
@@ -682,6 +724,7 @@ export function executeVimCommand(raw: string): void {
       flashVimStatus("Maximized Chat");
     } else {
       flashVimStatus("Already maximized");
+      restorePromptFocusIfLost();
     }
     return;
   }
@@ -696,6 +739,7 @@ export function executeVimCommand(raw: string): void {
         .join("  ");
       flashVimStatus(summary, 4000);
     }
+    restorePromptFocusIfLost();
     return;
   }
   if (v === "res" || v === "resize" || (v === "vertical" && /^res/i.test(cmd.split(/\s+/)[1] ?? ""))) {
@@ -712,11 +756,12 @@ export function executeVimCommand(raw: string): void {
         flashVimStatus("Usage: :res +60, :res -60, or :res =");
       }
     }
+    restorePromptFocusIfLost();
     return;
   }
 
   const handled = runExtendedVimCommand(cmd, {
-    closeActiveTab: closeActiveWorkbenchTab,
+    closeActiveTab: () => closeActiveWorkbenchTab(prevFocus),
     dispatchChord: dispatchHostChord,
     flash: flashVimStatus,
     setSetting: setSettingCallback ?? undefined,
@@ -724,9 +769,15 @@ export function executeVimCommand(raw: string): void {
     disableVim: disableVimCallback ?? undefined,
     inWorkbench: state.pane === "workbench",
   });
-  if (handled) return;
+  if (handled) {
+    if (v === "theme" || v === "set" || v === "tabclose" || v === "tabc" || v === "tabnext" || v === "tabn" || v === "bn" || v === "tabprev" || v === "tabp" || v === "bp") {
+      restorePromptFocusIfLost();
+    }
+    return;
+  }
 
   flashVimStatus(`Unknown command: :${cmd}`);
+  restorePromptFocusIfLost();
 }
 
 let previousPromptFocusEl: HTMLElement | null = null;
@@ -814,8 +865,9 @@ function selectWorkbenchTabByNumber(digit: number): boolean {
   return true;
 }
 
-function closeActiveWorkbenchTab(): boolean {
-  const tabs = getWorkbenchTabButtons();
+function closeActiveWorkbenchTab(preferEl?: EventTarget | null): boolean {
+  const panel = findWorkbenchContainer(preferEl);
+  const tabs = getWorkbenchTabButtons(panel);
   const active = tabs.find((t) => t.isActive);
   if (!active) return false;
   const closeBtn = active.root.querySelector<HTMLElement>(
@@ -960,18 +1012,30 @@ export function installVimMode(): () => void {
       setState({ emojiPickerOpen: false });
     }
     if (!target || target.closest('[data-testid="vim-command-bar"]')) return;
+    // Never change active pane when clicking inside an open modal/popover/menu portal!
+    if (hasOpenModalOverlay() || target.closest('[data-radix-popper-content-wrapper], [role="dialog"], [role="alertdialog"], [role="menu"], [role="listbox"]')) {
+      return;
+    }
     // Clicking inside an editor with the mouse while in Normal mode switches cleanly to Insert mode
     if (state.inComposer && state.mode === "normal" && isMultiLineEditorTarget(target)) {
+      pushUndoSnapshot(target);
       setState({ mode: "insert", inComposer: true, pendingCmd: "" });
       return;
     }
     // Clicking non-focusable areas (e.g. Chat transcript text while Sidebar is active) updates active pane!
-    if (!isEditableElement(target)) {
+    if (!isEditableElement(target) && !target.closest('[data-slot="composer"], [data-promptbox]')) {
       const zone = detectFocusZone(target);
       const pane: VimPane = zone === "sidebar" ? "sidebar" : zone === "workbench" ? "workbench" : "chat";
       if (pane !== state.pane || state.inComposer) {
         setState({ mode: "normal", pane, inComposer: false, pendingCmd: "" });
       }
+    }
+  };
+
+  const onInput = (event: Event) => {
+    // Clear stale redo history whenever the user types fresh text in Insert mode
+    if (state.mode === "insert" && event.target instanceof HTMLElement) {
+      clearEditorRedo(event.target);
     }
   };
 
@@ -983,9 +1047,17 @@ export function installVimMode(): () => void {
     if (state.mode === "command" || state.mode === "search") return;
 
     // Hard passthrough for embedded terminals (xterm.js) & full editors (CodeMirror/Monaco):
-    // never steal Esc, Ctrl+h, Ctrl+l, Ctrl+w, Ctrl+r, etc. Only Ctrl+ArrowLeft hops out to Chat.
+    // never steal Esc, Ctrl+h, Ctrl+l, Ctrl+w, Ctrl+r, etc.
+    // Ctrl+\ (Neovim <C-\><C-n>, macOS-safe) or Ctrl+ArrowLeft hops cleanly out to Chat.
     if (isPassthroughEditor(event.target)) {
-      if (event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && event.key === "ArrowLeft" && state.pane === "workbench") {
+      if (
+        event.ctrlKey &&
+        !event.metaKey &&
+        !event.altKey &&
+        !event.shiftKey &&
+        (event.key === "\\" || event.key === "ArrowLeft") &&
+        state.pane === "workbench"
+      ) {
         activatePane("chat");
         event.preventDefault();
         event.stopPropagation();
@@ -1118,12 +1190,13 @@ export function installVimMode(): () => void {
             return;
           }
         }
-        if (event.key === "ArrowLeft" || event.key === "h") {
+        // Pane hopping: Ctrl+ArrowLeft/Right works from any mode; Ctrl+h/l only outside Insert (so Ctrl+h stays macOS Backspace!)
+        if (event.key === "ArrowLeft" || (event.key === "h" && state.mode !== "insert")) {
           if (state.pane === "workbench") { activatePane("chat"); event.preventDefault(); event.stopPropagation(); return; }
           if (state.pane === "chat") { activatePane("sidebar"); event.preventDefault(); event.stopPropagation(); return; }
           return;
         }
-        if (event.key === "ArrowRight" || event.key === "l") {
+        if (event.key === "ArrowRight" || (event.key === "l" && state.mode !== "insert")) {
           if (state.pane === "sidebar") { activatePane("chat"); event.preventDefault(); event.stopPropagation(); return; }
           if (state.pane === "chat") {
             event.preventDefault();
@@ -1306,13 +1379,16 @@ export function installVimMode(): () => void {
         if (input) {
           input.focus();
           collapseBlockCaret(input);
+          pushUndoSnapshot(input);
           setState({ mode: "insert", pane: "workbench", inComposer: isMultiLineEditorTarget(input) });
           event.preventDefault();
           return;
         }
       }
       if (focusComposerElement()) {
-        collapseBlockCaret(findComposerElement());
+        const comp = findComposerElement();
+        collapseBlockCaret(comp);
+        pushUndoSnapshot(comp);
         setState({ mode: "insert", pane: "chat", inComposer: true });
         event.preventDefault();
       }
@@ -1335,7 +1411,9 @@ export function installVimMode(): () => void {
       }
       if (state.pane === "chat") {
         if (focusComposerElement()) {
-          collapseBlockCaret(findComposerElement());
+          const comp = findComposerElement();
+          collapseBlockCaret(comp);
+          pushUndoSnapshot(comp);
           setState({ mode: "insert", pane: "chat", inComposer: true });
           event.preventDefault();
         }
@@ -1346,6 +1424,7 @@ export function installVimMode(): () => void {
         if (input) {
           input.focus();
           collapseBlockCaret(input);
+          pushUndoSnapshot(input);
           setState({ mode: "insert", pane: "workbench", inComposer: isMultiLineEditorTarget(input) });
           event.preventDefault();
         }
@@ -1513,24 +1592,20 @@ export function installVimMode(): () => void {
       }
     }
 
-    // Context 1-9: in Sidebar jump to thread 1-9, in Workbench select tab 1-9 (stopPropagation so ::next 1-9 never double-fires!)
+    // Context 1-9: in Sidebar jump to thread 1-9, in Workbench select tab 1-9
+    // Always consume 1-9 in Sidebar/Workbench so out-of-range digits NEVER leak to ::next in Chat!
     if (/^[1-9]$/.test(key) && !event.shiftKey) {
       const digit = Number(key);
       if (state.pane === "sidebar") {
-        const items = visibleSidebarItems();
-        const target = items[digit - 1];
-        if (target) {
-          target.click();
-          event.preventDefault();
-          event.stopPropagation();
-        }
+        event.preventDefault();
+        event.stopPropagation();
+        visibleSidebarItems()[digit - 1]?.click();
         return;
       }
       if (state.pane === "workbench") {
-        if (selectWorkbenchTabByNumber(digit)) {
-          event.preventDefault();
-          event.stopPropagation();
-        }
+        event.preventDefault();
+        event.stopPropagation();
+        selectWorkbenchTabByNumber(digit);
         return;
       }
     }
@@ -1557,20 +1632,24 @@ export function installVimMode(): () => void {
     }
   };
 
-  const onWindowClick = () => {
+  const onWindowClick = (event: MouseEvent) => {
+    if (!event.isTrusted) return;
     setTimeout(() => recordVimThreadVisit(), 0);
   };
 
   window.addEventListener("focusin", onFocusIn, true);
   window.addEventListener("mousedown", onMouseDown, true);
+  window.addEventListener("input", onInput, true);
   window.addEventListener("keydown", onKeyDown, true);
   window.addEventListener("click", onWindowClick, true);
   return () => {
     window.removeEventListener("focusin", onFocusIn, true);
     window.removeEventListener("mousedown", onMouseDown, true);
+    window.removeEventListener("input", onInput, true);
     window.removeEventListener("keydown", onKeyDown, true);
     window.removeEventListener("click", onWindowClick, true);
     clearAllPending();
+    setPendingJumpTarget(null);
     previousPromptFocusEl = null;
     jumpList = [];
     jumpIdx = -1;

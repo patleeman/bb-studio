@@ -129,7 +129,8 @@ interface TextSnapshot {
 
 const textareaHistory = new WeakMap<HTMLTextAreaElement | HTMLInputElement, { undo: TextSnapshot[]; redo: TextSnapshot[] }>();
 
-function pushUndoSnapshot(el: HTMLTextAreaElement | HTMLInputElement): void {
+export function pushUndoSnapshot(el: HTMLElement | null): void {
+  if (!el || !isTextarea(el)) return;
   let hist = textareaHistory.get(el);
   if (!hist) {
     hist = { undo: [], redo: [] };
@@ -142,6 +143,13 @@ function pushUndoSnapshot(el: HTMLTextAreaElement | HTMLInputElement): void {
     if (hist.undo.length > 50) hist.undo.shift();
   }
   hist.redo = [];
+}
+
+/** Clears stale redo entries when the user types fresh text in Insert mode. */
+export function clearEditorRedo(el: HTMLElement | null): void {
+  if (!el || !isTextarea(el)) return;
+  const hist = textareaHistory.get(el);
+  if (hist) hist.redo = [];
 }
 
 function setNormalCaret(el: HTMLTextAreaElement | HTMLInputElement, pos: number): void {
@@ -828,23 +836,27 @@ function handleTextareaVim(
   // --- Normal mode inside composer ---
   if (key === "i") {
     countDigits = "";
+    pushUndoSnapshot(el);
     el.setSelectionRange(selStart, selStart);
     return { handled: true, nextMode: "insert" };
   }
   if (key === "a") {
     countDigits = "";
+    pushUndoSnapshot(el);
     const next = Math.min(text.length, selStart + 1);
     el.setSelectionRange(next, next);
     return { handled: true, nextMode: "insert" };
   }
   if (key === "I") {
     countDigits = "";
+    pushUndoSnapshot(el);
     const { start } = lineBounds(text, selStart);
     el.setSelectionRange(start, start);
     return { handled: true, nextMode: "insert" };
   }
   if (key === "A") {
     countDigits = "";
+    pushUndoSnapshot(el);
     const { end } = lineBounds(text, selStart);
     el.setSelectionRange(end, end);
     return { handled: true, nextMode: "insert" };

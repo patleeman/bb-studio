@@ -611,6 +611,52 @@ it("supports jump list (Ctrl+o/i, Ctrl+^), thread marks (m/'), block caret, , re
     closeBtn.remove();
     executeVimCommand("q");
     expect(archiveSpy).not.toHaveBeenCalled();
+
+    // Hovering a Radix Tooltip inside [data-radix-popper-content-wrapper] NEVER freezes Vim!
+    const tooltipPopper = document.createElement("div");
+    tooltipPopper.setAttribute("data-radix-popper-content-wrapper", "");
+    tooltipPopper.innerHTML = '<div role="tooltip">Helpful tooltip</div>';
+    host.appendChild(tooltipPopper);
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "h", bubbles: true }));
+    expect(getVimState().pane).toBe("chat");
+    tooltipPopper.remove();
+
+    // Single-pane Workbench (parent of [data-testid="thread-secondary-panel-top-chrome"], NO split-container)
+    wb.remove();
+    const singlePaneWb = document.createElement("div");
+    const topChrome = document.createElement("div");
+    topChrome.setAttribute("data-testid", "thread-secondary-panel-top-chrome");
+    const spPill = document.createElement("div");
+    spPill.setAttribute("data-tab-pill", "");
+    const spBtn = document.createElement("button");
+    spBtn.setAttribute("aria-pressed", "true");
+    const spClose = document.createElement("button");
+    spClose.setAttribute("data-tab-pill-close", "");
+    const spCloseSpy = vi.fn();
+    spClose.addEventListener("click", spCloseSpy);
+    spPill.append(spBtn, spClose);
+    topChrome.appendChild(spPill);
+    singlePaneWb.appendChild(topChrome);
+    host.appendChild(singlePaneWb);
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "l", bubbles: true }));
+    expect(getVimState().pane).toBe("workbench");
+    executeVimCommand("q");
+    expect(spCloseSpy).toHaveBeenCalledTimes(1);
+    expect(archiveSpy).not.toHaveBeenCalled();
+
+    // Typing fresh text in Insert mode clears stale redo history so Ctrl+r never overwrites it
+    composer.value = "abc";
+    composer.focus();
+    composer.setSelectionRange(0, 0);
+    composer.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    composer.dispatchEvent(new KeyboardEvent("keydown", { key: "x", bubbles: true })); // "bc"
+    composer.dispatchEvent(new KeyboardEvent("keydown", { key: "u", bubbles: true })); // "abc" (redo has "bc")
+    composer.dispatchEvent(new KeyboardEvent("keydown", { key: "i", bubbles: true }));
+    composer.value = "fresh text";
+    composer.dispatchEvent(new Event("input", { bubbles: true }));
+    composer.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    composer.dispatchEvent(new KeyboardEvent("keydown", { key: "r", ctrlKey: true, bubbles: true }));
+    expect(composer.value).toBe("fresh text");
   } finally {
     dispose();
     setSidebarShortcutActions(null);

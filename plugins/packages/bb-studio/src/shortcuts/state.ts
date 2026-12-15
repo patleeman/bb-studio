@@ -75,16 +75,45 @@ function isElementVisible(el: HTMLElement): boolean {
   return typeof document !== "undefined" && document.body.getBoundingClientRect().width === 0;
 }
 
-/** Finds the active, visible Workbench (secondary panel) container in BB's DOM. Returns null if collapsed/closed. */
-export function findWorkbenchContainer(): HTMLElement | null {
-  if (typeof document === "undefined") return null;
-  const candidates = document.querySelectorAll<HTMLElement>(
+/** Finds all visible Workbench panel containers (works in BOTH single-pane and multi-split desktop layouts). */
+function findVisibleWorkbenchContainers(): HTMLElement[] {
+  if (typeof document === "undefined") return [];
+  const out: HTMLElement[] = [];
+  const seen = new Set<HTMLElement>();
+  // 1. Real desktop single-pane AND multi-split panels: parent of `[data-testid="thread-secondary-panel-top-chrome"]`
+  for (const chrome of document.querySelectorAll<HTMLElement>('[data-testid="thread-secondary-panel-top-chrome"]')) {
+    const panel = chrome.parentElement;
+    if (panel && !seen.has(panel) && isElementVisible(panel)) {
+      seen.add(panel);
+      out.push(panel);
+    }
+  }
+  // 2. Fallback / drawer / test selectors
+  const fallbacks = document.querySelectorAll<HTMLElement>(
     '[data-sidebar-split-container], [data-testid="secondary-panel-shelf"], [data-slot="secondary-panel"], [data-secondary-panel], [data-workbench-panel]',
   );
-  for (const el of candidates) {
-    if (isElementVisible(el)) return el;
+  for (const el of fallbacks) {
+    if (!seen.has(el) && isElementVisible(el)) {
+      seen.add(el);
+      out.push(el);
+    }
   }
-  return null;
+  return out;
+}
+
+/** Finds the active, visible Workbench container (preferring the split pane containing `preferEl` / `document.activeElement`). */
+export function findWorkbenchContainer(preferEl?: EventTarget | null): HTMLElement | null {
+  const panels = findVisibleWorkbenchContainers();
+  if (!panels.length) return null;
+  const focusEl =
+    preferEl instanceof HTMLElement
+      ? preferEl
+      : (typeof document !== "undefined" && document.activeElement instanceof HTMLElement ? document.activeElement : null);
+  if (focusEl) {
+    const containing = panels.find((p) => p === focusEl || p.contains(focusEl));
+    if (containing) return containing;
+  }
+  return panels[0] ?? null;
 }
 
 /** Returns visible Workbench tab pills (real desktop `[data-tab-pill]` or fallback `[role="tab"]`). */
@@ -202,18 +231,27 @@ export function detectFocusZone(target: EventTarget | null): FocusZone {
   const el = target instanceof HTMLElement ? target : (typeof document !== "undefined" && document.activeElement instanceof HTMLElement ? document.activeElement : null);
   if (!el) return "chat";
   if (el.closest('[data-testid="bot-sidebar"], [data-sidebar="sidebar"], [data-slot="sidebar"]')) return "sidebar";
-  if (el.closest('[data-sidebar-split-container], [data-testid="secondary-panel-shelf"], [data-slot="secondary-panel"], [data-secondary-panel], [data-workbench-panel]')) return "workbench";
+  if (
+    el.closest('[data-sidebar-split-container], [data-testid="secondary-panel-shelf"], [data-slot="secondary-panel"], [data-secondary-panel], [data-workbench-panel], [data-testid="thread-secondary-panel-top-chrome"]') ||
+    findVisibleWorkbenchContainers().some((panel) => panel === el || panel.contains(el))
+  ) {
+    return "workbench";
+  }
   if (el.isContentEditable || el.tagName === "TEXTAREA" || el.tagName === "INPUT" || el.closest('[data-slot="composer"], [data-promptbox]')) return "composer";
   return "chat";
 }
 
-/** Single shared overlay check for both 3-zone keyboard and Vim mode (ignores hidden/closed dialogs). */
+/** Single shared overlay check for both 3-zone keyboard and Vim mode (ignores hidden/closed dialogs and hover tooltips). */
 export function hasOpenOverlay(): boolean {
   if (typeof document === "undefined") return false;
   const nodes = document.querySelectorAll<HTMLElement>(
     '[role="dialog"], [role="alertdialog"], [role="menu"], [data-radix-popper-content-wrapper], [cmdk-root], [data-testid="shortcuts-modal"], [data-testid="thread-quick-pick"]',
   );
   for (const el of nodes) {
+    // Never let a hover Tooltip inside a Radix popper freeze keyboard navigation!
+    if (el.matches("[data-radix-popper-content-wrapper]") && el.querySelector('[role="tooltip"]')) {
+      continue;
+    }
     if (isElementVisible(el)) return true;
   }
   return false;
