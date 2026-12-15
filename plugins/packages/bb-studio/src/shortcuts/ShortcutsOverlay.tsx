@@ -4,8 +4,10 @@ import { isSingleThreadBot } from "../bot/single-thread";
 import { errorMessage } from "../kit/format";
 import { useCall, useLive } from "../ui/live";
 import { toast } from "sonner";
+import { useStudioSettings } from "../settings/ui/use-settings";
 import { filterShortcuts, isMacPlatform, SHORTCUT_CATEGORIES, type ShortcutCategory } from "./catalog";
 import { closeShortcutsModal, closeThreadPicker, installThreeZoneKeyboard, useShortcutsModalOpen, useThreadPicker, type ThreadPickerState } from "./state";
+import { installVimMode, useVimState } from "./vim";
 
 function Keycaps({ keys }: { keys: readonly string[] }) {
   return (
@@ -265,14 +267,40 @@ function ThreadQuickPickModal({ picker }: { picker: ThreadPickerState }) {
   );
 }
 
+function VimStatusPill() {
+  const vim = useVimState();
+  if (!vim.enabled) return null;
+  const isNormal = vim.mode === "normal";
+  return (
+    <div
+      data-testid="vim-status-pill"
+      aria-live="polite"
+      className="pointer-events-none fixed bottom-2.5 right-3 z-40 flex items-center gap-1.5 rounded-full border border-border/80 bg-popover/90 px-2.5 py-0.5 font-mono text-[10px] font-semibold tracking-wider shadow-sm backdrop-blur-md"
+    >
+      <span className={isNormal ? "text-primary" : "text-emerald-400"}>
+        {isNormal ? "NORMAL" : "INSERT"}
+      </span>
+      <span className="text-muted-foreground/60">·</span>
+      <span className="uppercase text-muted-foreground">{vim.pane}</span>
+    </div>
+  );
+}
+
 export function ShortcutsOverlay() {
   const shortcutsOpen = useShortcutsModalOpen();
   const picker = useThreadPicker();
+  const { values } = useStudioSettings();
+  const vimEnabled = values?.vimMode === true;
   useEffect(() => installThreeZoneKeyboard(), []);
+  useEffect(() => {
+    if (!vimEnabled) return;
+    return installVimMode();
+  }, [vimEnabled]);
   return (
     <>
       {shortcutsOpen ? <ShortcutsModal /> : null}
       {picker ? <ThreadQuickPickModal picker={picker} /> : null}
+      <VimStatusPill />
     </>
   );
 }

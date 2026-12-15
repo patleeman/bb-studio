@@ -19,6 +19,9 @@ const state = vi.hoisted(() => ({
   },
 }));
 
+vi.mock("../settings/ui/use-settings", () => ({
+  useStudioSettings: () => ({ values: { vimMode: false }, set: vi.fn() }),
+}));
 vi.mock("../ui/live", () => ({
   useCall: () => state.call,
   useLive: (method: string) => ({
@@ -33,7 +36,8 @@ vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 
 import { filterShortcuts, SHORTCUT_CATALOG, studioShortcutCommands } from "./catalog";
 import { ShortcutsOverlay } from "./ShortcutsOverlay";
-import { MODIFIER_HOLD_DELAY_MS, openShortcutsModal, openThreadPicker, resetShortcutsState, useModifierHeld } from "./state";
+import { MODIFIER_HOLD_DELAY_MS, openShortcutsModal, openThreadPicker, resetShortcutsState, setSidebarShortcutActions, useModifierHeld } from "./state";
+import { getVimState, installVimMode } from "./vim";
 
 let root: Root;
 let host: HTMLDivElement;
@@ -133,4 +137,53 @@ it("reveals modifier-held shortcut hints after holding Meta/Control for 700ms an
   } finally {
     vi.useRealTimers();
   }
+});
+
+it("toggles Vim Normal/Insert mode, hops panes with h/l, enters insert with i, and escapes back to normal", async () => {
+  const sidebar = document.createElement("nav");
+  sidebar.setAttribute("data-testid", "bot-sidebar");
+  const chat = document.createElement("div");
+  chat.setAttribute("data-thread-window", "");
+  const composer = document.createElement("textarea");
+  composer.setAttribute("data-testid", "composer-field");
+  chat.appendChild(composer);
+  const workbench = document.createElement("aside");
+  workbench.setAttribute("data-slot", "secondary-panel");
+  host.append(sidebar, chat, workbench);
+
+  const focusSidebar = vi.fn();
+  setSidebarShortcutActions({ focusSidebar, stepThread: () => {}, openPage: () => {}, activeThreadId: () => null, archiveThread: () => {} });
+
+  const dispose = installVimMode();
+  try {
+    expect(getVimState()).toEqual({ enabled: true, mode: "normal", pane: "chat" });
+    expect(chat.getAttribute("data-studio-vim-active")).toBe("true");
+
+    // h -> sidebar
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "h", bubbles: true }));
+    expect(getVimState()).toEqual({ enabled: true, mode: "normal", pane: "sidebar" });
+    expect(focusSidebar).toHaveBeenCalledTimes(1);
+    expect(sidebar.getAttribute("data-studio-vim-active")).toBe("true");
+
+    // l -> chat -> l -> workbench
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "l", bubbles: true }));
+    expect(getVimState().pane).toBe("chat");
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "l", bubbles: true }));
+    expect(getVimState().pane).toBe("workbench");
+    expect(workbench.getAttribute("data-studio-vim-active")).toBe("true");
+
+    // i -> insert mode in composer
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "i", bubbles: true }));
+    expect(getVimState()).toEqual({ enabled: true, mode: "insert", pane: "chat" });
+    expect(document.activeElement).toBe(composer);
+
+    // Esc -> back to normal mode
+    composer.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(getVimState()).toEqual({ enabled: true, mode: "normal", pane: "chat" });
+  } finally {
+    dispose();
+    setSidebarShortcutActions(null);
+  }
+  expect(getVimState().enabled).toBe(false);
+  expect(chat.hasAttribute("data-studio-vim-active")).toBe(false);
 });

@@ -63,6 +63,7 @@ export const STUDIO_SETTINGS = {
   quotePosition: { group: "replies", type: "select", label: "Quote position", options: ["before", "after"], optionLabels: { before: "Before the reaction", after: "After the reaction" }, default: "before" },
 
   // Threads
+  vimMode: { group: "threads", type: "boolean", label: "Vim mode", description: "Modal Normal/Insert navigation (Esc, h/j/k/l across Sidebar, Chat, and Workbench; i to type; [ / ] for tabs).", default: false },
   decisions_enabled: { group: "threads", type: "boolean", label: "Smart Queue", description: "Pauses while the standalone Smart Queue plugin is on.", default: true },
   autoResumeThreads: { group: "threads", type: "boolean", label: "Resume after a restart", description: "Up to 2 times an hour.", default: true },
   snapshotsPerPage: { group: "threads", type: "number", label: "Page history", description: "Keep this many versions of each page, or 0 for all.", default: 50, min: 0, max: 1000, integer: true },
