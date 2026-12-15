@@ -7,6 +7,7 @@ import { useLive } from "../../ui/live";
 import { resolveTheme } from "../appearance";
 import { defaultEngineDeps, ThemeEngine } from "../engine";
 import { watchEnvironment } from "../guards";
+import { OverlayScrollbar } from "../OverlayScrollbar";
 import { ThemeGpuBridge } from "./GpuBridge";
 import { settleSavedAppearances, shownAppearance, useAppearanceDraft, useThemeRegistry } from "./state";
 
@@ -39,7 +40,12 @@ export function ThemeLayer({ surface = "main" }: { surface?: "main" | "window" }
     engine.current?.show(bot && theme && appearance ? { key: `${bot.id}:${theme.id}`, theme, appearance } : null, mode);
   }, [bot?.id, theme, settings, mode]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  return own || skip ? null : <ThemeGpuBridge />;
+  return own || skip ? null : (
+    <>
+      <ThemeGpuBridge />
+      <OverlayScrollbar />
+    </>
+  );
 }
 
 export function WindowTheme() {

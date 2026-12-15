@@ -5,6 +5,6 @@ it("hides bb's Mobile page, Mobile apps and Report a bug footer items and Provid
   const registered: unknown[] = [];
   const slots = { experimental_hideHostEntries(registration: unknown) { registered.push(registration); } };
   expect(hideBbChrome(slots)).toBe(true);
-  expect(registered).toEqual([{ id: "bb-chrome", settingsSections: ["mobile"], footer: ["builtin:mobile", "builtin:report-bug", "plugin:bb--provider-usage/usage"] }]);
+  expect(registered).toEqual([{ id: "bb-chrome", settingsSections: ["mobile"], footer: ["builtin:mobile", "builtin:report-bug", "plugin:bb--provider-usage/usage"], contextCard: ["childThreads"] }]);
   expect(hideBbChrome({})).toBe(false);
 });

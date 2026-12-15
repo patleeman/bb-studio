@@ -4,7 +4,7 @@
 // (several share one split button, folded into the thread menu when narrow).
 // Each registration's `useData` runs once for the app with the threads whose
 // header is on screen; `item` decides per thread.
-import type { PluginAppBuilder, PluginThreadActionRegistration } from "@get-bb/plugin-sdk/app";
+import type { ExperimentalPanelController, PluginAppBuilder, PluginThreadActionRegistration } from "@get-bb/plugin-sdk/app";
 import { useRpc } from "@get-bb/plugin-sdk/app";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { openAppPath } from "../kit/app/index";
@@ -19,10 +19,14 @@ import { BOT_INFO_ACTION } from "./bot/workspace";
 import { botPath } from "./bot/selection";
 import { avatarIcon, registerBotAvatarIcons, setAvatarSlots } from "./bot/avatar-icons";
 import { noteBotThread } from "./conversations/bot-thread-owners";
-import { hasGlobalWorkbench } from "../kit/app/host-sdk";
+import { hasGlobalWorkbench, member } from "../kit/app/host-sdk";
 import { toast } from "sonner";
 import { errorMessage } from "../kit/format";
 import { markHandledAction } from "../needs-you/ui/dismiss";
+
+function getActionPanel(ctx: unknown): ExperimentalPanelController {
+  return ((ctx as { panel?: ExperimentalPanelController }).panel ?? member(ctx as object, ["experimental", "panel"].join("_"))) as ExperimentalPanelController;
+}
 
 /** Header actions sort among themselves by group. */
 const HEADER_GROUP = "studio";
@@ -145,7 +149,9 @@ export const botInfoHeaderAction: PluginThreadActionRegistration<BotHeaderData> 
     useEffect(() => setAvatarSlots(bots), [bots]);
     return { owners, bots };
   },
-  item: ({ thread, data, experimental_panel }) => {
+  item: (ctx) => {
+    const { thread, data } = ctx;
+    const panel = getActionPanel(ctx);
     const botId = data.owners.get(thread.id);
     if (!botId) return null;
     const index = data.bots.findIndex((bot) => bot.id === botId);
@@ -154,7 +160,7 @@ export const botInfoHeaderAction: PluginThreadActionRegistration<BotHeaderData> 
       label: bot?.name ?? "Bot info",
       detail: "Bot info",
       icon: avatarIcon(index),
-      run: () => { if (!openThreadTab(experimental_panel, { actionId: BOT_INFO_ACTION })) openAppPath(botPath(botId)); },
+      run: () => { if (!openThreadTab(panel, { actionId: BOT_INFO_ACTION })) openAppPath(botPath(botId)); },
     };
   },
 };
@@ -172,7 +178,9 @@ export const pageLinkHeaderAction: PluginThreadActionRegistration<ReadonlyMap<st
     const load = useCallback(async (threadId: string) => (await rpc.call("pages.chatPage", { threadId })).page ?? null, [rpc]);
     return useThreadLookup(threadIds, load);
   },
-  item: ({ thread, data, experimental_panel }) => {
+  item: (ctx) => {
+    const { thread, data } = ctx;
+    const panel = getActionPanel(ctx);
     const page = data.get(thread.id);
     if (!page) return null;
     const title = untitled(page.title);
@@ -181,7 +189,7 @@ export const pageLinkHeaderAction: PluginThreadActionRegistration<ReadonlyMap<st
       detail: "Open page",
       icon: "FileText",
       // The page beside this thread, in its workbench (src/ui/studio-open.tsx).
-      run: () => openPathIn({ kind: "thread", threadId: thread.id }, pagePath(page.id), { title, panel: experimental_panel }),
+      run: () => openPathIn({ kind: "thread", threadId: thread.id }, pagePath(page.id), { title, panel }),
     };
   },
 };

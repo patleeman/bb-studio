@@ -9,7 +9,7 @@
 //   the Bot's + New page, as the sidebar's + New does).
 import { experimental_useAppPanel, type ExperimentalPanelController, type JsonValue } from "@get-bb/plugin-sdk/app";
 import { lazy, Suspense, type ComponentType, type ReactNode } from "react";
-import { hasGlobalWorkbench } from "../kit/app/host-sdk";
+import { hasGlobalWorkbench, member } from "../kit/app/host-sdk";
 import { OFF_NEW_TAB, threadTab } from "../kit/app/thread-panel";
 import { pageTab } from "../kit/app/workbench";
 import { NotFoundTab } from "../links/NotFoundTab";
@@ -111,6 +111,10 @@ function newActionTab(kind: TabKindId, title: string) {
 
 type TabSlots = { slots: { experimental_tab(registration: never): void } };
 
+function getActionPanel(ctx: unknown): ExperimentalPanelController {
+  return ((ctx as { panel?: ExperimentalPanelController }).panel ?? member(ctx as object, ["experimental", "panel"].join("_"))) as ExperimentalPanelController;
+}
+
 /** Registers the Bot-page tabs and the "New …" actions beside a conversation. */
 export function registerTabKindTabs(app: TabSlots): void {
   for (const tab of BOT_PAGE_TABS) {
@@ -133,7 +137,7 @@ export function registerTabKindTabs(app: TabSlots): void {
     app.slots.experimental_tab({
       ...threadTab(action.tabId), title: action.title, ...newTabFields(action.tabId), icon: tabKindEntry(action.kind).icon, layout: "flush",
       component: newActionTab(action.kind, action.tooltip),
-      run: (context: { experimental_panel: ExperimentalPanelController }) => runNewAction(action.kind, context.experimental_panel),
+      run: (context: unknown) => runNewAction(action.kind, getActionPanel(context)),
     } as never);
   }
 }

@@ -4,6 +4,7 @@ export const HIDDEN_BB_CHROME = {
   id: "bb-chrome",
   settingsSections: ["mobile"],
   footer: ["builtin:mobile", "builtin:report-bug", "plugin:bb--provider-usage/usage"],
+  contextCard: ["childThreads"],
 } as const;
 
 export function hideBbChrome(slots: object): boolean {

@@ -5,7 +5,7 @@ import { registerCodeApp } from "./src/code/register";
 import { registerSettingsApp } from "./src/settings/ui/sections";
 import { lazy, Suspense, useEffect, useLayoutEffect, type ComponentType } from "react";
 import { StudioWorkspace, WorkspaceBridge } from "./src/ui/Workspace";
-import { forkOnly, hasGlobalWorkbench, registerCommandPalette, registerFirstRun, registerModelPickerGate, registerNewConversation, registerNewTabItems, registerPaletteSearch, registerSidebarSection } from "./src/kit/app/host-sdk";
+import { forkOnly, hasGlobalWorkbench, registerCommandPalette, registerFirstRun, registerModelPickerGate, registerNewConversation, registerNewTabItems, registerSidebarSection } from "./src/kit/app/host-sdk";
 import { WelcomeLanding } from "./src/ui/bot/WelcomeMessage";
 import { ConnectModel } from "./src/ui/onboarding/ConnectModel";
 import { SignInGate } from "./src/ui/onboarding/SignInGate";
@@ -18,7 +18,6 @@ import { WorkbenchAgentBridge } from "./src/workbench-agent/ui/bridge";
 import { GlobalItemOpener, studioPageItemTab, studioPageTab } from "./src/ui/global-workbench";
 import { registerWorkbenchTabs } from "./src/ui/workbench-tabs";
 import { NewBotPicker } from "./src/ui/conversations/NewBotPicker";
-import { PaletteSearchBridge, searchStudioItems } from "./src/ui/palette-search";
 import { OpenedItemsBridge } from "./src/ui/opened-items-bridge";
 import { registerStudioLinkHandler } from "./src/ui/link-handler";
 import { LinksBridge } from "./src/links/open";
@@ -277,10 +276,6 @@ export default definePluginApp((app) => {
   app.slots.experimental_appOverlay({ id: "host-route", component: HostRouteBridge });
   app.slots.experimental_appOverlay({ id: "opened-items", component: OpenedItemsBridge });
   app.slots.experimental_appOverlay({ id: "workspace-bridge", component: WorkspaceBridge });
-  // One search: Studio's items join BB's own palette where it takes plugin results.
-  if (registerPaletteSearch(app.slots, { id: "items", title: "Studio", search: searchStudioItems })) {
-    app.slots.experimental_appOverlay({ id: "palette-search", component: PaletteSearchBridge });
-  }
   const omnibar = registerCommandPalette(app.slots, { id: "omnibar", component: StudioCommandPalette });
   // Recent Studio items, boards and Bot threads on the side panel's New Tab page, and in its search (src/ui/newtab-items.tsx).
   if (STUDIO_NEW_TAB_ITEMS.map((registration) => registerNewTabItems(app.slots, registration)).every(Boolean)) app.slots.experimental_appOverlay({ id: "newtab-items", component: NewTabBridge });

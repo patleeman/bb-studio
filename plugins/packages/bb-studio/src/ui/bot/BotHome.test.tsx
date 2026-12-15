@@ -708,7 +708,7 @@ test("the thread header's main button is the Bot (its avatar and name), before t
   await show(<Header ids={["thr_bot", "thr_regular"]} />);
   await act(async () => { await Promise.resolve(); await Promise.resolve(); });
   const panel = { openTab: vi.fn((_options: unknown) => true), getTabs: vi.fn(() => ({ open: false, selectedKey: null, tabs: [{ key: "info", detail: { kind: "info" } }] })), selectTab: vi.fn((_key: string) => true) };
-  const item = (threadId: string) => botInfoHeaderAction.item({ thread: { id: threadId } as never, data: data as never, sdk: null as never, navigate: null as never, experimental_panel: panel as never });
+  const item = (threadId: string) => botInfoHeaderAction.item({ thread: { id: threadId }, data, sdk: null, navigate: null, panel } as never);
   const action = item("thr_bot")!;
   expect(action.label).toBe("Dot");
   expect(action.detail).toBe("Bot info");

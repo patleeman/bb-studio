@@ -6,7 +6,6 @@ vi.mock("../kit/app/workspace", () => ({ openWorkspaceItem: () => true }));
 
 const { noteOpened, setOpenedRecorder } = await import("./opened-items");
 const { planOpen, runPlan } = await import("./studio-open");
-const { paletteQuery } = await import("./palette-search");
 
 let stop = () => {};
 afterEach(() => stop());
@@ -54,11 +53,4 @@ it("names a workbench tab for its item when the opener gave no title", async () 
   await Promise.resolve();
   expect(openTab).toHaveBeenCalledTimes(1);
   expect(openTab.mock.calls[0]).toMatchObject([{ title: "Launch plan" }]);
-});
-
-it("filters the palette by type with a prefix, and leaves other colons alone", () => {
-  expect(paletteQuery("page: plan")).toEqual({ query: "plan", kinds: ["page"] });
-  expect(paletteQuery("Boards:roadmap")).toEqual({ query: "roadmap", kinds: ["drawing"] });
-  expect(paletteQuery("app:")).toEqual({ query: "", kinds: ["mini"] });
-  expect(paletteQuery("todo: ship it")).toEqual({ query: "todo: ship it" });
 });

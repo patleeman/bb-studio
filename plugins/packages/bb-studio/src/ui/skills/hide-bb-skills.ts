@@ -3,7 +3,6 @@ import { member } from "../../kit/app/host-sdk";
 export const HIDDEN_BB_SKILLS = {
   id: "bb-skills",
   navigation: ["__bb__/skills"],
-  pages: ["skills"],
   settings: ["cli-skills"],
 } as const;
 

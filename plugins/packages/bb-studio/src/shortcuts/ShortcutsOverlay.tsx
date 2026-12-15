@@ -3,6 +3,7 @@ import { Icon } from "../kit/app/index";
 import { isSingleThreadBot } from "../bot/single-thread";
 import { errorMessage } from "../kit/format";
 import { useCall, useLive } from "../ui/live";
+import { useTooltipDismiss } from "../ui/tooltip-dismiss";
 import { toast } from "sonner";
 import { useStudioSettings } from "../settings/ui/use-settings";
 import { filterShortcuts, isMacPlatform, SHORTCUT_CATEGORIES, type ShortcutCategory } from "./catalog";
@@ -550,6 +551,7 @@ function VimStatusPill() {
 }
 
 export function ShortcutsOverlay() {
+  useTooltipDismiss();
   const shortcutsOpen = useShortcutsModalOpen();
   const picker = useThreadPicker();
   const { values, set } = useStudioSettings();

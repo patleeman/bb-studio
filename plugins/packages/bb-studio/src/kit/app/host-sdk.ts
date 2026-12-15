@@ -97,41 +97,6 @@ export function toAppPathOf(navigate: object): ToAppPath | null {
   return isToAppPath(method) ? (path, options) => method(path, options) : null;
 }
 
-export interface PaletteSearchResult {
-  id: string;
-  title: string;
-  subtitle?: string;
-  path: string;
-  /** What Mod+Enter does for the row, where BB supports it; Enter always opens `path`. */
-  experimental_onModSelect?(): void;
-  /** Names the Mod action on the highlighted row. */
-  experimental_modSelectLabel?: string;
-  /** A BB icon name or an emoji, where BB draws one. */
-  icon?: string;
-}
-
-export interface PaletteSearchRegistration {
-  id: string;
-  title: string;
-  search(query: string, options: { signal: AbortSignal }): Promise<readonly PaletteSearchResult[]>;
-}
-
-function isPaletteSearchSlot(value: unknown): value is (registration: PaletteSearchRegistration) => void {
-  return typeof value === "function";
-}
-
-/**
- * Lists results in BB's own search palette through
- * `slots.experimental_paletteSearch`. False on a BB without that slot, where
- * Studio's quick open is the only place its items are searched.
- */
-export function registerPaletteSearch(slots: object, registration: PaletteSearchRegistration): boolean {
-  const slot = member(slots, "experimental_paletteSearch");
-  if (!isPaletteSearchSlot(slot)) return false;
-  slot(registration);
-  return true;
-}
-
 export type SidebarSectionPlacement = "list" | "footer";
 
 export interface SidebarSectionProps {
