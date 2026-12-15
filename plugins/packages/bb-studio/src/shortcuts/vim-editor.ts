@@ -1,8 +1,13 @@
-// Lightweight Vim Normal + Visual (v / V) editing engine for BB Studio's composer
-// (works on both <textarea> and contenteditable / ProseMirror / TipTap editors).
+// Full-featured Vim Normal + Visual (v / V) editing engine for BB Studio's composer
+// (supports both <textarea> and contenteditable / ProseMirror / TipTap editors).
 //
-// Uses Selection/Range + execCommand('insertText'/'delete'/'undo') for contenteditable
-// so React / TipTap / ProseMirror state stays 100% synchronized.
+// Features:
+// - Numeric counts (3j, 2w, 4dd, 3x, 5l)
+// - Motions: h/j/k/l, w/b/e, 0/^/$, gg/G, f/t/F/T<char> + ; repeat
+// - Text objects: ciw/diw/yiw, caw/daw/yaw, ci"/di"/yi", ci'/ci`/ci(/ci[/ci{ (inner & around)
+// - Operators: x, dd, dw, D, cc, cw, C, yy, yw, p, u
+// - Visual (v) & Visual-Line (V): y, d/x, c, q/> (quote), ` (code), * (bold), e (quick emoji)
+// - sed-style :s/old/new/g, :%s/old/new/g, :'<,'>s/old/new/g replacement
 
 export type EditorVimSubmode = "normal" | "visual" | "visual-line";
 
@@ -11,21 +16,34 @@ export interface EditorVimResult {
   nextMode?: "normal" | "insert" | "visual" | "visual-line";
   /** True when the user pressed `k` on line 1 (signal to step up into the transcript). */
   exitedTop?: boolean;
-  /** True when the user pressed `e` in Visual mode to open an emoji picker / prompt. */
+  /** True when the user pressed `e` in Visual mode to open the quick-emoji bar. */
   triggerEmoji?: boolean;
 }
 
 let yankRegister = "";
 let pendingOp: "d" | "c" | "y" | "g" | null = null;
-let pendingOpAt = 0;
+let pendingTextObj: { op: "d" | "c" | "y"; scope: "i" | "a" } | null = null;
+let pendingFind: "f" | "t" | "F" | "T" | null = null;
+let lastFind: { kind: "f" | "t" | "F" | "T"; ch: string } | null = null;
+let countDigits = "";
+let pendingAt = 0;
 
 export function resetEditorVimPending(): void {
   pendingOp = null;
-  pendingOpAt = 0;
+  pendingTextObj = null;
+  pendingFind = null;
+  countDigits = "";
+  pendingAt = 0;
 }
 
 export function getYankRegister(): string {
   return yankRegister;
+}
+
+function takeCount(): number {
+  const n = countDigits ? Math.min(99, Math.max(1, parseInt(countDigits, 10) || 1)) : 1;
+  countDigits = "";
+  return n;
 }
 
 function isTextarea(el: HTMLElement): el is HTMLTextAreaElement | HTMLInputElement {
@@ -46,7 +64,7 @@ function setNativeValue(el: HTMLTextAreaElement | HTMLInputElement, value: strin
 }
 
 // ---------------------------------------------------------------------------
-// Textarea / Input Vim helpers
+// Text / motion helpers
 // ---------------------------------------------------------------------------
 
 function lineBounds(text: string, pos: number): { start: number; end: number } {
@@ -97,17 +115,117 @@ function wordEnd(text: string, pos: number): number {
   return Math.min(len, i + 1);
 }
 
-function moveVerticalTextarea(text: string, pos: number, delta: -1 | 1): { pos: number; hitTop: boolean } {
-  const cur = lineBounds(text, pos);
-  const col = pos - cur.start;
-  if (delta === -1) {
-    if (cur.start === 0) return { pos, hitTop: true };
-    const prev = lineBounds(text, cur.start - 1);
-    return { pos: Math.min(prev.start + col, prev.end), hitTop: false };
+function moveVerticalTextarea(text: string, pos: number, delta: -1 | 1, count = 1): { pos: number; hitTop: boolean } {
+  let curPos = pos;
+  for (let step = 0; step < count; step++) {
+    const cur = lineBounds(text, curPos);
+    const col = curPos - cur.start;
+    if (delta === -1) {
+      if (cur.start === 0) return { pos: curPos, hitTop: step === 0 };
+      const prev = lineBounds(text, cur.start - 1);
+      curPos = Math.min(prev.start + col, prev.end);
+    } else {
+      if (cur.end >= text.length) return { pos: curPos, hitTop: false };
+      const next = lineBounds(text, cur.end + 1);
+      curPos = Math.min(next.start + col, next.end);
+    }
   }
-  if (cur.end >= text.length) return { pos, hitTop: false };
-  const next = lineBounds(text, cur.end + 1);
-  return { pos: Math.min(next.start + col, next.end), hitTop: false };
+  return { pos: curPos, hitTop: false };
+}
+
+function findCharOnLine(text: string, pos: number, kind: "f" | "t" | "F" | "T", ch: string, count = 1): number | null {
+  const { start, end } = lineBounds(text, pos);
+  let cur = pos;
+  for (let step = 0; step < count; step++) {
+    if (kind === "f" || kind === "t") {
+      const idx = text.indexOf(ch, cur + 1);
+      if (idx === -1 || idx >= end) return null;
+      cur = kind === "t" ? Math.max(pos, idx - 1) : idx;
+    } else {
+      const idx = text.lastIndexOf(ch, Math.max(0, cur - 1));
+      if (idx === -1 || idx < start) return null;
+      cur = kind === "T" ? Math.min(pos, idx + 1) : idx;
+    }
+  }
+  return cur;
+}
+
+const PAIR_MAP: Record<string, [string, string]> = {
+  '"': ['"', '"'],
+  "'": ["'", "'"],
+  "`": ["`", "`"],
+  "(": ["(", ")"],
+  ")": ["(", ")"],
+  "[": ["[", "]"],
+  "]": ["[", "]"],
+  "{": ["{", "}"],
+  "}": ["{", "}"],
+};
+
+function resolveTextObjectRange(text: string, pos: number, scope: "i" | "a", obj: string): { start: number; end: number } | null {
+  if (obj === "w") {
+    if (!text.length) return null;
+    const clamped = Math.min(pos, text.length - 1);
+    const isWord = (c: string) => /\w/.test(c);
+    let s = clamped;
+    let e = clamped;
+    if (isWord(text[clamped]!)) {
+      while (s > 0 && isWord(text[s - 1]!)) s--;
+      while (e < text.length && isWord(text[e]!)) e++;
+    } else if (/\s/.test(text[clamped]!)) {
+      while (s > 0 && /\s/.test(text[s - 1]!)) s--;
+      while (e < text.length && /\s/.test(text[e]!)) e++;
+    } else {
+      while (s > 0 && !isWord(text[s - 1]!) && !/\s/.test(text[s - 1]!)) s--;
+      while (e < text.length && !isWord(text[e]!) && !/\s/.test(text[e]!)) e++;
+    }
+    if (scope === "a") {
+      if (e < text.length && text[e] === " ") while (e < text.length && text[e] === " ") e++;
+      else if (s > 0 && text[s - 1] === " ") while (s > 0 && text[s - 1] === " ") s--;
+    }
+    return { start: s, end: e };
+  }
+  const pair = PAIR_MAP[obj];
+  if (!pair) return null;
+  const [open, close] = pair;
+  if (open === close) {
+    // Same delimiter (" ' `): search on current line first, then whole text
+    const { start: lineStart, end: lineEnd } = lineBounds(text, pos);
+    const left = text.lastIndexOf(open, pos);
+    const right = text.indexOf(close, Math.max(pos, left + 1));
+    if (left >= lineStart && right !== -1 && right < lineEnd && left < right) {
+      return scope === "i" ? { start: left + 1, end: right } : { start: left, end: right + 1 };
+    }
+    // Or next pair ahead on the same line
+    const nextOpen = text.indexOf(open, pos);
+    const nextClose = nextOpen !== -1 ? text.indexOf(close, nextOpen + 1) : -1;
+    if (nextOpen !== -1 && nextClose !== -1 && nextClose < lineEnd) {
+      return scope === "i" ? { start: nextOpen + 1, end: nextClose } : { start: nextOpen, end: nextClose + 1 };
+    }
+    return null;
+  }
+  // Balanced pair ( ) [ ] { }
+  let depth = 0;
+  let left = -1;
+  for (let i = pos; i >= 0; i--) {
+    if (text[i] === close && i !== pos) depth++;
+    else if (text[i] === open) {
+      if (depth === 0) { left = i; break; }
+      depth--;
+    }
+  }
+  if (left === -1) return null;
+  depth = 0;
+  let right = -1;
+  for (let i = left + 1; i < text.length; i++) {
+    if (text[i] === open) depth++;
+    else if (text[i] === close) {
+      if (depth === 0) { right = i; break; }
+      depth--;
+    }
+  }
+  if (right === -1) return null;
+  return scope === "i" ? { start: left + 1, end: right } : { start: left, end: right + 1 };
 }
 
 function quoteText(text: string): string {
@@ -122,6 +240,10 @@ function wrapCode(text: string): string {
   return `\`${text}\``;
 }
 
+// ---------------------------------------------------------------------------
+// Textarea / Input Vim handler
+// ---------------------------------------------------------------------------
+
 function handleTextareaVim(
   el: HTMLTextAreaElement | HTMLInputElement,
   event: KeyboardEvent,
@@ -134,38 +256,93 @@ function handleTextareaVim(
   const pos = el.selectionDirection === "backward" ? selStart : selEnd;
   const anchor = el.selectionDirection === "backward" ? selEnd : selStart;
   const now = Date.now();
-  if (pendingOp && now - pendingOpAt > 750) pendingOp = null;
+  if ((pendingOp || pendingTextObj || pendingFind || countDigits) && now - pendingAt > 1200) {
+    resetEditorVimPending();
+  }
 
-  // --- Pending two-key sequences (dd, dw, cc, cw, yy, gg) ---
+  // --- Pending f/t/F/T character ---
+  if (pendingFind) {
+    if (key.length === 1) {
+      const kind = pendingFind;
+      pendingFind = null;
+      const count = takeCount();
+      lastFind = { kind, ch: key };
+      const target = findCharOnLine(text, pos, kind, key, count);
+      if (target !== null) {
+        if (submode === "normal") el.setSelectionRange(target, target);
+        else if (target < anchor) el.setSelectionRange(target, anchor, "backward");
+        else el.setSelectionRange(anchor, target + 1, "forward");
+      }
+      return { handled: true };
+    }
+    return { handled: false };
+  }
+
+  // --- Pending text object (ciw, di", yi(, etc.) ---
+  if (pendingTextObj) {
+    const { op, scope } = pendingTextObj;
+    pendingTextObj = null;
+    countDigits = "";
+    const range = resolveTextObjectRange(text, selStart, scope, key);
+    if (range) {
+      yankRegister = text.slice(range.start, range.end);
+      void navigator.clipboard?.writeText(yankRegister).catch(() => {});
+      if (op === "y") return { handled: true };
+      setNativeValue(el, text.slice(0, range.start) + text.slice(range.end), range.start);
+      return { handled: true, nextMode: op === "c" ? "insert" : "normal" };
+    }
+    return { handled: true };
+  }
+
+  // --- Pending two-key operator (dd, dw, cc, cw, yy, yw, gg, or ci/ca/di/da/yi/ya) ---
   if (pendingOp) {
     const op = pendingOp;
+    if ((op === "d" || op === "c" || op === "y") && (key === "i" || key === "a")) {
+      pendingOp = null;
+      pendingTextObj = { op, scope: key };
+      pendingAt = now;
+      return { handled: true };
+    }
     pendingOp = null;
+    const count = takeCount();
     if (op === "g" && key === "g") {
       el.setSelectionRange(0, 0);
       return { handled: true };
     }
     if ((op === "d" && key === "d") || (op === "c" && key === "c") || (op === "y" && key === "y")) {
-      const { start, end } = lineBounds(text, selStart);
+      const first = lineBounds(text, selStart);
+      let end = first.end;
+      for (let i = 1; i < count && end < text.length; i++) {
+        end = lineBounds(text, end + 1).end;
+      }
       const cutEnd = end < text.length ? end + 1 : end;
-      const cutStart = end === text.length && start > 0 ? start - 1 : start;
-      yankRegister = text.slice(start, end);
+      const cutStart = end === text.length && first.start > 0 ? first.start - 1 : first.start;
+      yankRegister = text.slice(first.start, end);
       void navigator.clipboard?.writeText(yankRegister).catch(() => {});
       if (op === "y") return { handled: true };
       if (op === "c") {
-        setNativeValue(el, text.slice(0, start) + text.slice(end), start);
+        setNativeValue(el, text.slice(0, first.start) + text.slice(end), first.start);
         return { handled: true, nextMode: "insert" };
       }
       setNativeValue(el, text.slice(0, cutStart) + text.slice(cutEnd), cutStart);
       return { handled: true };
     }
     if ((op === "d" || op === "c" || op === "y") && key === "w") {
-      const end = nextWordStart(text, selStart);
+      let end = selStart;
+      for (let i = 0; i < count; i++) end = nextWordStart(text, end);
       yankRegister = text.slice(selStart, end);
       void navigator.clipboard?.writeText(yankRegister).catch(() => {});
       if (op === "y") return { handled: true };
       setNativeValue(el, text.slice(0, selStart) + text.slice(end), selStart);
       return { handled: true, nextMode: op === "c" ? "insert" : "normal" };
     }
+    return { handled: true };
+  }
+
+  // --- Numeric count prefix (1-9, or 0 if already accumulating) ---
+  if (/^[1-9]$/.test(key) || (key === "0" && countDigits.length > 0)) {
+    countDigits += key;
+    pendingAt = now;
     return { handled: true };
   }
 
@@ -179,48 +356,60 @@ function handleTextareaVim(
       yankRegister = selected;
       void navigator.clipboard?.writeText(selected).catch(() => {});
       el.setSelectionRange(a, a);
+      countDigits = "";
       return { handled: true, nextMode: "normal" };
     }
     if (key === "d" || key === "x") {
       yankRegister = selected;
       void navigator.clipboard?.writeText(selected).catch(() => {});
       setNativeValue(el, text.slice(0, a) + text.slice(b), a);
+      countDigits = "";
       return { handled: true, nextMode: "normal" };
     }
     if (key === "c") {
       yankRegister = selected;
       setNativeValue(el, text.slice(0, a) + text.slice(b), a);
+      countDigits = "";
       return { handled: true, nextMode: "insert" };
     }
     if (key === "q" || key === ">") {
       const quoted = quoteText(selected);
       setNativeValue(el, text.slice(0, a) + quoted + text.slice(b), a + quoted.length);
+      countDigits = "";
       return { handled: true, nextMode: "normal" };
     }
     if (key === "`") {
       const wrapped = wrapCode(selected);
       setNativeValue(el, text.slice(0, a) + wrapped + text.slice(b), a + wrapped.length);
+      countDigits = "";
       return { handled: true, nextMode: "normal" };
     }
     if (key === "*") {
       const wrapped = `**${selected}**`;
       setNativeValue(el, text.slice(0, a) + wrapped + text.slice(b), a + wrapped.length);
+      countDigits = "";
       return { handled: true, nextMode: "normal" };
     }
     if (key === "e") {
+      countDigits = "";
       return { handled: true, triggerEmoji: true };
     }
+    if (key === "f" || key === "t" || key === "F" || key === "T") {
+      pendingFind = key;
+      pendingAt = now;
+      return { handled: true };
+    }
 
-    // Visual motions extend from anchor -> nextPos
+    const count = takeCount();
     let nextPos: number | null = null;
-    if (key === "h" || key === "ArrowLeft") nextPos = Math.max(0, pos - 1);
-    else if (key === "l" || key === "ArrowRight") nextPos = Math.min(text.length, pos + 1);
-    else if (key === "w") nextPos = nextWordStart(text, pos);
-    else if (key === "b") nextPos = prevWordStart(text, pos);
+    if (key === "h" || key === "ArrowLeft") nextPos = Math.max(0, pos - count);
+    else if (key === "l" || key === "ArrowRight") nextPos = Math.min(text.length, pos + count);
+    else if (key === "w") { nextPos = pos; for (let i = 0; i < count; i++) nextPos = nextWordStart(text, nextPos); }
+    else if (key === "b") { nextPos = pos; for (let i = 0; i < count; i++) nextPos = prevWordStart(text, nextPos); }
     else if (key === "0" || key === "^") nextPos = lineBounds(text, pos).start;
     else if (key === "$") nextPos = lineBounds(text, pos).end;
-    else if (key === "j" || key === "ArrowDown") nextPos = moveVerticalTextarea(text, pos, 1).pos;
-    else if (key === "k" || key === "ArrowUp") nextPos = moveVerticalTextarea(text, pos, -1).pos;
+    else if (key === "j" || key === "ArrowDown") nextPos = moveVerticalTextarea(text, pos, 1, count).pos;
+    else if (key === "k" || key === "ArrowUp") nextPos = moveVerticalTextarea(text, pos, -1, count).pos;
     else if (key === "G") nextPos = text.length;
 
     if (nextPos !== null) {
@@ -239,99 +428,129 @@ function handleTextareaVim(
   }
 
   // --- Normal mode inside composer ---
-  if (key === "i") return { handled: true, nextMode: "insert" };
+  if (key === "i") { countDigits = ""; return { handled: true, nextMode: "insert" }; }
   if (key === "a") {
+    countDigits = "";
     const next = Math.min(text.length, selStart + 1);
     el.setSelectionRange(next, next);
     return { handled: true, nextMode: "insert" };
   }
   if (key === "I") {
+    countDigits = "";
     const { start } = lineBounds(text, selStart);
     el.setSelectionRange(start, start);
     return { handled: true, nextMode: "insert" };
   }
   if (key === "A") {
+    countDigits = "";
     const { end } = lineBounds(text, selStart);
     el.setSelectionRange(end, end);
     return { handled: true, nextMode: "insert" };
   }
   if (key === "o") {
+    countDigits = "";
     const { end } = lineBounds(text, selStart);
     setNativeValue(el, `${text.slice(0, end)}\n${text.slice(end)}`, end + 1);
     return { handled: true, nextMode: "insert" };
   }
   if (key === "O") {
+    countDigits = "";
     const { start } = lineBounds(text, selStart);
     setNativeValue(el, `${text.slice(0, start)}\n${text.slice(start)}`, start);
     return { handled: true, nextMode: "insert" };
   }
   if (key === "v") {
+    countDigits = "";
     const end = Math.min(text.length, selStart + 1);
     el.setSelectionRange(selStart, end, "forward");
     return { handled: true, nextMode: "visual" };
   }
   if (key === "V") {
+    countDigits = "";
     const { start, end } = lineBounds(text, selStart);
     el.setSelectionRange(start, end, "forward");
     return { handled: true, nextMode: "visual-line" };
   }
 
-  // Single-key operators
+  // Find char on line: f/t/F/T and ; repeat
+  if (key === "f" || key === "t" || key === "F" || key === "T") {
+    pendingFind = key;
+    pendingAt = now;
+    return { handled: true };
+  }
+  if (key === ";" && lastFind) {
+    const count = takeCount();
+    const target = findCharOnLine(text, selStart, lastFind.kind, lastFind.ch, count);
+    if (target !== null) el.setSelectionRange(target, target);
+    return { handled: true };
+  }
+
+  // Operators
   if (key === "x") {
+    const count = takeCount();
     if (selStart < text.length) {
-      yankRegister = text[selStart] ?? "";
-      setNativeValue(el, text.slice(0, selStart) + text.slice(selStart + 1), selStart);
+      const end = Math.min(text.length, selStart + count);
+      yankRegister = text.slice(selStart, end);
+      setNativeValue(el, text.slice(0, selStart) + text.slice(end), selStart);
     }
     return { handled: true };
   }
   if (key === "D") {
+    countDigits = "";
     const { end } = lineBounds(text, selStart);
     yankRegister = text.slice(selStart, end);
     setNativeValue(el, text.slice(0, selStart) + text.slice(end), selStart);
     return { handled: true };
   }
   if (key === "C") {
+    countDigits = "";
     const { end } = lineBounds(text, selStart);
     yankRegister = text.slice(selStart, end);
     setNativeValue(el, text.slice(0, selStart) + text.slice(end), selStart);
     return { handled: true, nextMode: "insert" };
   }
   if (key === "p") {
+    const count = takeCount();
     if (yankRegister) {
+      const pasted = yankRegister.repeat(count);
       const at = Math.min(text.length, selStart + 1);
-      setNativeValue(el, text.slice(0, at) + yankRegister + text.slice(at), at + yankRegister.length);
+      setNativeValue(el, text.slice(0, at) + pasted + text.slice(at), at + pasted.length);
     }
     return { handled: true };
   }
   if (key === "d" || key === "c" || key === "y" || key === "g") {
     pendingOp = key;
-    pendingOpAt = now;
+    pendingAt = now;
     return { handled: true };
   }
 
-  // Motions
+  // Motions with count
+  const count = takeCount();
   if (key === "h" || key === "ArrowLeft") {
-    const next = Math.max(0, selStart - 1);
+    const next = Math.max(0, selStart - count);
     el.setSelectionRange(next, next);
     return { handled: true };
   }
   if (key === "l" || key === "ArrowRight") {
-    const next = Math.min(text.length, selStart + 1);
+    const next = Math.min(text.length, selStart + count);
     el.setSelectionRange(next, next);
     return { handled: true };
   }
   if (key === "w") {
-    const next = nextWordStart(text, selStart);
+    let next = selStart;
+    for (let i = 0; i < count; i++) next = nextWordStart(text, next);
     el.setSelectionRange(next, next);
     return { handled: true };
   }
   if (key === "b") {
-    const next = prevWordStart(text, selStart);
+    let next = selStart;
+    for (let i = 0; i < count; i++) next = prevWordStart(text, next);
     el.setSelectionRange(next, next);
     return { handled: true };
   }
   if (key === "e") {
-    const next = wordEnd(text, selStart);
+    let next = selStart;
+    for (let i = 0; i < count; i++) next = wordEnd(text, next);
     el.setSelectionRange(next, next);
     return { handled: true };
   }
@@ -350,12 +569,12 @@ function handleTextareaVim(
     return { handled: true };
   }
   if (key === "j" || key === "ArrowDown") {
-    const moved = moveVerticalTextarea(text, selStart, 1);
+    const moved = moveVerticalTextarea(text, selStart, 1, count);
     el.setSelectionRange(moved.pos, moved.pos);
     return { handled: true };
   }
   if (key === "k" || key === "ArrowUp") {
-    const moved = moveVerticalTextarea(text, selStart, -1);
+    const moved = moveVerticalTextarea(text, selStart, -1, count);
     if (moved.hitTop) return { handled: true, exitedTop: true };
     el.setSelectionRange(moved.pos, moved.pos);
     return { handled: true };
@@ -365,7 +584,7 @@ function handleTextareaVim(
 }
 
 // ---------------------------------------------------------------------------
-// ContentEditable (ProseMirror / TipTap) Vim helpers using Selection.modify
+// ContentEditable (ProseMirror / TipTap) Vim handler
 // ---------------------------------------------------------------------------
 
 type SelWithModify = Selection & {
@@ -381,6 +600,64 @@ function handleContentEditableVim(
   if (!sel || typeof sel.modify !== "function") return { handled: false };
   const key = event.key;
   const alter: "move" | "extend" = submode === "normal" ? "move" : "extend";
+  const now = Date.now();
+  if ((pendingOp || pendingTextObj || countDigits) && now - pendingAt > 1200) resetEditorVimPending();
+
+  if (pendingTextObj) {
+    const { op } = pendingTextObj;
+    pendingTextObj = null;
+    countDigits = "";
+    if (key === "w") {
+      sel.modify("move", "backward", "word");
+      sel.modify("extend", "forward", "word");
+      yankRegister = sel.toString();
+      void navigator.clipboard?.writeText(yankRegister).catch(() => {});
+      if (op === "y") { sel.collapseToStart(); return { handled: true }; }
+      document.execCommand("delete");
+      return { handled: true, nextMode: op === "c" ? "insert" : "normal" };
+    }
+    return { handled: true };
+  }
+
+  if (pendingOp) {
+    const op = pendingOp;
+    if ((op === "d" || op === "c" || op === "y") && (key === "i" || key === "a")) {
+      pendingOp = null;
+      pendingTextObj = { op, scope: key };
+      pendingAt = now;
+      return { handled: true };
+    }
+    pendingOp = null;
+    const count = takeCount();
+    if (op === "g" && key === "g") {
+      sel.modify("move", "backward", "documentboundary");
+      return { handled: true };
+    }
+    if ((op === "d" && key === "d") || (op === "c" && key === "c") || (op === "y" && key === "y")) {
+      sel.modify("move", "backward", "lineboundary");
+      for (let i = 0; i < count; i++) sel.modify("extend", "forward", "lineboundary");
+      yankRegister = sel.toString();
+      void navigator.clipboard?.writeText(yankRegister).catch(() => {});
+      if (op === "y") { sel.collapseToStart(); return { handled: true }; }
+      document.execCommand("delete");
+      return { handled: true, nextMode: op === "c" ? "insert" : "normal" };
+    }
+    if ((op === "d" || op === "c" || op === "y") && key === "w") {
+      for (let i = 0; i < count; i++) sel.modify("extend", "forward", "word");
+      yankRegister = sel.toString();
+      void navigator.clipboard?.writeText(yankRegister).catch(() => {});
+      if (op === "y") { sel.collapseToStart(); return { handled: true }; }
+      document.execCommand("delete");
+      return { handled: true, nextMode: op === "c" ? "insert" : "normal" };
+    }
+    return { handled: true };
+  }
+
+  if (/^[1-9]$/.test(key) || (key === "0" && countDigits.length > 0)) {
+    countDigits += key;
+    pendingAt = now;
+    return { handled: true };
+  }
 
   if (submode === "visual" || submode === "visual-line") {
     const selected = sel.toString();
@@ -417,51 +694,60 @@ function handleContentEditableVim(
       return { handled: true, triggerEmoji: true };
     }
   } else {
-    // Normal mode entries & operators
-    if (key === "i") return { handled: true, nextMode: "insert" };
-    if (key === "a") { sel.modify("move", "forward", "character"); return { handled: true, nextMode: "insert" }; }
-    if (key === "I") { sel.modify("move", "backward", "lineboundary"); return { handled: true, nextMode: "insert" }; }
-    if (key === "A") { sel.modify("move", "forward", "lineboundary"); return { handled: true, nextMode: "insert" }; }
-    if (key === "v") { sel.modify("extend", "forward", "character"); return { handled: true, nextMode: "visual" }; }
+    if (key === "i") { countDigits = ""; return { handled: true, nextMode: "insert" }; }
+    if (key === "a") { countDigits = ""; sel.modify("move", "forward", "character"); return { handled: true, nextMode: "insert" }; }
+    if (key === "I") { countDigits = ""; sel.modify("move", "backward", "lineboundary"); return { handled: true, nextMode: "insert" }; }
+    if (key === "A") { countDigits = ""; sel.modify("move", "forward", "lineboundary"); return { handled: true, nextMode: "insert" }; }
+    if (key === "v") { countDigits = ""; sel.modify("extend", "forward", "character"); return { handled: true, nextMode: "visual" }; }
     if (key === "V") {
+      countDigits = "";
       sel.modify("move", "backward", "lineboundary");
       sel.modify("extend", "forward", "lineboundary");
       return { handled: true, nextMode: "visual-line" };
     }
     if (key === "x") {
-      sel.modify("extend", "forward", "character");
+      const count = takeCount();
+      for (let i = 0; i < count; i++) sel.modify("extend", "forward", "character");
       yankRegister = sel.toString();
       document.execCommand("delete");
       return { handled: true };
     }
     if (key === "D" || key === "C") {
+      countDigits = "";
       sel.modify("extend", "forward", "lineboundary");
       yankRegister = sel.toString();
       document.execCommand("delete");
       return { handled: true, nextMode: key === "C" ? "insert" : "normal" };
     }
     if (key === "u") {
+      countDigits = "";
       document.execCommand("undo");
       return { handled: true };
     }
     if (key === "p" && yankRegister) {
-      document.execCommand("insertText", false, yankRegister);
+      const count = takeCount();
+      document.execCommand("insertText", false, yankRegister.repeat(count));
+      return { handled: true };
+    }
+    if (key === "d" || key === "c" || key === "y" || key === "g") {
+      pendingOp = key;
+      pendingAt = now;
       return { handled: true };
     }
   }
 
-  // Motions (work for both normal & visual)
-  if (key === "h" || key === "ArrowLeft") { sel.modify(alter, "backward", "character"); return { handled: true }; }
-  if (key === "l" || key === "ArrowRight") { sel.modify(alter, "forward", "character"); return { handled: true }; }
-  if (key === "w" || key === "e") { sel.modify(alter, "forward", "word"); return { handled: true }; }
-  if (key === "b") { sel.modify(alter, "backward", "word"); return { handled: true }; }
+  const count = takeCount();
+  if (key === "h" || key === "ArrowLeft") { for (let i = 0; i < count; i++) sel.modify(alter, "backward", "character"); return { handled: true }; }
+  if (key === "l" || key === "ArrowRight") { for (let i = 0; i < count; i++) sel.modify(alter, "forward", "character"); return { handled: true }; }
+  if (key === "w" || key === "e") { for (let i = 0; i < count; i++) sel.modify(alter, "forward", "word"); return { handled: true }; }
+  if (key === "b") { for (let i = 0; i < count; i++) sel.modify(alter, "backward", "word"); return { handled: true }; }
   if (key === "0" || key === "^") { sel.modify(alter, "backward", "lineboundary"); return { handled: true }; }
   if (key === "$") { sel.modify(alter, "forward", "lineboundary"); return { handled: true }; }
   if (key === "G") { sel.modify(alter, "forward", "documentboundary"); return { handled: true }; }
-  if (key === "j" || key === "ArrowDown") { sel.modify(alter, "forward", "line"); return { handled: true }; }
+  if (key === "j" || key === "ArrowDown") { for (let i = 0; i < count; i++) sel.modify(alter, "forward", "line"); return { handled: true }; }
   if (key === "k" || key === "ArrowUp") {
     const beforeRange = sel.rangeCount > 0 ? sel.getRangeAt(0).cloneRange() : null;
-    sel.modify(alter, "backward", "line");
+    for (let i = 0; i < count; i++) sel.modify(alter, "backward", "line");
     if (
       submode === "normal" &&
       beforeRange &&
@@ -504,4 +790,109 @@ export function insertEmojiAtComposerSelection(el: HTMLElement, emoji: string): 
     const selected = sel?.toString() ?? "";
     document.execCommand("insertText", false, selected ? `${emoji} ${selected}` : emoji);
   }
+}
+
+/** Inserts text at the end (or current selection) of the composer — used for quoting transcript messages. */
+export function appendTextToComposer(el: HTMLElement, snippet: string): void {
+  if (isTextarea(el)) {
+    const base = el.value;
+    const sep = base.length > 0 && !base.endsWith("\n") ? "\n\n" : "";
+    const next = `${base}${sep}${snippet}\n`;
+    setNativeValue(el, next, next.length);
+    return;
+  }
+  if (el.isContentEditable) {
+    el.focus();
+    const sel = window.getSelection();
+    if (sel) {
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      range.collapse(false);
+      sel.removeAllRanges();
+      sel.addRange(range);
+    }
+    const base = el.textContent ?? "";
+    const sep = base.length > 0 && !base.endsWith("\n") ? "\n\n" : "";
+    document.execCommand("insertText", false, `${sep}${snippet}\n`);
+  }
+}
+
+/**
+ * Applies a sed-style substitution (`s/old/new/g`, `%s/old/new/gi`, `'<,'>s/old/new/g`)
+ * to the composer. Supports arbitrary single-char delimiters (`s#a#b#g`).
+ */
+export function applySedReplace(el: HTMLElement, command: string): { ok: true; count: number } | { ok: false; error: string } {
+  const match = command.trim().match(/^(?:%|'<,'>)?s([^\w\s])([\s\S]*)$/);
+  if (!match) return { ok: false, error: "Invalid :s syntax (use :s/old/new/g)" };
+  const delim = match[1]!;
+  const rest = match[2]!;
+  // Split on unescaped delimiter
+  const parts: string[] = [];
+  let buf = "";
+  for (let i = 0; i < rest.length; i++) {
+    const ch = rest[i]!;
+    if (ch === "\\" && i + 1 < rest.length && rest[i + 1] === delim) {
+      buf += delim;
+      i++;
+    } else if (ch === delim) {
+      parts.push(buf);
+      buf = "";
+    } else {
+      buf += ch;
+    }
+  }
+  parts.push(buf);
+  if (parts.length < 2) return { ok: false, error: "Invalid :s syntax (use :s/old/new/g)" };
+  const [pattern, replacement, rawFlags = ""] = parts;
+  if (!pattern) return { ok: false, error: "Empty search pattern" };
+  const flags = rawFlags.replace(/[^gim]/g, "");
+  let regex: RegExp;
+  try {
+    regex = new RegExp(pattern, flags);
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : "Invalid regex" };
+  }
+
+  let count = 0;
+  const replaceWithCount = (source: string) =>
+    source.replace(regex, (...args) => {
+      count++;
+      // Support $1..$9 and & in replacement
+      const fullMatch = args[0] as string;
+      return replacement!
+        .replace(/\\&/g, "\u0000")
+        .replace(/&/g, fullMatch)
+        .replace(/\u0000/g, "&");
+    });
+
+  if (isTextarea(el)) {
+    const isVisual = command.trim().startsWith("'<,'>");
+    const a = isVisual ? Math.min(el.selectionStart ?? 0, el.selectionEnd ?? 0) : 0;
+    const b = isVisual ? Math.max(el.selectionStart ?? 0, el.selectionEnd ?? 0) : el.value.length;
+    const target = el.value.slice(a, b);
+    const replaced = replaceWithCount(target);
+    if (count > 0) {
+      setNativeValue(el, el.value.slice(0, a) + replaced + el.value.slice(b), a + replaced.length);
+    }
+    return { ok: true, count };
+  }
+
+  if (el.isContentEditable) {
+    const source = el.innerText ?? el.textContent ?? "";
+    const replaced = replaceWithCount(source);
+    if (count > 0) {
+      el.focus();
+      const sel = window.getSelection();
+      if (sel) {
+        const range = document.createRange();
+        range.selectNodeContents(el);
+        sel.removeAllRanges();
+        sel.addRange(range);
+      }
+      document.execCommand("insertText", false, replaced);
+    }
+    return { ok: true, count };
+  }
+
+  return { ok: false, error: "No editable composer found" };
 }

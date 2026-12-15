@@ -7,7 +7,18 @@ import { toast } from "sonner";
 import { useStudioSettings } from "../settings/ui/use-settings";
 import { filterShortcuts, isMacPlatform, SHORTCUT_CATEGORIES, type ShortcutCategory } from "./catalog";
 import { closeShortcutsModal, closeThreadPicker, installThreeZoneKeyboard, useShortcutsModalOpen, useThreadPicker, type ThreadPickerState } from "./state";
-import { closeVimEmojiPicker, installVimMode, pickVimQuickEmoji, useVimState, VIM_QUICK_EMOJIS } from "./vim";
+import {
+  cancelVimPrompt,
+  closeVimEmojiPicker,
+  executeVimCommand,
+  getVimCommandHistory,
+  installVimMode,
+  pickVimQuickEmoji,
+  runVimThreadSearch,
+  setVimDisableHandler,
+  useVimState,
+  VIM_QUICK_EMOJIS,
+} from "./vim";
 
 function Keycaps({ keys }: { keys: readonly string[] }) {
   return (
@@ -267,9 +278,80 @@ function ThreadQuickPickModal({ picker }: { picker: ThreadPickerState }) {
   );
 }
 
+function VimCommandBar({ mode, initial }: { mode: "command" | "search"; initial: string }) {
+  const [value, setValue] = useState(initial);
+  const [historyIdx, setHistoryIdx] = useState<number | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    setValue(initial);
+    setHistoryIdx(null);
+    inputRef.current?.focus();
+  }, [mode, initial]);
+
+  const onKeyDown = (event: React.KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      cancelVimPrompt();
+      return;
+    }
+    if (event.key === "Enter") {
+      event.preventDefault();
+      event.stopPropagation();
+      if (mode === "command") executeVimCommand(value);
+      else runVimThreadSearch(value, 1);
+      return;
+    }
+    if (mode === "command" && (event.key === "ArrowUp" || event.key === "ArrowDown")) {
+      const history = getVimCommandHistory();
+      if (!history.length) return;
+      event.preventDefault();
+      if (event.key === "ArrowUp") {
+        const next = historyIdx === null ? history.length - 1 : Math.max(0, historyIdx - 1);
+        setHistoryIdx(next);
+        setValue(history[next] ?? "");
+      } else if (historyIdx !== null) {
+        if (historyIdx + 1 >= history.length) {
+          setHistoryIdx(null);
+          setValue("");
+        } else {
+          const next = historyIdx + 1;
+          setHistoryIdx(next);
+          setValue(history[next] ?? "");
+        }
+      }
+    }
+  };
+
+  return (
+    <div
+      data-testid="vim-command-bar"
+      className="fixed inset-x-0 bottom-0 z-50 flex items-center gap-1.5 border-t border-border bg-popover/95 px-3 py-1.5 font-mono text-xs text-foreground shadow-lg backdrop-blur-md"
+    >
+      <span className="select-none font-semibold text-muted-foreground">
+        {mode === "command" ? ":" : "/"}
+      </span>
+      <input
+        ref={inputRef}
+        type="text"
+        value={value}
+        onChange={(e) => setValue(e.target.value)}
+        onKeyDown={onKeyDown}
+        placeholder={mode === "command" ? "s/old/new/g, w, q, new, archive, move, memory, vim off…" : "Search in thread…"}
+        aria-label={mode === "command" ? "Vim command line" : "Search in thread"}
+        className="w-full bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground/60"
+      />
+    </div>
+  );
+}
+
 function VimStatusPill() {
   const vim = useVimState();
   if (!vim.enabled) return null;
+  if (vim.mode === "command" || vim.mode === "search") {
+    return <VimCommandBar mode={vim.mode} initial={vim.promptPrefix} />;
+  }
   const modeLabel =
     vim.mode === "insert" ? "INSERT"
       : vim.mode === "visual" ? "VISUAL"
@@ -316,6 +398,12 @@ function VimStatusPill() {
         <span className="uppercase text-muted-foreground">
           {vim.inComposer ? "COMPOSER" : vim.pane}
         </span>
+        {vim.statusMessage ? (
+          <>
+            <span className="text-muted-foreground/60">·</span>
+            <span className="normal-case font-normal text-foreground/90">{vim.statusMessage}</span>
+          </>
+        ) : null}
       </div>
     </div>
   );
@@ -324,13 +412,18 @@ function VimStatusPill() {
 export function ShortcutsOverlay() {
   const shortcutsOpen = useShortcutsModalOpen();
   const picker = useThreadPicker();
-  const { values } = useStudioSettings();
+  const { values, set } = useStudioSettings();
   const vimEnabled = values?.vimMode === true;
   useEffect(() => installThreeZoneKeyboard(), []);
   useEffect(() => {
     if (!vimEnabled) return;
-    return installVimMode();
-  }, [vimEnabled]);
+    setVimDisableHandler(() => { void set({ vimMode: false }); });
+    const dispose = installVimMode();
+    return () => {
+      setVimDisableHandler(null);
+      dispose();
+    };
+  }, [vimEnabled, set]);
   return (
     <>
       {shortcutsOpen ? <ShortcutsModal /> : null}

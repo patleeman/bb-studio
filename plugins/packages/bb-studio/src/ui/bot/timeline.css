@@ -48,3 +48,11 @@
   outline-offset: -1px;
   transition: opacity 140ms ease;
 }
+[data-studio-vim-row="true"] {
+  outline: 1px solid color-mix(in oklab, var(--foreground) 22%, transparent);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+[data-studio-vim-caret="block"] {
+  caret-color: var(--foreground);
+}

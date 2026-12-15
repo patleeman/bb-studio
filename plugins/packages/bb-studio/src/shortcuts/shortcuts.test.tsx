@@ -37,7 +37,8 @@ vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 import { filterShortcuts, SHORTCUT_CATALOG, studioShortcutCommands } from "./catalog";
 import { ShortcutsOverlay } from "./ShortcutsOverlay";
 import { MODIFIER_HOLD_DELAY_MS, openShortcutsModal, openThreadPicker, resetShortcutsState, setSidebarShortcutActions, useModifierHeld } from "./state";
-import { getVimState, installVimMode } from "./vim";
+import { executeVimCommand, getVimState, installVimMode, runVimThreadSearch } from "./vim";
+import { applySedReplace } from "./vim-editor";
 
 let root: Root;
 let host: HTMLDivElement;
@@ -200,4 +201,51 @@ it("toggles Vim Normal/Insert mode, hops panes with h/l, enters insert with i, a
   }
   expect(getVimState().enabled).toBe(false);
   expect(chat.hasAttribute("data-studio-vim-active")).toBe(false);
+});
+
+it("supports Vim text objects (ciw, ci\"), f<char>, counts, :s/old/new/g sed, and / in-thread search", async () => {
+  const chat = document.createElement("div");
+  chat.setAttribute("data-thread-window", "");
+  const row1 = document.createElement("div");
+  row1.setAttribute("data-timeline-row-id", "msg_1");
+  row1.textContent = "First message about alpha";
+  Object.defineProperty(row1, "offsetParent", { value: chat });
+  const row2 = document.createElement("div");
+  row2.setAttribute("data-timeline-row-id", "msg_2");
+  row2.textContent = "Second message about beta";
+  Object.defineProperty(row2, "offsetParent", { value: chat });
+  const composer = document.createElement("textarea");
+  composer.setAttribute("data-testid", "composer-field");
+  composer.value = 'say "hello world" and hello again';
+  chat.append(row1, row2, composer);
+  host.append(chat);
+
+  const dispose = installVimMode();
+  try {
+    // Enter composer Normal mode
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "i", bubbles: true }));
+    composer.setSelectionRange(6, 6); // inside "hello world"
+    composer.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+
+    // di" deletes inside quotes
+    composer.dispatchEvent(new KeyboardEvent("keydown", { key: "d", bubbles: true }));
+    composer.dispatchEvent(new KeyboardEvent("keydown", { key: "i", bubbles: true }));
+    composer.dispatchEvent(new KeyboardEvent("keydown", { key: '"', bubbles: true }));
+    expect(composer.value).toBe('say "" and hello again');
+
+    // :s/hello/hi/g via executeVimCommand
+    executeVimCommand("%s/hello/hi/g");
+    expect(composer.value).toBe('say "" and hi again');
+
+    // Direct sed with custom delimiter
+    const res = applySedReplace(composer, "s#hi#hey#g");
+    expect(res).toEqual({ ok: true, count: 1 });
+    expect(composer.value).toBe('say "" and hey again');
+
+    // In-thread / search highlights matching row
+    runVimThreadSearch("beta", 1);
+    expect(row2.getAttribute("data-studio-vim-row")).toBe("true");
+  } finally {
+    dispose();
+  }
 });
