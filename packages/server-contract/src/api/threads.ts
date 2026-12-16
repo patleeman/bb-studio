@@ -1,3 +1,4 @@
+import { forkSendMessageFields } from "./thread-notice.fork.js";
 import { z } from "zod";
 import {
   activeThinkingSchema,
@@ -215,7 +216,7 @@ export const createThreadRequestSchema = z
         path: ["originPluginId"],
       });
     }
-    if (value.originKind === null && value.input.length === 0) {
+    if (value.originKind === null && value.input.length === 0 && value.origin !== "plugin") {
       ctx.addIssue({
         code: "custom",
         message: "input must contain at least one entry",
@@ -318,7 +319,7 @@ const sendMessageRequestFieldsSchema = z.object({
   compactFirst: z.literal(true).optional(),
 });
 
-export const sendMessageRequestSchema = sendMessageRequestFieldsSchema;
+export const sendMessageRequestSchema = sendMessageRequestFieldsSchema.extend(forkSendMessageFields);
 export type SendMessageRequest = z.infer<typeof sendMessageRequestSchema>;
 
 /**
