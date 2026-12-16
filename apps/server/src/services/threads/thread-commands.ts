@@ -5,6 +5,7 @@ import {
   getLatestStoredInputAcceptedProviderThreadId,
   hasStoredSpawnAgentToolCall,
 } from "@bb/db";
+import { startsTurnForTurnContext, withTurnContext } from "./turn-context.fork.js";
 import {
   PromptInput,
   PromptMode,
@@ -334,6 +335,7 @@ export async function buildThreadStartCommand(
   args: ThreadStartCommandArgs,
 ): Promise<Extract<HostDaemonCommand, { type: "thread.start" }>> {
   await deps.providerRegistry.whenRegistrationsSettled();
+  args = await withTurnContext(args.thread.id, args);
   const runtimeContext = await resolveThreadRuntimeCommandConfig(deps, {
     thread: args.thread,
     environment: args.environment,
@@ -449,6 +451,7 @@ export async function prepareTurnSubmitCommandPayload(
   args: PrepareTurnSubmitCommandPayloadArgs,
 ): Promise<PreparedTurnSubmitCommandPayload> {
   await deps.providerRegistry.whenRegistrationsSettled();
+  args = await withTurnContext(args.thread.id, args, startsTurnForTurnContext(deps.db, args.thread.id, args.target.mode));
   const providerThreadId = requireProviderThreadId(
     args.providerThreadId ??
       requireDispatchableProviderThreadId(deps, args.thread.id),
