@@ -1,3 +1,10 @@
+import {
+  EMPTY_FORK_SLOTS,
+  FORK_SLOT_KINDS,
+  stampForkSlots,
+  type ForkRegistrationSet,
+  type ForkSlotSnapshot,
+} from "./fork-slots";
 import coreThreadInfo from "@/core-contributions/thread-info";
 import coreMessageTime from "@/core-contributions/message-time";
 import { collectCoreContributionSlots } from "@/lib/core-contributions";
@@ -74,7 +81,7 @@ const coreThreadInfoSections = collectCoreContributionSlots(
   "threadInfoSections",
 );
 
-export interface PluginRegistrationSet {
+export interface PluginRegistrationSet extends ForkRegistrationSet {
   appContext?: object;
   appSlots?: readonly CollectedAppSlot[];
   homepageSections: readonly PluginHomepageSectionRegistration[];
@@ -220,7 +227,7 @@ export interface PluginEnvironmentProviderInputsSlot
 export interface PluginMachineProviderInputsSlot
   extends PluginMachineProviderInputsRegistration, PluginSlotBase {}
 
-export interface PluginSlotSnapshot {
+export interface PluginSlotSnapshot extends ForkSlotSnapshot {
   appSlots: readonly (CollectedAppSlot & PluginSlotBase)[];
   homepageSections: readonly PluginHomepageSectionSlot[];
   settingsSections: readonly PluginSettingsSectionSlot[];
@@ -263,6 +270,7 @@ export interface PluginSlotSnapshot {
 }
 
 export const EMPTY_PLUGIN_SLOT_SNAPSHOT: PluginSlotSnapshot = {
+  ...EMPTY_FORK_SLOTS,
   appSlots: [],
   homepageSections: [],
   settingsSections: [],
@@ -313,6 +321,7 @@ export type PluginSlotKind = keyof PluginSlotSnapshot;
 type SlotKind = PluginSlotKind;
 
 const SLOT_KINDS: readonly SlotKind[] = [
+  ...FORK_SLOT_KINDS,
   "appSlots",
   "homepageSections",
   "settingsSections",
@@ -442,6 +451,7 @@ function flattenRegistrations(
     ),
   ];
   return {
+    ...stampForkSlots(set, stamp),
     appSlots: stamp(set.appSlots),
     homepageSections: stamp(set.homepageSections),
     settingsSections: stamp(set.settingsSections),

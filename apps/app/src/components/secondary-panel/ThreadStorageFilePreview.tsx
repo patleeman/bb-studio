@@ -1,3 +1,4 @@
+import { ForkFolderFallback, type ForkLocalPath } from "./ForkFinder";
 import {
   FilePreview as FilePreviewSurface,
   type FilePreviewFile,
@@ -43,6 +44,7 @@ interface SecondaryPanelFilePreviewProps {
   statusLabel?: string | null;
   headerAccessory?: ReactNode;
   notFoundMessage?: string;
+  localPath?: ForkLocalPath | null;
 }
 
 interface BuildTextPreviewFileArgs {
@@ -192,6 +194,7 @@ export function SecondaryPanelFilePreview({
   statusLabel = null,
   headerAccessory = null,
   notFoundMessage,
+  localPath = null,
 }: SecondaryPanelFilePreviewProps) {
   const requestCodeWorkers = useRequestPierreWorkerPool();
   useEffect(() => {
@@ -208,7 +211,9 @@ export function SecondaryPanelFilePreview({
   });
   return (
     <MarkdownLocalImageRecheckContext.Provider value={contentUpdatedAt}>
+    <ForkFolderFallback localPath={localPath} failed={state.kind === "error"}>
       <FilePreviewSurface
+        localPath={localPath}
         path={activePath}
         download={
           filePreview &&
@@ -236,6 +241,7 @@ export function SecondaryPanelFilePreview({
         {...(notFoundMessage === undefined ? {} : { notFoundMessage })}
         state={state}
       />
+    </ForkFolderFallback>
     </MarkdownLocalImageRecheckContext.Provider>
   );
 }

@@ -1,4 +1,6 @@
+import { migrateLegacyStudioBbLink } from "./services/system/cli-command.fork.js";
 import { createDesktopAppUpdateService } from "./services/system/desktop-app-update.js";
+import { adoptUiTokenHash } from "./services/plugins/ui-token.fork.js";
 import { isSignInRequired } from "./services/access/require-sign-in.js";
 import {
   AUTO_UPDATE_CHECK_MS,
@@ -155,6 +157,7 @@ export async function runServer(serverConfig: ServerConfig): Promise<void> {
     dataDir: serverConfig.BB_DATA_DIR,
     logger,
   });
+  adoptUiTokenHash(process.env);
   let diagnosticsEnabled = () => false;
   const db = initDb(serverConfig.databasePath, {
     slowQueryThresholdMs: () => (diagnosticsEnabled() ? 25 : 100),
@@ -394,6 +397,7 @@ export async function runServer(serverConfig: ServerConfig): Promise<void> {
     platform: process.platform,
     windowsUserPath: createWindowsUserPath(process.env),
   });
+  void migrateLegacyStudioBbLink({ env: process.env, homeDir: homedir(), launcherPath: serverConfig.BB_CLI_LAUNCHER ?? null, log: (message) => logger.info(message), platform: process.platform }).catch((error: unknown) => logger.warn({ err: error }, "bbs link update failed"));
   const access = createAccessService({
     db,
     localToken: await readOrCreateLocalAccessToken(runtimeConfig.dataDir),

@@ -1,3 +1,4 @@
+import { resolveSqliteMmapSize } from "./mmap-size.fork.js";
 import Database from "better-sqlite3";
 import { resolve } from "node:path";
 import { performance } from "node:perf_hooks";
@@ -428,7 +429,7 @@ export function createConnection(
   sqlite.pragma("foreign_keys = ON");
   sqlite.pragma("synchronous = NORMAL");
   sqlite.pragma(`cache_size = -${SQLITE_CACHE_SIZE_KIB}`);
-  sqlite.pragma(`mmap_size = ${SQLITE_MMAP_SIZE_BYTES}`);
+  sqlite.pragma(`mmap_size = ${resolveSqliteMmapSize(sqlite, SQLITE_MMAP_SIZE_BYTES)}`);
   sqlite.pragma(`busy_timeout = ${SQLITE_BUSY_TIMEOUT_MS}`);
   registerHostPathSqlFunctions(sqlite);
   instrumentSqliteClient(sqlite, options);

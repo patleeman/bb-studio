@@ -1,4 +1,6 @@
 #!/usr/bin/env node
+import { withoutForkUiTokenHash } from "./fork-ui-token-env.js";
+import { guardStudioCliEnv } from "@bb/config/cli-command";
 import { readLocalAccessTokenSync } from "@bb/config/local-access-token";
 import {
   hostToolchain,
@@ -2646,7 +2648,9 @@ export function createServerEnv(args: CreateServerEnvArgs): NodeJS.ProcessEnv {
 
 export function createDaemonEnv(args: CreateDaemonEnvArgs): NodeJS.ProcessEnv {
   return {
-    ...hostToolchain.environment(stripThreadContextEnv(args.env)),
+    ...hostToolchain.environment(
+      withoutForkUiTokenHash(stripThreadContextEnv(args.env)),
+    ),
     BB_APP_VERSION: args.context.appVersion,
     BB_BRIDGE_DIR: args.context.daemonBundleDir,
     BB_CLI_DIR: args.context.daemonBundleDir,
@@ -2659,7 +2663,7 @@ export function createDaemonEnv(args: CreateDaemonEnvArgs): NodeJS.ProcessEnv {
 
 function createCliEnv(args: CreateCliEnvArgs): NodeJS.ProcessEnv {
   const cliEnv: NodeJS.ProcessEnv = {
-    ...args.env,
+    ...withoutForkUiTokenHash(args.env),
     BB_APP_VERSION: args.context.appVersion,
     BB_HOST_DAEMON_PORT: String(args.context.daemonPort),
     [MACHINE_INSTALLER_ENV_NAME]: join(
@@ -2872,6 +2876,7 @@ export async function resolveBbCliRuntime(
 export async function runBbCli(
   cliArgs: string[] = process.argv.slice(2),
 ): Promise<void> {
+  guardStudioCliEnv(process.env, homedir());
   const runtime = await resolveBbCliRuntime({
     entrypointUrl: import.meta.url,
     env: process.env,

@@ -1,3 +1,4 @@
+import { redactSecrets } from "./redact.fork.js";
 import { randomUUID } from "node:crypto";
 import { PluginCliError, cliCommand, defineCli } from "@get-bb/plugin-sdk";
 import { definePlugin, type Context } from "@get-bb/plugin-sdk/next";
@@ -586,9 +587,9 @@ export function createPushNotificationsApply(
               const view = await status();
               return {
                 exitCode: 0,
-                stdout: input.options.json
+                stdout: redactSecrets(input.options.json
                   ? JSON.stringify(view)
-                  : formatStatus(view),
+                  : formatStatus(view)),
               };
             },
           }),
