@@ -12,14 +12,14 @@ describe("fast titles", () => {
     vi.useFakeTimers();
     installFastTitles(document, { replace: true });
     document.body.innerHTML = `
-      <div data-bb-plugin-root>
+      <div data-bb-plugin="studio" data-bb-plugin-root>
         <button id="a" title="Reload"><span id="a-icon"></span></button>
         <button id="b" title="Close"></button>
       </div>
       <button id="host" title="Host button"></button>
-      <div data-bb-plugin-root>
+      <div data-bb-plugin="studio" data-bb-plugin-root>
         <div id="pane" title="Release notes.md">
-          <div data-bb-plugin-root><p id="page-text">Page body</p><iframe id="frame" title="Embedded view"></iframe></div>
+          <div data-bb-plugin="studio" data-bb-plugin-root><p id="page-text">Page body</p><iframe id="frame" title="Embedded view"></iframe></div>
         </div>
       </div>`;
   });

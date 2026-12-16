@@ -246,12 +246,14 @@ describe("the tools, with no window on screen", () => {
     expect(await call("workbench_open", { type: "page", id: "pg_plan", force: true })).toBe('Opened "Plan" (key "wt_1") and selected it.');
   });
 
-  it("still needs a window for pop_out and arrange, and says so when none shows the conversation", async () => {
-    const { call, published } = tools();
+  it("saves panel visibility off-screen, and still needs a window for pop_out and window-only arrange", async () => {
+    const { call, published, store } = tools();
     await call("workbench_open", { type: "page", id: "pg_plan" });
     expect(await call("workbench_tab", { action: "pop_out", key: "wt_1" })).toBe(OFF_SCREEN);
-    expect(await call("workbench_arrange", { layout: "panel only" })).toBe(OFF_SCREEN);
-    expect(published).toHaveLength(2);
+    expect(await call("workbench_arrange", { layout: "panel only" })).toBe(`Saved workbench panel open in this conversation's Workspace. ${NOT_SHOWN}`);
+    expect(store.get("thr_1").panelOpen).toBe(true);
+    expect(await call("workbench_arrange", { panes: 2 })).toBe(OFF_SCREEN);
+    expect(published).toHaveLength(3);
     expect(published[0]).toMatchObject({ op: { type: "popOut", key: "wt_1", item: "page:pg_plan" } });
   });
 

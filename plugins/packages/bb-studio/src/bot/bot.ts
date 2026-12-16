@@ -154,9 +154,9 @@ export class Bots {
   /** Every Bot, in custom sort_order when set, else primary first (BOT_ID, else oldest). */
   private rows(): BotRow[] {
     try {
-      return this.deps.db.prepare("SELECT * FROM bots ORDER BY sort_order IS NULL, sort_order, (id = ?) DESC, created_at, id").all(BOT_ID) as BotRow[];
+      return this.deps.db.prepare("SELECT * FROM bots ORDER BY sort_order IS NULL, sort_order, (id = ?) DESC, created_at, rowid, id").all(BOT_ID) as BotRow[];
     } catch {
-      return this.deps.db.prepare("SELECT * FROM bots ORDER BY (id = ?) DESC, created_at, id").all(BOT_ID) as BotRow[];
+      return this.deps.db.prepare("SELECT * FROM bots ORDER BY (id = ?) DESC, created_at, rowid, id").all(BOT_ID) as BotRow[];
     }
   }
 

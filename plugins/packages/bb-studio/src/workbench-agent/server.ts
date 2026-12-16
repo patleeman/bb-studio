@@ -254,7 +254,7 @@ export async function toolOp(name: ToolName, input: object, threadId: string, de
   switch (name) {
     case "workbench_list": return { type: "list" };
     case "workbench_open": return openOp(input as OpenInput, threadId, deps);
-    case "workbench_stage": return "Use workbench_stage directly.";
+    case "workbench_stage": return "Use workbench (op: stage) directly.";
     case "workbench_tab": {
       const tab = input as TabInput;
       return { type: tab.action === "pop_out" ? "popOut" : tab.action, key: tab.key, force: tab.force === true };

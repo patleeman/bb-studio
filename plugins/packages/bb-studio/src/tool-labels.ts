@@ -29,6 +29,7 @@ export const TOOL_LABELS: Readonly<Record<string, Labels>> = {
   code_comment_reply: ["Replying to a code comment", "Replied to a code comment"],
   workbench_list: ["Reading the workbench", "Read the workbench"],
   workbench_open: ["Opening a tab", "Opened a tab"],
+  workbench_stage: ["Staging the workbench", "Staged the workbench"],
   workbench_tab: ["Changing a tab", "Changed a tab"],
   workbench_arrange: ["Arranging the workbench", "Arranged the workbench"],
   pages_list: ["Listing pages", "Listed pages"],
@@ -84,6 +85,11 @@ export const TOOL_LABELS: Readonly<Record<string, Labels>> = {
   bots_list: ["Listing Bots", "Listed Bots"],
   bot_tell: ["Messaging a Bot", "Messaged a Bot"],
   dataset_review: ["Opening dataset review", "Opened dataset review"],
+  council_presets: ["Working on council presets", "Worked on council presets"],
+  council_convene: ["Convening a council", "Convened a council"],
+  council_message: ["Messaging a council", "Messaged a council"],
+  council_cross_check: ["Cross-checking a council", "Cross-checked a council"],
+  council_read: ["Reading a council", "Read a council"],
 };
 
 export function withToolLabel<Tool extends { name: string; presentation?: { label?: unknown; [key: string]: unknown } }>(tool: Tool): Tool {

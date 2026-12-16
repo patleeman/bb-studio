@@ -24,6 +24,7 @@ describe("openAppPath", () => {
   /** A slot element that routes link clicks the way BB's delegate does. */
   function slot(routed: string[]) {
     const root = document.createElement("div");
+    root.dataset.bbPlugin = "studio";
     root.dataset.bbPluginRoot = "";
     root.addEventListener("click", (event) => {
       const link = (event.target as Element).closest("a[href]");
@@ -62,6 +63,7 @@ describe("openAppPath", () => {
   it("skips portalled retained views, which BB doesn't listen on", () => {
     const routed: string[] = [];
     const retained = document.createElement("div");
+    retained.dataset.bbPlugin = "studio";
     retained.dataset.bbPluginRoot = "";
     retained.dataset.bbPortaledOverlay = "";
     document.body.append(retained);
@@ -88,6 +90,7 @@ describe("openAppPath", () => {
 describe("openAppPath when BB stops propagation", () => {
   it("does not navigate a second time", () => {
     const root = document.createElement("div");
+    root.dataset.bbPlugin = "studio";
     root.dataset.bbPluginRoot = "";
     root.addEventListener("click", (event) => { event.preventDefault(); event.stopPropagation(); });
     document.body.append(root);

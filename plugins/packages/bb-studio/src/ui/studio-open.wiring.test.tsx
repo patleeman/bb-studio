@@ -263,6 +263,12 @@ const ALLOWED = new Set([
   "src/ui/automations/AutomationTab.tsx",
   // Hand off to thread (header button, ⌥⌘↵) opens the thread an Instant chat became: it opens no item.
   "src/ask/ui/Handoff.tsx",
+  // Councils are Studio routes (and member threads), not items.
+  "src/councils/ui/CouncilView.tsx",
+  "src/ui/conversations/NewConversation.tsx",
+  "src/ui/conversations/UnassignedThreadsSection.tsx",
+  // Global keyboard shortcuts jump to Studio top-level routes (new Bot, Memory, Studio, Settings), not items.
+  "src/shortcuts/vim-commands.ts",
 ]);
 const LOW_LEVEL = /\b(?:openAppPath|useOpenMain|useOpenThreadTab|openWorkspaceItem)\s*\(/;
 
