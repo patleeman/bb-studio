@@ -1,0 +1,905 @@
+{
+  "about": "Every upstream file the fork edits by hand. seam names the section of STUDIO_FORK.md; intent says what the edit must keep doing after a conflict is resolved; budget is the most added plus removed lines the file may carry. Checked by scripts/fork/check-core-diff.mjs.",
+  "files": {
+    "AGENTS.md": {
+      "seam": "rules",
+      "intent": "Points agents at AGENTS.fork.md before upstream's guidelines.",
+      "budget": 4
+    },
+    "CLAUDE.md": {
+      "seam": "rules",
+      "intent": "Loads AGENTS.fork.md for Claude Code.",
+      "budget": 4
+    },
+    "apps/app/src/components/commands/CommandPaletteDialog.tsx": {
+      "seam": "command-palette",
+      "intent": "One fork import at the top of the file (ForkCommandPalette.tsx). The dialog's body (bb's command list or ThreadSearchPaletteMode) is wrapped in <ForkCommandPalette>, given openCount, searchingThreads, actions, installedPlugins, chooseAction and runAfterClose; it draws the first slots.experimental_commandPalette registration instead of its children, and the children when there is none or it crashed. The Escape handler first returns when forkCommandPaletteEscape(event) is true (the replacement's experimental_onEscape handler claimed the key), then keeps the dialog open to leave search mode only when forkCommandPaletteActive() is false, so Escape otherwise closes a replacement.",
+      "budget": 6
+    },
+    "apps/app/src/components/layout/AppLayout.tsx": {
+      "seam": "narrow-window, workbench, approvals, item-drag, pop-out, app-backdrop, new-conversation",
+      "intent": "One fork import at the top of the file (components/fork/ForkLayout.tsx). SidebarStateBridge's sidebar state goes through useForkLayoutBridge(useAtom(sidebarOpenAtom)): useNarrowWindowSidebar.fork.ts collapses the sidebar below 1100px and keeps it closed in a bare window. ForkLayoutHosts is the first child of the content shell: ForkAppBackdropHost (slots.experimental_appBackdrop: the backdrop portaled behind the layout, its appearance on <html>), ForkApprovalHost (pending approvals to the desktop dialog or bb's own), ForkItemDropHost (bb's composer, side panel and main view as drop targets for slots.experimental_itemDrop) and ForkTabReturnHost. In a bare window (isBareWindow: loaded with ?bbBare=1 by experimental_popOut) AppLayoutSidebar, SidebarTriggerOverlay and the AppHeader are not rendered: two inserted guard lines around each of the first two, one condition in showHeader. The thread.new command (Mod+N) runs useForkNewConversation() (ForkNewConversation.ts, imported at the top of the file) first, so a plugin's slots.experimental_newConversation can open its own new conversation; otherwise bb's new-thread page.",
+      "budget": 14
+    },
+    "apps/app/src/components/pickers/model-load-error-message.tsx": {
+      "seam": "model-load-notice",
+      "intent": "ModelLoadErrorMessage draws forkModelLoadNotice (ForkModelLoadNotices.tsx) right after \"Could not load models for …\", so plugins' slots.experimental_modelLoadNotice components can state why (an Account Pooler that is signed out). The fork import sits at the top of the file.",
+      "budget": 2
+    },
+    "apps/app/src/components/pickers/ModelReasoningPicker.tsx": {
+      "seam": "composer-labels, model-picker-gate, picker-browse, sign-in-errors",
+      "intent": "An unknown model id shows a readable label (formatUnknownModelLabel, unknownModelLabel.fork.ts, imported at the top of the file) instead of the raw id, and the trigger's reasoning half comes from triggerReasoningLabel (same file): a model the catalog lacks still shows its stored level, so a thread reads \"Opus 5.5 Medium\" like the new-thread page. ModelReasoningPicker returns forkModelPickerGate(<Popover…>, { hasSelectedModel }) (components/fork/ForkModelPickerGate.tsx, imported at the top of the file), so a plugin's slots.experimental_modelPickerGate can stand in for the picker (Studio's \"Sign in\" while no provider is ready). A provider tab click only browses: handleProviderSelect takes commit (default true) and the tab's onClick passes false, so onSelectedProviderChange is not called and the tab shows that provider's models as a preview; picking a model or a reasoning level while previewing sends one onProviderModelChange(previewPick(...)) (previewPick.fork.ts, imported at the top of the file) with the provider, model and level together, so the composer never stores a model under the old provider; without that prop it falls back to onSelectedProviderChange then onModelChange. The provider cycle chord still commits. A provider tab whose provider isn't signed in draws SignedOutTabMark (signedOutProviders.fork.tsx, imported at the top of the file, its states from useSignedOutProviderIds). The browse preview starts from the model last used with that provider (useRememberedProviderModel, rememberedProviderModel.fork.ts, imported at the top of the file: the model any composer last showed for it this session, else the stored one) when its catalog is verified, so picking only a level on another provider's tab keeps that model, or the default when it's gone. The tabs are drawn in signedInFirst order, and useBrowseSignedInOnOpen (both signedOutProviders.fork.tsx) browses the first signed-in provider's tab when the picker opens while the selected provider is signed out and the user isn't browsing yet. A clicked model, or a clicked level outside handoff mode, closes the picker; arrow keys change the level with it open.",
+      "budget": 60
+    },
+    "apps/app/src/components/secondary-panel/NewTabFileSearch.tsx": {
+      "seam": "new-tab-items",
+      "intent": "Plugin New Tab items flow through NewTabFileSearch.fork.tsx: useForkNewTab merges plugin recents into the recent list and gives search results; a `fork` entry kind and a `fork` section (between files and recent) render them with ForkNewTabRow and ForkNewTabResults, Enter opens them, and {fork.node} mounts the plugins' useRecents collectors. The `actions` prop is renamed registeredActions and passed through useForkNewTabActions, which drops action tabs registered with experimental_showInNewTab: false from the Actions list and action search. The idle Actions list is drawn as one NewTabActions per group from useForkNewTabActionGroups, with the group's label (bb's Actions first, then experimental_newTabGroup headings). The fork import sits at the top of the file.",
+      "budget": 32
+    },
+    "apps/app/src/components/secondary-panel/NewTabActions.tsx": {
+      "seam": "new-tab-items",
+      "intent": "NewTabActions takes an optional label prop for its section heading, defaulting to \"Actions\", so the New Tab page can draw one reorderable list per experimental_newTabGroup heading.",
+      "budget": 5
+    },
+    "apps/app/src/components/secondary-panel/SecondaryPanelLayout.tsx": {
+      "seam": "narrow-window",
+      "intent": "renderAsDrawer goes through useForkPanelDrawer (lib/fork-narrow-panel.ts): below 1000px wide the side panel uses bb's compact drawer (an overlay the panel shortcut toggles) instead of sitting inline; fork.css narrows that drawer on non-phone widths.",
+      "budget": 3
+    },
+    "apps/app/src/components/pickers/PermissionModePicker.tsx": {
+      "seam": "composer-labels",
+      "intent": "The compact permission labels are off (FORK_PERMISSION_COMPACT_LABELS in unknownModelLabel.fork.ts), so the label keeps a stable width and the row under the composer does not shift. One import at the top, one changed line.",
+      "budget": 3
+    },
+    "apps/app/src/components/plugin/PluginPanelRightPanelHost.tsx": {
+      "seam": "workbench-global-tabs",
+      "intent": "Plugin pages show fixed plugin tabs in their side panel (through the merged tab state). One call, useForkCloseFileTabCommand (workbenchFork.tsx), between the panel.newTab and panel.reopenClosedTab handlers, keeps Mod+W closing the active file tab there. One line inside the AppNavigationHostProvider, after the AppPanelTabsPublisher, mounts forkPageWorkbenchSurface(pluginId, panel id, panelStateId) so experimental_workbench(\"page:<pluginId>/<panelId>\") reaches this page's panel.",
+      "budget": 3
+    },
+    "apps/app/src/components/promptbox/FollowUpPromptBox.tsx": {
+      "seam": "composer-footer",
+      "intent": "Renders PluginComposerFooter (ForkComposerFooter.tsx, which resolves the slots' experimental_footer items itself) in the row under an existing thread's input, before bb's own controls. The context-window ring sits in a data-fork-context-control wrapper with PluginComposerFooter placement=\"context\" before it, so a plugin item (Studio's prompt-cache clock) and the ring read as one control.",
+      "budget": 10
+    },
+    "apps/app/src/components/secondary-panel/SecondaryPanelTabStrip.tsx": {
+      "seam": "workbench, item-drag, close-all",
+      "intent": "One row of tabs, with every rule in workbenchFork.tsx: fixedPanelTabsFirst sorts fixed plugin tabs to the front, useFixedPanelTabDisplay turns off dragging for them, FixedPanelTabGroupEnd draws the divider after the last fixed tab, and PanelTabActionMenuItems is the one line that puts the fork's pane move and pop-out items first in a tab's context menu. Tabs shrink instead of scrolling early, and the active tab always shows its close button. Every non-fixed tab is a native drag source: usePanelTabNativeDrag returns the draggable/onDragStart/onDragEnd props spread on the tab's wrapper (after dnd-kit's listeners), and when it does, the wrapper's onPointerDown skips bb's pane drag (onBeginTabDrag); the mouse sensor is InertMouseSensor so the mouse never starts dnd-kit's sort, while touch keeps dnd-kit's sensor, the sort and PanelTabItemDragSource (one line inside the DndContext, sending the item payload to whatever is under the pointer outside the strip). Close all tabs: the close scope gains \"all\" (every tab but the pinned ones, and it does not select a tab first); ForkCloseAllTabsMenuItem (closeAllTabs.fork.tsx, imported at the top of the file) is the one line after Close tabs to the right, and useForkCloseAllTabsCommand(isPanelOpen, tabs, handleCloseTabs) is the one line that answers the panel.closeAll shortcut.",
+      "budget": 48
+    },
+    "apps/app/src/components/secondary-panel/SidebarSplitContainer.tsx": {
+      "seam": "workbench-panes",
+      "intent": "bb's split container, limited by workbenchSplitLimits.fork.ts through one fork import at the top of the file: MAX_PANES is WORKBENCH_MAX_PANES (2); a stored layout is restored only when restoresWorkbenchSplit accepts it (a row of up to two panes); canMoveSidebarActiveTab is false while WORKBENCH_MOVE_PANE_CONTROLS is false (no left/right/top/bottom move grid); a tab drag engages only inside the panel (isPointInWorkbench) and also when it leaves its pane's tab row sideways; limitWorkbenchDrop wraps decide (one pane: right edge only; two panes: the other pane, as a center drop). One hook line, useWorkbenchSplits, before the first early return, hands moveTab, removeSplit, resize and commitState to the menu items and the plugin API.",
+      "budget": 13
+    },
+    "apps/app/src/components/secondary-panel/ThreadSecondaryPanel.tsx": {
+      "seam": "workbench, workbench-panes, close-all",
+      "intent": "usePinnedFixedPanelTabs marks the fixed plugin tabs that apply to this panel as pinned, which is what removes their close button and keeps them out of Close other tabs and the mobile pager's close. WorkbenchPanelScope wraps the tab row so tab menu items know which panel they are in. PinnedIconTabsDivider follows bb's own icon tabs when no fixed plugin tab does. WORKBENCH_NEW_TAB_IN_EVERY_PANE gives every split pane its own New Tab button (one condition in each of the two new-tab lines of renderPane). renderPanelTabGroup takes the pane's isFocused (one field, one destructure, one argument) and passes it to WorkbenchPanelScope, so only the focused panel pane's strip answers the Close all tabs shortcut.",
+      "budget": 23
+    },
+    "apps/app/src/components/secondary-panel/usePanelTabPresenter.tsx": {
+      "seam": "workbench",
+      "intent": "Uses the per-instance icon for plugin action tabs.",
+      "budget": 3
+    },
+    "apps/app/src/components/sidebar/AppSidebar.tsx": {
+      "seam": "sidebar, new-conversation",
+      "intent": "Renders PluginSidebarSections (ForkSidebarSections.tsx, imported at the top of the file) with placement=\"footer\" right before the footer; the in-scroll sections are drawn by SidebarThreadListContent (PluginThreadList.tsx). Nothing else: the rail and the sidebar footer are upstream's. handleNewChat (the sidebar's New thread row) asks useForkNewConversation() (ForkNewConversation.ts, imported at the top of the file) first, the same way as Mod+N.",
+      "budget": 9
+    },
+    "apps/app/src/components/thread/timeline/ThreadTimelineRows.tsx": {
+      "seam": "quiet-turns, sign-in-errors, unread-divider, message-metadata-below",
+      "intent": "A finished assistant message that a plugin's reply classifier calls quiet (useQuietReply, lib/fork-reply-classifiers.ts, which redraws the row when a classifier registers after it was drawn) draws as QuietTurnMarker instead of a message. Core has no rule of its own. A system row that is a sign-in error draws forkSignInErrorBody (SignInErrorActions.fork.tsx, imported at the top of the file: Sign in runs the provider's login command in a terminal, Pick another model opens the picker) instead of the detail code box. findUnreadDividerIndex moves the divider back to the first unread row of the reply's turn with unreadDividerTurnStart (unreadDividerTurnStart.fork.ts, imported at the top of the file), so NEW never sits between a Thought or tool row and its reply. buildTimelineRowsListItems skips a settled Thought row with no text (isEmptyThought, emptyThought.fork.ts, imported at the top of the file); a thought with text, deferred text or still running is always drawn. TimelineRowsList builds its items from useRelayedFold's rows and provides its folded ids (relayedFold.fork.tsx, imported at the top of the file): a message that came into the thread whose turn ends in a quiet reply folds with that reply into its own row; ConversationRow wraps its content in RelayedRowFolded so that row draws a check, and a compaction bb ran on its own (a system row with a compaction subject) draws as a labelled QuietTurnMarker in its place. User and assistant conversation rows pass belowMetadata={<MessageMetadata placement=\"below\" {...metadata} />} to ConversationMessageContent.",
+      "budget": 31
+    },
+    "apps/app/src/components/ui/tab-pill.tsx": {
+      "seam": "workbench",
+      "intent": "keepCloseVisibleWhenActive: the active tab's close button stays visible.",
+      "budget": 12
+    },
+    "apps/app/src/lib/fixed-panel-tabs.ts": {
+      "seam": "workbench-global-tabs",
+      "intent": "One import at the top and one line after resetFixedPanelTabsStateForTest create forkFixedPanelTabs (fixed-panel-tabs.fork.ts) from the thread-owned atom family. getFixedPanelTabsStateAtom returns forkFixedPanelTabs.merged (withGlobalPanelTabs, fork-global-panel-tabs.ts), so reads and writes see fixed plugin tabs before the surface's own and a write that would close one is ignored. useFixedPanelTabsState hydrates the owned atom (forkFixedPanelTabs.owned) and returns the merged state; useUpdateFixedPanelTabsState writes through the merged atom inside forkFixedPanelTabs.ownedTabs and persists only the thread's own tabs (owned.before/owned.after), so fixed tabs are never saved into a thread. forkFixedPanelTabs.ids lists this window's thread panels for tab renames (fork-tab-titles.ts).",
+      "budget": 19
+    },
+    "apps/app/src/lib/plugin-navigation-hooks.ts": {
+      "seam": "app-route, pop-out, thread-switch-perf",
+      "intent": "createBbNavigate spreads createForkNavigate(pluginId, latest) (plugin-navigation.fork.ts: experimental_toAppPath, experimental_popOut, experimental_workbench, experimental_renameTab, experimental_closeFixedTab) first into the navigate object it returns, so useBbNavigate and every plugin action context (usePluginActionContextBinder, which thread actions use) carry the fork's methods. One import at the top of the file. On non-split toThread() cache misses (hidden Bot threads), navigates immediately to /threads/:id while prefetching bootstrap data in parallel instead of blocking route transition on an HTTP round-trip.",
+      "budget": 18
+    },
+    "apps/app/src/lib/plugin-panel-controller.ts": {
+      "seam": "workbench-global-tabs",
+      "intent": "openTab passes its options through withGlobalPlacement (fork-plugin-global-tabs.ts), inside the optional call so nothing happens without a controller: with experimental_global the tab becomes a fixed tab (placePluginTabInGlobal) before the surface opens it.",
+      "budget": 3
+    },
+    "apps/app/src/lib/plugin-sdk-app-impl.tsx": {
+      "seam": "sdk-tables",
+      "intent": "Spreads forkPluginSdkAppImplementation (plugin-sdk-app-impl.fork.tsx) first into the app's implementation of the SDK.",
+      "budget": 2
+    },
+    "apps/app/src/lib/plugin-slots.ts": {
+      "seam": "sdk-tables",
+      "intent": "The app's slot tables take the fork's slots from fork-slots.ts: the import at the top of the file, two extends, and one spread each, as the FIRST entry, in the empty snapshot, the kinds list and the stamping step (upstream appends at the end).",
+      "budget": 14
+    },
+    "apps/app/src/lib/split-layout/ops.ts": {
+      "seam": "splits-off, workbench-panes",
+      "intent": "MAIN_SPLITS_ENABLED = false caps the main view at one pane (MAX_PANES). splitPane keeps upstream's tree limit of 8 (SPLIT_TREE_MAX_PANES), since every main-view caller checks MAX_PANES before splitting and the side panel's split needs the shared operation.",
+      "budget": 6
+    },
+    "apps/app/src/main.tsx": {
+      "seam": "fork-styles",
+      "intent": "Imports fork.css right after app.css, so the fork's unlayered rules (sidebar header row, focus rings, narrow drawer width) win over bb's layered ones.",
+      "budget": 1
+    },
+    "apps/app/src/views/thread-detail/SplitThreadArea.tsx": {
+      "seam": "pane-close",
+      "intent": "Both single-pane paths (StandalonePaneContent's onRequestClose and the single WorkspacePaneContent's onClosePane) treat a plugin-panel like a thread or the New thread screen: no close button, since a rail page alone in the main view has nowhere to close to. One condition on one line each; split panes keep theirs. focusPane and closePane are upstream's; experimental_useAppPanes uses its own copy in splitPaneActions.fork.ts.",
+      "budget": 4
+    },
+    "apps/app/src/views/thread-detail/ThreadScreen.tsx": {
+      "seam": "composer-replace, thread-banner, host-copy, sign-in-errors, thread-switch-perf",
+      "intent": "bb's prompt area is built as bbPromptArea and passed through forkComposerArea (ForkComposerReplace.tsx), so a plugin's experimental_replace can stand in for the composer in the thread page and in every ThreadChat; null stays null. In the page presentation (only ThreadDetailView draws it), forkThreadBanner (ForkThreadBanners.tsx) is the first child of the thread window, so plugins' slots.experimental_threadBanner rows sit above the transcript; ThreadChat's panel and transcript presentations draw none. Both fork imports sit at the top of the file. It passes forkPlaceholderState(timelineRows, …) (follow-up-placeholder.fork.ts, imported at the top of the file) to ThreadDetailPromptArea once the timeline has loaded. It passes signInRecovery(timelineRows, …) (signInRecovery.fork.ts, imported at the top of the file) as forkSignInRecovery the same way. TimelineViewportProvider omits key={thread.id} so PageShell and ThreadDetailPromptArea stay mounted across thread switches while TimelineViewportProvider and BottomAnchoredScrollBody reset per thread.",
+      "budget": 12
+    },
+    "apps/app/src/views/thread-detail/ThreadDetailHeader.tsx": {
+      "seam": "thread-header",
+      "intent": "The header asks useForkThreadHeader (components/fork/ForkThreadHeader.tsx) for the thread's decoration: the title text shown when not editing is its title (plugins' slots.experimental_threadHeader may replace it), and its after node is drawn right after the title div, before the actions menu; its end node is the first child of the header's workflow actions (the right end). useSidebarRename, the pane drag label and the rename save keep the real threadTitle.",
+      "budget": 6
+    },
+    "apps/cli/src/commands/server.ts": {
+      "seam": "export-timeout",
+      "intent": "One fork import (server-export-timeout.fork.ts): `bb server export` takes --timeout <seconds> (default 1800) and two commander hooks (preAction beginServerExportTimeout, postAction endServerExportTimeout) raise undici's headers timeout around the export action only (a process-wide dispatcher swap, fine for this one-shot command); the action body stays upstream's, so a server that needs more than 300 s to build its archive does not fail the export.",
+      "budget": 12
+    },
+    "apps/server/src/server.ts": {
+      "seam": "approvals, skills-registry-policy, thread-successor, list-quiet, provider-move, headless-approver",
+      "intent": "Registers the fork's approval routes (/api/v1/fork/approvals/*) beside the server-move routes. One fork import and registerSkillsRegistryGate(publicApi, deps.db) right before registerSkillsRegistryRoutes, so every /skills-registry request is first put to the plugins' registry policies (services/skills/registry-policy.fork.ts). One fork import and registerForkThreadSuccessors(deps.db) after the registry gate, so archived-thread errors can look up the handoff chain. One fork import and the /ws route's onOpen calls markListQuiet(socket, context.req.url) before onClientSocketOpen, so a client that opened /ws?listEvents=status is quiet (ws/list-quiet.fork.ts). One fork import and registerForkProviderMoveRoutes(publicApi, deps, pluginService) right after registerForkApprovalRoutes (the plugin service resolves plugin RPC callers for the move's \"by\"): POST/GET /api/v1/threads/:id/move-provider and /api/v1/fork/provider-move/* (services/threads/thread-provider-move-routes.fork.ts), which also hands deps.db to the turn-context seam. One fork import and registerForkHeadless(publicApi, deps) right after publicApi's browser-request guard and before every route (services/fork-headless/index.ts): with BB_STUDIO_HEADLESS_APPROVER=1 on a server no desktop app started, its middleware must run before the plugin routes (it marks a signed-in browser's plugin RPC requests as the app window and strips the headless session cookies and any UI token header before plugin HTTP/WebSocket routes), and it adds /api/v1/fork/headless/* (passkey sign-in).",
+      "budget": 12
+    },
+    "apps/server/src/services/plugins/plugin-service.ts": {
+      "seam": "quiet-turns, plugin-events, bundled-studio, secret-redaction",
+      "intent": "The thread.idle plugin event spreads forkIdleFields (quiet-turn.fork.ts: experimental_quiet) as its first field, on its own line. The events object also registers the fork's event wiring (registerForkPluginEvents: emitThreadEvent, the database, buildThreadDto, toHostRecord) so fork-plugin-events.ts can emit its three events. The bundled plugin list is withForkBundledPlugins(listBundledPluginRegistrations()) (builtin-registry.fork.ts, imported at the top of the file), so Studio reconciles as a built-in when its bundle is in the app; an existing install of the same id from another source (a path install) is left alone while its folder is there. Just before reconcileBundled, releaseDeadBundledInstalls (builtin-registry.fork.ts) drops a bundled id's path row whose folder is gone or its removed non-builtin row, and when opted in on a headless server promotes a compatible non-path Studio row; right after loadAll (before artifact GC), rollbackFailedBundledAdoptions restores the prior row and reloads it if an adopted bundle failed to start; the list's statusDetail falls back to forkReplacedInstallNote(row.id) so the replaced source shows on the plugin until restart. updateSettings passes the incoming values through forkKeepRedactedSettings (plugin-settings-redact.fork.ts, imported at the top of the file) with the values read before the write, and validates and writes what it returns, so a redacted value sent back unchanged keeps the stored secret and any other value holding a redaction label is refused.",
+      "budget": 25
+    },
+    "apps/server/src/services/threads/dispatch-attempt.ts": {
+      "seam": "system-compaction, thread-notices, agent-sender",
+      "intent": "compactThreadContext takes an optional reason; with one it dispatches with systemCompactionNotice(reason) (system-compaction.fork.ts, imported at the top of the file), so the compaction turn is the system's and its request carries { kind: \"compaction\", reason }, and runOperationDispatch passes the attempt's systemNotice on to sendThreadMessage. Without a reason the compaction is the user's, as upstream. resolveDispatchAuthor is told systemAuthored(systemNotice, senderThreadId) (automation-notice.fork.ts, imported at the top of the file): an automated input another thread sent stays that thread's turn; every other notice is the system's, as upstream. admitPendingThread passes requestThreadProvision ...spawnFirstTurnEscalation(args.author, args.payload, startContext) (agent-sender.fork.ts, imported at the top of the file): a pending thread's first turn that is the agent's only through the dispatch's startedOnBehalfOf (no sender in the message, none in the start context: a spawn from an agent) starts with the user's escalation (ask); another thread's message and a fork's seed keep upstream's.",
+      "budget": 10
+    },
+    "apps/server/src/services/threads/thread-lifecycle.ts": {
+      "seam": "fork-transcript",
+      "intent": "settleThreadStartCommandResult first asks restartForkFromTranscript(args) (services/threads/fork-start-fallback.fork.ts, imported at the top of the file) and returns its result when it handles a failed thread.start that carried a fork whose session copy failed (the error names the source session and the thread is still starting); otherwise the answer goes to the lifecycle machine as upstream. A fork whose session copy fails then starts from the transcript and writes no error row: with input it resends the start without the fork under the same request id, without input it settles the start request and moves the thread to idle through the lifecycle machine.",
+      "budget": 4
+    },
+    "apps/server/src/services/threads/thread-send.ts": {
+      "seam": "thread-successor, thread-notices, agent-sender",
+      "intent": "The archived check calls throwArchivedThread(thread) (services/threads/thread-successor.fork.ts), the same 409 thread_not_writable that also names the live thread a handoff left (details.successorThreadId). Permission escalation is resolved for escalationInitiator(initiator, systemNotice) (automation-notice.fork.ts, imported at the top of the file): an automated input keeps the user's escalation (ask), every other system turn keeps upstream's. The author is resolved with systemAuthored(systemNotice, senderThreadId), the same rule as at dispatch. resolveMessageSenderThreadId accepts the target thread itself as sender (an agent's message to its own thread is its turn, recorded with that sender); both agentThreadMessage wrappings skip a sender that is the target thread, so the agent never reads its own message as another agent's to answer; escalationInitiator gets senderThreadId === thread.id, which keeps such a turn's escalation ask.",
+      "budget": 14
+    },
+    "apps/server/src/services/threads/thread-create.ts": {
+      "seam": "idle-thread, agent-sender",
+      "intent": "A plugin's root thread with empty input (createsIdleThread and startsIdleThread, idle-thread.fork.ts, imported at the top of the file) is created pending with nothing queued and keeps its sessionOptions: no catalog default model is resolved and no first dispatch is attempted, so it stays idle until its first message. createPendingThreadAndAttemptFirstDispatch passes attemptDispatch startedOnBehalfOf: spawnedOnBehalfOf(deps.db, args.request) (agent-sender.fork.ts, imported at the top of the file): a create with a live senderThreadId (bb thread spawn from an agent) dispatches its first turn as that thread's agent turn; the start context keeps the request's own startedOnBehalfOf, so the thread still runs (only a fork seeds without running).",
+      "budget": 7
+    },
+    "apps/server/src/services/threads/thread-provisioning.ts": {
+      "seam": "agent-sender",
+      "intent": "RequestThreadProvisionArgs takes an optional escalationInitiator, and requestThreadProvision stores it (else the author's initiator) as the provision context's initiator, which only the thread start's permission escalation reads; the turn request event keeps the author's initiator. dispatch-attempt passes it for a spawn's first turn (agent-sender seam).",
+      "budget": 3
+    },
+    "apps/server/src/start-server.ts": {
+      "seam": "bring-over-token, cli-name",
+      "intent": "Calls adoptUiTokenHash(process.env) (services/plugins/ui-token.fork.ts) right after refuseInterruptedServerImport and before initDb, so the desktop app's per-launch UI token hash is read and removed from the environment before plugins or daemons run. A fork import at the top and one line after createCliCommandService: migrateLegacyStudioBbLink (cli-command.fork.ts) gives an old Studio `bb` link (before bbs) a `bbs` and `bb-studio` beside it, removes the old link only when another `bb` is on PATH, and logs what it did.",
+      "budget": 4
+    },
+    "plugins/bb-guide/plugin-authoring-docs.test.ts": {
+      "seam": "sdk-tables",
+      "intent": "receivedFields reads only the object parts of a callback's first parameter, skipping primitives and arrays, so a fork callback that takes a JsonValue (experimental_tab's experimental_instanceIcon(params)) is not checked for String and Array prototype members. One line.",
+      "budget": 2
+    },
+    "packages/bb-app/src/launcher.ts": {
+      "seam": "bring-over-token, cli-name",
+      "intent": "One fork import (withoutForkUiTokenHash, fork-ui-token-env.ts). createDaemonEnv and createCliEnv drop BB_STUDIO_UI_TOKEN_SHA256, so the host daemon (and every agent shell, provider and plugin host it starts) and bb commands never see the bring-over token's hash. createServerEnv keeps it, so every server start by this launcher, restarts included, gets the same hash. A second fork import (guardStudioCliEnv, @bb/config/cli-command) and one call at the start of runBbCli, guardStudioCliEnv(process.env, homedir()): Studio's launcher (bbs) drops stock bb's data folder, server and thread context, and follows BB_CLI only when it is Studio's (a `bbs` sits beside it), so it never runs stock bb's CLI with Studio's data folder.",
+      "budget": 9
+    },
+    "packages/db/src/connection.ts": {
+      "seam": "sqlite-mmap",
+      "intent": "One fork import (resolveSqliteMmapSize, mmap-size.fork.ts) at the top and one call in createConnection's `mmap_size` pragma, keeping SQLITE_MMAP_SIZE_BYTES everywhere except when BB_SQLITE_MMAP_SIZE overrides it or Linux statfs on the opened main database file reports OVERLAYFS_SUPER_MAGIC (where 0 uses standard pread/pwrite instead of a 1 GiB shared mmap).",
+      "budget": 3
+    },
+    "apps/server/src/routes/plugins.ts": {
+      "seam": "app-window-caller, secret-redaction",
+      "intent": "One fork import (forkAppWindowCaller, fork-app-window-caller.ts) and the caller handed to invokeRpcHandler in POST /plugins/:id/rpc/:method goes through it. A client call that carries the per-launch app token and neither x-bb-caller-thread nor x-bb-cli reaches the handler as { kind: \"client\", studioAppWindow: true }; every other caller is unchanged. GET /plugins/:id/logs returns its lines through redactSecrets (redact-secrets.fork.ts, imported at the top of the file), so log lines written before a plugin redacted its own text (a device token in an Expo error) never print.",
+      "budget": 9
+    },
+    "packages/domain/src/ui-preferences.ts": {
+      "seam": "workbench-global-tabs",
+      "intent": "Two lines at the top import and re-export ui-preferences.fork.ts, and two spreads put the fork's preference keys (FORK_UI_PREFERENCE_KEYS: the synced workbench.globalTabs, which stores the fixed plugin tabs) and their definitions FIRST in UI_PREFERENCE_KEYS and uiPreferenceDefinitions. All defaults are upstream's.",
+      "budget": 4
+    },
+    "packages/plugin-sdk/src/app-contract.ts": {
+      "seam": "sdk-tables, message-metadata-below",
+      "intent": "Imports and re-exports app-contract.fork.ts at the top of the file, and hangs the fork's members on upstream types: ExperimentalTabCommon and ExperimentalTabInput take ForkTabFields; the setup slots is PluginAppSlots & ForkPluginAppSlots; ComposerCustomization, BbNavigate and PluginSdkApp extend their Fork* interface; action-tab open options accept experimental_global (first field of that member). PluginFileOpenerRegistration extends ForkFileOpenerFields and PluginThreadListRegistration extends ForkThreadListFields. ExperimentalMessageMetadataPlacement includes \"below\". No fork type is declared here.",
+      "budget": 38
+    },
+    "packages/plugin-sdk/src/app.ts": {
+      "seam": "sdk-tables",
+      "intent": "One named re-export at the top of the file of the runtime functions in app.fork.ts (app route, Global tabs, theme, panes, launcher items, windows, context card, drag item write and read, app commands, tab window). Named, not export *: the runtime export manifest generator reads esbuild's unbundled export list, which does not follow export *. Add a new fork runtime export to both app.fork.ts and this line.",
+      "budget": 1
+    },
+    "packages/plugin-sdk/src/backend-contract.ts": {
+      "seam": "quiet-turns, plugin-events",
+      "intent": "Imports and re-exports backend-contract.fork.ts. PluginHooks extends ForkPluginHooks, PluginThreadEventPayloads extends ForkPluginEventPayloads (four events), and the thread.idle payload is intersected with ForkThreadIdlePayload on upstream's one line.",
+      "budget": 13
+    },
+    "packages/plugin-sdk/src/internal/composer-customization-validation.ts": {
+      "seam": "composer-footer, composer-replace",
+      "intent": "One import at the top of the file and one spread right after id in collectComposerCustomization's result: parseForkComposerRegions (internal/fork-composer.ts) validates experimental_footer and experimental_replace, rejecting bad entries through onRejected like bb's own regions.",
+      "budget": 2
+    },
+    "packages/plugin-sdk/src/internal/plugin-app-registration-collector.ts": {
+      "seam": "sdk-tables, file-opener-handle, sidebar-header, message-metadata-below",
+      "intent": "The collector takes the fork's slots and fields from internal/fork-slots.ts (imported at the top of the file): the collected type extends ForkSlotRegistrations; spreads add the empty lists (first in the literal), the slot methods (first in slots) and the action-tab fields; the fileOpener registration spreads forkFileOpenerFields first (experimental_handleOpen); the experimental_threadList registration is wrapped in withForkThreadListFields (experimental_hideSidebarHeader). experimental_messageMetadata accepts \"below\" placement alongside \"above\" and \"actionRow\".",
+      "budget": 26
+    },
+    "packages/plugin-sdk/src/testing/app.tsx": {
+      "seam": "sdk-tables",
+      "intent": "The test host takes the fork's hooks, navigate methods and calls, slot environment and options from testing/app.fork.tsx: the import at the top of the file, ForkNavigateCall as the first NavigateCall member, extends, and spreads first in their literals.",
+      "budget": 19
+    },
+    "plugins/bb-guide/skills/bb-cli/references/command-index.md": {
+      "seam": "provider-move",
+      "intent": "Lists the `bb thread move-provider` (and its status) commands; a test requires every core command path here.",
+      "budget": 2
+    },
+    "plugins/bb-guide/skills/bb-plugin-authoring/SKILL.md": {
+      "seam": "sdk-tables",
+      "intent": "One line pointing at references/fork-api.md.",
+      "budget": 1
+    },
+    "plugins/bb-guide/skills/bb-plugin-authoring/references/backend-events.md": {
+      "seam": "sdk-tables, quiet-turns",
+      "intent": "Documents experimental_quiet on thread.idle (the docs test requires every event field).",
+      "budget": 2
+    },
+    "plugins/plugin-api-docs/src/surfaces.ts": {
+      "seam": "sdk-tables",
+      "intent": "SURFACE_GROUPS is wrapped in withForkApiSymbols (surfaces.fork.ts), which adds the fork's SDK symbols to their surfaces.",
+      "budget": 6
+    },
+    "plugins/push-notifications/sender.ts": {
+      "seam": "quiet-turns",
+      "intent": "No push is sent for a quiet thread.idle event.",
+      "budget": 3
+    },
+    "vitest.shared.ts": {
+      "seam": "test-skips",
+      "intent": "Adds scripts/fork/vitest-skips.ts as a setup file in the shared base config, so tests listed in skipped-tests.json are skipped at run time.",
+      "budget": 4
+    },
+    "apps/server/src/services/threads/thread-commands.ts": {
+      "seam": "turn-context, provider-move",
+      "intent": "buildThreadStartCommand and prepareTurnSubmitCommandPayload (as startsTurnForTurnContext says: target.mode start gets every plugin; auto gets only provider-move handlers, and only while a move is pending on a thread that is not active with no running turn; a steer gets none) pass their input through withTurnContext (turn-context.fork.ts), which appends each plugin's experimental_turnContext text as agent-only items to input and the last input group. Nothing is stored; no wire field changes.",
+      "budget": 3
+    },
+    "apps/server/src/services/plugins/plugin-api.ts": {
+      "seam": "quiet-turns, thread-delete-hook, plugin-events, turn-context, fork-point",
+      "intent": "Spreads forkPluginHooks (services/threads/turn-classifiers.fork.ts, given the database) into the plugin's experimental_hooks object, which gives plugins experimental_classifyTurns, experimental_beforeThreadDelete, experimental_requestApproval, experimental_turnContext and experimental_threadForkPoint. The registrations are removed with the plugin's other dispose hooks. The per-plugin event handler map spreads forkEventHandlerLists so bb.events.on accepts the fork's event names.",
+      "budget": 4
+    },
+    "packages/plugin-sdk/src/testing/fake-plugin-host.ts": {
+      "seam": "quiet-turns, plugin-events",
+      "intent": "The fake plugin host spreads the fork's hooks (forkFakeHooks) and the fork's event names into its handler table and its counts (forkEventLists, forkEventCounts), so it satisfies PluginHooks and the event name type.",
+      "budget": 8
+    },
+    "apps/server/src/routes/threads/base.ts": {
+      "seam": "thread-delete-hook",
+      "intent": "The thread delete route awaits askBeforeThreadDelete (services/threads/thread-delete-hooks.fork.ts) for the thread and every thread deleted with it, before anything is marked deleted. A plugin that throws stops the deletion with a 409.",
+      "budget": 2
+    },
+    "apps/demo-server/src/demo-world.ts": {
+      "seam": "workbench-global-tabs",
+      "intent": "The demo server lists every UI preference by hand; this adds `workbench.globalTabs` (the fixed plugin tabs) so the list stays complete.",
+      "budget": 1
+    },
+    "apps/app/src/lib/url-open-routing.tsx": {
+      "seam": "link-handlers, workbench-api",
+      "intent": "Before bb opens a clicked link by the user's preference, it asks plugin link handlers (openUrlWithPlugin, lib/fork-link-handlers.ts); a handler that returns true has opened it. InAppBrowserUrlOpenContext is exported so the workbench seam (fork-workbench.ts) opens a URL in the thread view's in-app browser.",
+      "budget": 4
+    },
+    "apps/server/src/services/threads/lifecycle/run.ts": {
+      "seam": "plugin-events, quiet-turns, title-service",
+      "intent": "runThreadLifecycleInTransaction, the one place every lifecycle input is applied, returns thread: forkAfterLifecycle(deps.db, thread, written.thread, transition.effects) (services/threads/lifecycle-outcome.fork.ts, imported at the top of the file). It puts latestAttentionAt back after a quiet completed turn from active (and returns the row with it), calls announceTurnInterrupted (fork-plugin-events.ts) for a turn that ended from active or stopping without completing, and schedules the queued title retry after a completed turn.",
+      "budget": 3
+    },
+    "apps/server/src/services/threads/turn-end-follow-ups.ts": {
+      "seam": "quiet-turns",
+      "intent": "planTurnEnd queues no completion notice to the parent thread when a plugin's turn classifier called the turn quiet (isQuietTurn, quiet-turn.fork.ts, imported at the top of the file). It decides the parent notice for every turn end, held or not.",
+      "budget": 4
+    },
+    "apps/server/src/ws/daemon-protocol.ts": {
+      "seam": "plugin-events",
+      "intent": "onDaemonSocketOpen emits experimental_host.connected right after the hub registers the daemon, so a listener that reads the host sees it connected.",
+      "budget": 2
+    },
+    "apps/server/src/internal/session-owner-side-effects.ts": {
+      "seam": "plugin-events",
+      "intent": "handleHostSessionOpened notes whether the daemon is a new process (noteDaemonInstance), and handleDaemonSessionLost emits experimental_host.disconnected after the session is closed.",
+      "budget": 6
+    },
+    "apps/desktop/src/main.ts": {
+      "seam": "approvals, windows, studio-release, finder, activity, bring-over-token",
+      "intent": "Registers the fork's approval IPC handler (registerForkApprovalIpc, fork-approvals.ts) beside the desktop info handler. Importing that module also makes the per-launch signing key and puts its public half in the environment before the server is started. It also registers the fork's window IPC handler (registerForkWindowIpc, fork-windows.ts). Its first import is studio-desktop.fork.ts (a test build's scratch data dir, ports and user data are set there before anything reads them), and About shows the Studio version with its bb base (studioAboutVersion). It also registers the fork's Show in Finder and folder listing IPC handlers (registerForkFinderIpc, fork-finder.ts) with applicationWindowWebContentsIds, so they answer only the main frame of an app window (or a fork window). It also registers the fork's system activity IPC (registerForkActivityIpc, fork-activity.ts) with applicationWindowWebContentsIds: the Mac's idle seconds and lock state for Studio's at-the-desk heartbeat, answered only to an app window's main frame, with lock and unlock pushed to app windows. One fork import, registerForkUiTokenIpc(ipcMain, applicationWindowWebContentsIds) beside the other fork IPC, and ...forkUiTokenEnv() in spawnOwnedRuntime's env, which hands bb-app the SHA-256 of the per-launch bring-over token (fork-ui-token.ts). The token itself never leaves the main process except to app windows over IPC.",
+      "budget": 14
+    },
+    "apps/desktop/src/preload.ts": {
+      "seam": "approvals, windows, studio-release, launch-theme, finder, activity, bring-over-token",
+      "intent": "Exposes experimental_answerApproval and experimental_window on window.bbDesktop; each invokes the main process. It also exposes experimental_studioBuild (the Studio version and its bb base, from studio-release.fork.ts). It spreads forkLaunchThemeApi(ipcRenderer) (fork-launch-theme-preload.ts) into the API: that paints the main window from the cached backdrop appearance before the page runs and adds experimental_launchAppearance and experimental_saveLaunchAppearance. It spreads forkFinderApi(ipcRenderer) (fork-finder-preload.ts): experimental_finderLabel, experimental_showInFinder, experimental_listFolder and experimental_fileLinkMenu. It spreads forkActivityApi(ipcRenderer) (fork-activity-preload.ts): experimental_systemActivity and experimental_onSystemActivity. One fork import and ...forkUiTokenApi(ipcRenderer) in bbDesktopApi: experimental_bringOverToken() asks the main process for the per-launch bring-over token (fork-ui-token-preload.ts).",
+      "budget": 19
+    },
+    "packages/desktop-contract/src/info.ts": {
+      "seam": "approvals, windows",
+      "intent": "BbDesktopApi also extends ForkDesktopApi (info.fork.ts: experimental_answerApproval and experimental_window), imported at the top of the file.",
+      "budget": 3
+    },
+    "apps/app/src/App.tsx": {
+      "seam": "windows",
+      "intent": "Adds the bare route /fork-window/:pluginId/:windowId (ForkWindowView), outside the onboarding gate and the app layout, so a plugin window shows only the plugin's component.",
+      "budget": 5
+    },
+    "apps/app/src/components/secondary-panel/useThreadFileTabs.ts": {
+      "seam": "file-opener-handle",
+      "intent": "openResolvedTab inserts the tab through update = forkDeferUntilHandled(updateFixedPanelTabsState, ...) (components/plugin/file-opener-handle.fork.ts) instead of calling updateFixedPanelTabsState directly; only the identifier on upstream's call line changes. For a plain open with no Open with choice, a file opener's experimental_handleOpen runs first and the tab is inserted only if it does not answer true within 3 s; otherwise update is updateFixedPanelTabsState itself.",
+      "budget": 4
+    },
+    "apps/server/src/ws/hub.ts": {
+      "seam": "plugin-events, list-quiet",
+      "intent": "notifyThread, where events-appended is announced to plugins, also calls announceThreadFilesChanged (fork-plugin-events.ts), which emits experimental_thread.fileChanged for new completed file-change items. One import and one condition in notifyThreadListOnlySockets: a socket isListQuiet (list-quiet.fork.ts) marked gets no thread-list events-appended for threads it does not subscribe to.",
+      "budget": 5
+    },
+    "apps/app/src/lib/ws.ts": {
+      "seam": "list-quiet",
+      "intent": "Wraps buildBrowserWebSocketUrl(\"/ws\") with withListQuiet (ws-list-quiet.fork.ts) so the desktop client opens /ws?listEvents=status and skips background thread-list events-appended wakeups for unviewed threads.",
+      "budget": 3
+    },
+    "plugins/git/ui/diff/DiffTab.tsx": {
+      "seam": "diff-to-editor",
+      "intent": "The diff view's open-in-editor button passes the first changed line of the file (fork-first-changed-line.ts), so the editor opens at the change and not at the top. DiffTab turns the line into the open request's location.",
+      "budget": 5
+    },
+    "plugins/git/ui/diff/DiffFileCard.tsx": {
+      "seam": "diff-to-editor",
+      "intent": "The diff view's open-in-editor button passes the first changed line of the file (fork-first-changed-line.ts, imported at the top of the file), so the editor opens at the change and not at the top. DiffFileCard computes the line from the loaded patch; the prop type gains the optional line. Each change is one line.",
+      "budget": 5
+    },
+    "plugins/git/ui/diff/DiffFilesPanel.tsx": {
+      "seam": "diff-to-editor",
+      "intent": "Passes the wider open-in-editor callback type (path, line) through.",
+      "budget": 4
+    },
+    "apps/app/src/components/thread/timeline/ThreadContextWindowIndicator.tsx": {
+      "seam": "context-card",
+      "intent": "The context card renders plugin rows (ForkContextCardRows) under its own rows; the popover also opens when a plugin asks (useForkContextCardOpen) and stays hoverable when plugin rows exist, since they may hold actions.",
+      "budget": 13
+    },
+    "apps/app/src/components/layout/AppPageHeader.tsx": {
+      "seam": "sidebar-header, app-backdrop",
+      "intent": "ForkMainHistoryControls (components/sidebar/ForkSidebarHeader.tsx) is the first child of the header's content row. It draws bb's back and forward buttons there when the sidebar's thread list set experimental_hideSidebarHeader, the header owns the window's top left, and the layout is not the framed title bar (which keeps its own). The center's inner row carries data-fork-header-group=\"title\" and the actions row data-fork-header-group=\"actions\", so fork.css can draw them as separate pills when an app backdrop asks for a card layout. The title group is wrapped in ForkHeaderTitle (components/fork/ForkTitleHost.tsx, imported at the top of the file): two lines around the group, which moves the same nodes into the page's [data-fork-title-host] when an app backdrop asks for layout.cards.titleRow, and renders them in place otherwise.",
+      "budget": 8
+    },
+    "apps/app/src/components/sidebar/SidebarHistoryNavigationControls.tsx": {
+      "seam": "app-backdrop",
+      "intent": "The back and forward buttons' row carries data-fork-header-group=\"history\", so fork.css can draw it as one pill when an app backdrop asks for a card layout.",
+      "budget": 1
+    },
+    "apps/app/src/components/sidebar/SidebarChrome.tsx": {
+      "seam": "sidebar-header",
+      "intent": "SidebarTopReserveRow asks useForkSidebarHeader (ForkSidebarHeader.tsx) for its header slot: while the thread list set experimental_hideSidebarHeader the slot is dropped, the back and forward buttons are not drawn, and in the browser rail layout (no window chrome) the row returns null.",
+      "budget": 8
+    },
+    "apps/app/src/components/secondary-panel/sidebarSplitLayout.ts": {
+      "seam": "workbench-panes",
+      "intent": "MAX_PANES is WORKBENCH_MAX_PANES (2) from workbenchSplitLimits.fork.ts, imported at the top of the file in place of the shared cap, so moveSidebarTab and the stored-state schema allow two panes while the main view stays at one.",
+      "budget": 2
+    },
+    "apps/app/src/lib/thread-actions/core-thread-actions.ts": {
+      "seam": "splits-off",
+      "intent": "CORE_THREAD_ACTIONS drops the core \"split\" action (Open in split, defined in core-contributions/thread-actions.ts, which may only import the plugin SDK) while MAIN_SPLITS_ENABLED is false: one .filter on the collected list, plus the import.",
+      "budget": 3
+    },
+    "apps/app/src/hooks/useTheme.ts": {
+      "seam": "app-backdrop",
+      "intent": "An app backdrop's mode overrides this window's resolved light or dark: getPreferredTheme returns forkThemeModeOverride() (lib/fork-theme-mode.ts) before the preference or the system, and ensureThemeObserver subscribes emitTheme to subscribeForkThemeModeOverride, so .dark and usePreferredTheme follow it. The fork import sits at the top of the file.",
+      "budget": 4
+    },
+    "apps/app/src/components/ui/page-shell.tsx": {
+      "seam": "app-backdrop",
+      "intent": "One fork import at the top of the file and one line: <ForkTitleHost kind=\"page\" /> is the first child of the static shell's content column, before {children}. It is empty and not displayed unless an app backdrop asks for layout.cards.titleRow, when the header's title group is moved into it as the card's first row.",
+      "budget": 2
+    },
+    "apps/app/src/views/ToolsView.tsx": {
+      "seam": "app-backdrop",
+      "intent": "One fork import at the top of the file and two lines in ResourceScrollPage: <ForkTitleHost kind=\"tools\" /> is the first child of the fill-viewport wrapper (box-border h-full w-full) and of the scrolling wrapper (relative h-full overflow-hidden, before the scroller, which must stay a direct child for fork.css's card rule). Empty and not displayed unless an app backdrop asks for layout.cards.titleRow.",
+      "budget": 3
+    },
+    "apps/app/src/lib/pierre-strict-mode-recovery.ts": {
+      "seam": "app-backdrop",
+      "intent": "Every Pierre diff and file view gets the fork's shadow-root CSS: usePierreStrictModeRecoveryOptions passes its options through withForkPierreCSS (lib/fork-pierre-css.ts), which prepends FORK_PIERRE_CSS to unsafeCSS, and its TOptions accepts unsafeCSS. The CSS gives the line-number gutter its own fill, --fork-diffs-gutter-bg, defaulting to the diff's background. The fork import sits at the top of the file.",
+      "budget": 5
+    },
+    "apps/desktop/scripts/build.mjs": {
+      "seam": "studio-release",
+      "intent": "The esbuild defines end with studioBuildDefines(readStudioBuild(process.env)) (scripts/studio-release.fork.mjs): BB_DESKTOP_VERSION is the Studio version and BB_STUDIO_BUILD carries the bb base and the update feed.",
+      "budget": 2
+    },
+    "apps/desktop/scripts/run-electron-builder.mjs": {
+      "seam": "studio-release",
+      "intent": "After the publish config is set, applyStudioBuilderConfig(config, readStudioBuild(env)) (scripts/studio-release.fork.mjs) sets extraMetadata.version to the Studio version and publish to the Studio feed, so the packaged app's version is the one electron-updater compares.",
+      "budget": 2
+    },
+    "apps/app/src/components/settings/UpdatesSettingsSection.tsx": {
+      "seam": "studio-release",
+      "intent": "RowName draws <ForkStudioBase version={current} /> (ForkStudioBase.tsx) after the versions: a row showing the Studio build's version gets \"based on bb <version> @ <sha>\". In BbAppUpdateRows, forkStudioReleaseLink replaces the Changelog toggle in a Studio build (a link to BB Studio's releases once a release was found, nothing before), and the release check control's labels go through forkStudioCheckLabel (\"Check\" in a Studio build). The fork import sits at the top of the file.",
+      "budget": 9
+    },
+    "apps/server/src/services/plugin-catalog/plugin-catalog-service.ts": {
+      "seam": "studio-marketplaces",
+      "intent": "With an empty marketplace URL (BB Studio's default, set by identity.mjs) bb's Community catalog is not seeded: BB Studio's own catalog is added once instead (seedStudioMarketplace), and bb-community is not reserved: it is not official and can be added and removed by hand (isReservedMarketplace asks isShippedMarketplace, set once per service by configureShippedMarketplaces); its URLs fall back to getbb's v2 and v1 (curatedSourceUrl). Every fetched or added catalog loses entries whose id is a fork built-in (withoutForkBuiltins around materializeMarketplace). The helpers are in studio-marketplaces.fork.ts, imported at the top of the file. With a URL, bb's behavior is unchanged.",
+      "budget": 24
+    },
+    "apps/server/src/services/system/desktop-app-update.ts": {
+      "seam": "studio-release",
+      "intent": "A desktop-owned server reports the hosting desktop's version (info.version, the Studio version) as current, falling back to its own; bb's desktop and server versions are the same, BB Studio's are not. An update records the desktop's version as its start, and at startup a pending update counts as done when its target is the server's version or the desktop's (desktopVersionIfPending), so a Studio update is not reported as failed; when the desktop does not answer, the update stays pending. The failure message names BB Studio. The fetch-failed message is STUDIO_NO_RELEASE_MESSAGE (desktop-app-update.fork.ts), imported at the top of the file.",
+      "budget": 17
+    },
+    "apps/app/src/components/onboarding/OnboardingGate.tsx": {
+      "seam": "first-run",
+      "intent": "OnboardingGate asks useForkFirstRun (components/fork/ForkFirstRun.tsx, imported at the top of the file) while bb's first run is not done; when it answers (a plugin's slots.experimental_firstRun, or a wait while plugin frontends load) the gate draws <ForkFirstRun> instead of bb's setup screens. Without a plugin's first run, bb's flow is unchanged.",
+      "budget": 3
+    },
+    "packages/server-contract/src/api/threads.ts": {
+      "seam": "idle-thread, thread-notices",
+      "intent": "createThreadRequestSchema accepts empty input for origin \"plugin\" (an idle thread a plugin makes, started by its first message); every other origin still needs input for a root thread. sendMessageRequestSchema extends the send fields with forkSendMessageFields (api/thread-notice.fork.ts, imported at the top of the file): experimental_notice { source, label }; the edit-message schema does not take it.",
+      "budget": 5
+    },
+    "apps/app/src/components/sidebar/SidebarNavigationModel.tsx": {
+      "seam": "host-entries",
+      "intent": "One fork import at the top; SidebarNavigationModelProvider names upstream's memoized createSidebarNavigationRows result allRows and passes it through useForkVisibleNavigationRows, so rows (and everything built from it: the arrangement, rowsById, badges, the active item) leave out navigation keys a plugin hides.",
+      "budget": 4
+    },
+    "apps/app/src/components/settings/CliSkillsSettingsSection.tsx": {
+      "seam": "host-entries",
+      "intent": "One fork import at the top; CliSkillsSettingsSection returns null after its hooks when a plugin hides the \"cli-skills\" settings section.",
+      "budget": 2
+    },
+    "apps/app/src/components/settings/settings-search.ts": {
+      "seam": "host-entries, host-copy",
+      "intent": "Adds the \"cliSkills\" search condition and makes the \"bb CLI skills\" entry need it, so settings search leaves it out while the section is hidden. The General section's \"Setup guide\" entry is listed only when SHOW_HOST_SETUP_GUIDE_ROW (views/settings-rows.fork.ts, imported at the top of the file) is true, matching the hidden row.",
+      "budget": 13
+    },
+    "apps/app/src/components/settings/useSettingsSearchConditions.ts": {
+      "seam": "host-entries",
+      "intent": "One fork import at the top; the cliSkills condition is met unless a plugin hides the \"cli-skills\" settings section (useForkHostSettingHidden), listed with the other conditions and in the memo's dependencies.",
+      "budget": 4
+    },
+    "apps/app/src/components/settings/settings-nav.tsx": {
+      "seam": "host-entries",
+      "intent": "One fork import at the top; useSettingsNavSections passes its list through useForkVisibleSettingsSections, so a Settings page a plugin hides leaves the list, the command palette and settings search; useSettingsNavState reports a hidden page's address as unknown, which SettingsView sends to General.",
+      "budget": 8
+    },
+    "apps/app/src/components/sidebar/sidebarFooterPreferences.ts": {
+      "seam": "host-entries",
+      "intent": "One fork import at the top; useSidebarFooterPreferences passes its item list through useForkVisibleFooterItems, so a footer item a plugin hides (by key) leaves the footer, More and Customize.",
+      "budget": 5
+    },
+    "apps/desktop/src/desktop-window-factory.ts": {
+      "seam": "launch-theme",
+      "intent": "One fork import at the top; a new window's backgroundColor is the cached launch background (forkWindowBackground in fork-launch-theme-file.ts), falling back to bb's #151515 or #ffffff, so the first frame already has the theme's color.",
+      "budget": 6
+    },
+    "apps/server/src/services/ai/ai-tasks.ts": {
+      "seam": "title-service",
+      "intent": "runAiTask and runTextAiTask take preferServiceId; runAiTask orders the task's services with preferAiService (ai-service-preference.fork.ts, imported at the top of the file), so the service whose id is the conversation's provider is asked first. Everything else (skipping services that are not ready, the timeout, the fallthrough) is upstream's. orderedAiServices passes upstream's sorted list through forkAiServiceOrder (same fork file), which moves text-only services (no transcribe, such as Claude Code's) after the others without naming a provider, so Automatic keeps upstream's order for every task and Claude Code is the fallback; only titles name a preferred service.",
+      "budget": 10
+    },
+    "apps/server/src/services/threads/title-generation.ts": {
+      "seam": "title-service",
+      "intent": "generateThreadMetadataWithOutcome and regenerateThreadTitle pass preferServiceId: the thread's providerId, so a Claude Code conversation is titled by Claude Code and a Codex one by Codex.",
+      "budget": 2
+    },
+    "apps/server/src/services/threads/thread-metadata-inference.ts": {
+      "seam": "title-service",
+      "intent": "inferThreadTitle calls noteTitleOutcome(deps, args, outcome) (title-retry.fork.ts, imported at the top of the file) right after the first title attempt, so a title that failed because no service was signed in, timed out or failed is tried again after the conversation's next finished turns (lifecycle-outcome.fork.ts runs it after a completed turn, up to three times).",
+      "budget": 2
+    },
+    "plugins/provider-claude-code/server.ts": {
+      "seam": "title-service",
+      "intent": "The plugin registers Claude Code as a text AI service (registerClaudeAiService, src/ai-service.fork.ts, imported at the top of the file) next to its usage source, so thread titles and commit messages work with only Claude Code signed in.",
+      "budget": 2
+    },
+    "plugins/provider-claude-code/src/host.ts": {
+      "seam": "title-service",
+      "intent": "The host entry's contract is claudeAiHostEntry.contract(experimental_nativeRootsHostContract) and its handlers start with ...claudeAiHostEntry.handlers (src/ai/host-entry.fork.ts, imported at the top of the file): claude-code.ai.complete runs one `claude -p` with Haiku, no session saved, no tools, settings or MCP servers; claude-code.ai.status is ready while the provider health says signed in.",
+      "budget": 4
+    },
+    "plugins/provider-retry/src/retry-policy.ts": {
+      "seam": "sign-in-errors",
+      "intent": "decideRetry declines first when isAuthFailure(failure) (auth-failure.fork.ts, imported at the top of the file): an unauthorized category or HTTP 401 is final, never retried as a connection failure.",
+      "budget": 2
+    },
+    "packages/thread-view/src/error-display.ts": {
+      "seam": "sign-in-errors",
+      "intent": "buildTimelineErrorDisplay takes providerDisplayName and returns signInErrorDisplay(message, providerDisplayName) first when it matches (sign-in-error-display.fork.ts, imported at the top of the file): a 401, an unauthorized category or a not-logged-in text reads \"<Provider> isn't signed in\" / \"Sign in to <Provider>, or pick another model.\" instead of the raw error.",
+      "budget": 4
+    },
+    "packages/thread-view/src/build-thread-timeline.ts": {
+      "seam": "sign-in-errors",
+      "intent": "BuildTimelineRowsOptions carries providerDisplayName (optional); the root rows, the requested-turn rows and delegation child rows pass it on, and the error row passes it to buildTimelineErrorDisplay.",
+      "budget": 6
+    },
+    "apps/app/src/components/promptbox/NewThreadComposer.tsx": {
+      "seam": "picker-browse",
+      "intent": "One call of useSignedInProviderDefault (hooks/useSignedInProviderDefault.fork.ts, imported at the top of the file) after pickerLocksRef: when the composer opens with a remembered provider that is signed out or not installed and another provider is ready, it switches to the ready one once; a provider a plugin locked is left alone. handleProviderModelPick = useProviderModelPick(setProviderModelReasoning, snapshotDraftBeforeOptionChange) (same file) is the provider config's onProviderModelChange (undefined while the provider is locked) and is in renderPromptBox's dependencies.",
+      "budget": 5
+    },
+    "apps/app/src/components/thread/timeline/GeneratedConversationMessage.tsx": {
+      "seam": "host-copy, quiet-turns",
+      "intent": "For a child-completed system message the collapsed preview starts after the \"<thread> completed:\" header, and otherwise where a plugin's classifyMessage puts it (useGeneratedPreviewStart, childCompletedPreview.fork.ts, imported at the top of the file), so a finished worker shows the first line of its result and a relayed message shows its line without a leading tag; mentions are clipped from that offset. The leading icon is a check when the row is folded with a quiet reply (useRelayedLeadingIcon, relayedFold.fork.tsx).",
+      "budget": 11
+    },
+    "apps/app/src/components/promptbox/follow-up-placeholder.ts": {
+      "seam": "host-copy",
+      "intent": "A thread with no message yet (display status pending) shows FIRST_MESSAGE_PLACEHOLDER / COMPACT_FIRST_MESSAGE_PLACEHOLDER (follow-up-placeholder.fork.ts, imported at the top of the file) instead of \"Ask for a follow-up\".",
+      "budget": 3
+    },
+    "apps/app/src/components/settings/CommunitySettingsSection.tsx": {
+      "seam": "host-copy",
+      "intent": "The Help section's \"Setup guide\" row is drawn only when SHOW_HOST_SETUP_GUIDE_ROW (views/settings-rows.fork.ts, imported at the top of the file) is true; it is false, since Studio's first run replaces bb's setup guide.",
+      "budget": 3
+    },
+    "plugins/provider-claude-code/src/session-params.ts": {
+      "seam": "tool-labels",
+      "intent": "buildInternalSessionParams keeps each dynamic tool's presentation next to its name, description and inputSchema, so a plugin tool's own labels (\"Listed designs\") reach the Claude Code translator instead of \"Ran <name>\".",
+      "budget": 2
+    },
+    "apps/app/src/views/thread-detail/useThreadUnreadDividerState.ts": {
+      "seam": "unread-divider",
+      "intent": "nextThreadUnreadDividerSnapshot returns keepDividerWhileReading(currentSnapshot, thread) (unreadDividerOpenOnly.fork.ts, imported at the top of the file) when the open thread's attention changes: the NEW divider is placed only when a thread is opened and keeps that placement; a reply that lands while you read never places it again.",
+      "budget": 4
+    },
+    "apps/app/src/components/promptbox/ExecutionControls.tsx": {
+      "seam": "picker-browse",
+      "intent": "ExecutionProviderConfig carries onProviderModelChange (ProviderModelPickHandler, previewPick.fork.ts, imported at the top of the file) and passes it to ModelReasoningPicker, so a pick from another provider's tab reaches the composer as one change.",
+      "budget": 3
+    },
+    "plugins/provider-codex/src/bridge/bridge.ts": {
+      "seam": "sign-in-errors, codex-defer-loading",
+      "intent": "handleChildNotification passes the translator's deltas through failFastOnAuthError (auth-fail-fast.fork.ts, imported right under the shebang): a reconnect whose error shows missing credentials, or the second 401 reconnect in a row, becomes the turn's final unauthorized error and the bridge interrupts that Codex turn (requestCodexTurnInterrupt), so a signed-out Codex fails at once instead of after its own reconnects, while a single 401 can still recover after a token refresh. initializeChild passes the app-server's version to forkNoteCodexVersion (src/defer-loading.fork.ts, imported at the top, below the shebang), so deferred tools are grouped only on a Codex they were checked on.",
+      "budget": 8
+    },
+    "apps/app/src/views/thread-detail/ThreadDetailPromptArea.tsx": {
+      "seam": "host-copy, sign-in-errors",
+      "intent": "Takes an optional forkPlaceholderState prop; forkPlaceholder (follow-up-placeholder.fork.ts, imported at the top of the file) supplies the placeholder for a conversation with no user message yet (\"Ask anything\") or whose last turn failed because the provider isn't signed in, and bb's own placeholder is used otherwise. It also takes forkSignInRecovery (signInRecovery.fork.ts, imported at the top of the file): when set, beginHandoff seeds the draft with signInRecoveryHandoffDraft (the failed message, after bb's Continue from line only when the thread had replies) instead of buildThreadHandoffFollowUpDraft, the submit button stays bb's normal send instead of New thread, the create request carries signInRecoveryTitle. It never archives or deletes the failed conversation: the host can't tell a Bot's Main from other threads, so the failed one stays in place, marked failed. exitHandoff restores the draft through signInRecoveryExitDraft (bb's prefix strip, and an empty draft when what is left is the recovered message), so backing out never leaves the failed message to be sent twice.",
+      "budget": 25
+    },
+    "apps/app/src/components/sidebar/SidebarUpdatesBadge.tsx": {
+      "seam": "update-label",
+      "intent": "sidebarUpdateButtonLabel asks forkSidebarUpdateLabel (sidebarUpdateLabel.fork.ts, imported at the top of the file) first: with no app update it names a single CLI or plugin update, or says \"N CLI updates\" / \"N plugin updates\", so a provider CLI update does not read like an app update.",
+      "budget": 3
+    },
+    "apps/app/src/app.css": {
+      "seam": "composer-width",
+      "intent": "The composer's narrow container queries start lower than upstream's: the promptbox labels at 24rem (upstream 30rem), the promptbox-shell labels at 26rem (34rem) and the unfocused follow-up composer's one-line form at 24rem (30rem), so a pane beside the side panel keeps the full composer, its model picker and the model's level. composer-width.fork.test.ts checks the numbers.",
+      "budget": 6
+    },
+    "apps/app/src/components/ui/markdown-preview.tsx": {
+      "seam": "soft-breaks, mention-links",
+      "intent": "baseRemarkPlugins is resolveMarkdownRemarkPlugins(...) wrapped in withShortLineBreakPlugins(threadMentions, ...) (markdown-short-line-breaks.fork.ts, imported at the top of the file): when threadMentions was marked by withShortLineBreaks, remarkShortLineBreaks is appended (one cached list per base list): single newlines become line breaks in each paragraph that is not hard-wrapped prose. buildLocalAwareUrlTransform maps an href that is an @ mention (isMentionHref, markdown-mention-links.fork.ts, imported at the top of the file) through forkMentionHref before any local-file resolution: @thread:<id> becomes /threads/<id>, other mentions stay raw for the plugins' link handlers.",
+      "budget": 7
+    },
+    "apps/app/src/components/thread/timeline/ConversationMessageContent.tsx": {
+      "seam": "soft-breaks, quiet-turns, message-metadata-below",
+      "intent": "The assistant markdown (settled and streaming tail) gets ASSISTANT_MARKDOWN_THREAD_MENTIONS (markdown-short-line-breaks.fork.ts, imported at the top of the file, marked by withShortLineBreaks) instead of upstream's shared AUTHORED_MARKDOWN_THREAD_MENTIONS, whose import is dropped, so an assistant's poem or address keeps its line breaks while plugin markdown keeps upstream's. A user-role row asks the plugins' classifyMessage about its text (usePluginMessageClassification, lib/fork-reply-classifiers.ts): an agent message takes the plugin's sender over the sending thread's title, and a row that would be the user's own bubble but that a plugin classified draws as a generated row from that sender (relayedGeneratedSource, relayedFold.fork.tsx). Both imports sit at the top of the file. User and assistant message views accept optional belowMetadata and render it directly between the message body/attachments and MessageActionBar.",
+      "budget": 20
+    },
+    "apps/app/src/components/ui/markdown-link-target.ts": {
+      "seam": "mention-links",
+      "intent": "resolveMarkdownLocalFileTarget returns null for an href that is an @ mention (isMentionHref, markdown-mention-links.fork.ts, imported at the top of the file), so a mention is never opened as a file in the thread's workspace.",
+      "budget": 2
+    },
+    "apps/app/src/components/secondary-panel/FilePreview.tsx": {
+      "seam": "finder",
+      "intent": "FilePreview and its header take an optional localPath (ForkLocalPath, ForkFinder.tsx, imported at the top of the file); the header draws ForkShowInFinderButton after Refresh, and the narrow File actions menu draws ForkShowInFinderMenuItem after Refresh file. Both draw nothing without a local path.",
+      "budget": 8
+    },
+    "apps/app/src/components/secondary-panel/ThreadStorageFilePreview.tsx": {
+      "seam": "finder",
+      "intent": "SecondaryPanelFilePreview takes an optional localPath, passes it to FilePreview and wraps it in ForkFolderFallback (ForkFinder.tsx, imported at the top of the file): when the preview is in its error state and the local path is a folder, a package or an unreadable folder, the folder listing is drawn instead; a local preview is marked data-fork-local-host for the fallback link menu.",
+      "budget": 6
+    },
+    "apps/app/src/components/secondary-panel/ThreadSecondaryPanelTabContent.tsx": {
+      "seam": "finder",
+      "intent": "The workspace, project, host, host-scoped and thread storage file tabs pass localPath={useForkLocalPath(hostId, path, rootPath)} (ForkFinder.tsx, imported at the top of the file): the absolute path when the tab's host is this desktop's local host, else null.",
+      "budget": 6
+    },
+    "apps/app/src/views/thread-detail/ThreadDetailView.tsx": {
+      "seam": "finder, thread-switch-perf",
+      "intent": "The chat's file link menu (getLocalFileContextMenuItems) adds forkFinderLinkMenuItems(link.path, threadEnvironmentIsLocal) (ForkFinder.tsx, imported at the top of the file) after the open items, before the copy separator: Show in Finder when the thread's host is this Mac in the desktop app, else nothing. useTransitionalThread (transitionalThread.fork.ts, imported at the top) retains the outgoing thread briefly during cold thread switches while guarding panel tab reconciliation, file tabs, pane commands, and DOM interaction with !isTransitioning so the shell does not unmount to flash RouteLoadingSkeleton.",
+      "budget": 38
+    },
+    "packages/domain/src/app-keybindings.ts": {
+      "seam": "close-all",
+      "intent": "APP_COMMAND_IDS lists \"panel.closeAll\" right after \"panel.close\".",
+      "budget": 1
+    },
+    "apps/server/src/services/system/cli-command.ts": {
+      "seam": "beside-bb, cli-name",
+      "intent": "Studio's command is `bbs`: CLI_COMMAND_NAME is STUDIO_CLI_NAME, and every link this file installs, finds or removes is `bbs`, so it never touches a `bb`. linkStudioCliAliases runs after a `bbs` link is made or found (`bb-studio` beside it), removeStudioCliAliases in removeUnix. A link counts as this app's only when it points at this app's own launcher (pointsAtOwnLauncher); stock bb writes the same launcher marker. All four come from cli-command.fork.ts, imported under the marker import. The messages' `bbs` wording comes from rebrand.mjs.",
+      "budget": 12
+    },
+    "apps/server/src/services/system/app-keybindings.ts": {
+      "seam": "close-all",
+      "intent": "The default keymap binds panel.closeAll to Mod+Alt+W (⌥⌘W on a Mac), desktop only, in the main surface without a modal, right after panel.close.",
+      "budget": 1
+    },
+    "apps/app/src/lib/app-command-metadata.ts": {
+      "seam": "close-all",
+      "intent": "panel.closeAll has a label (\"Close all panel tabs\") and a description for the shortcuts settings and the palette, right after panel.close.",
+      "budget": 1
+    },
+    "apps/server/src/routes/threads/actions.ts": {
+      "seam": "system-compaction, agent-sender",
+      "intent": "POST /threads/:id/compact passes the optional reason query (threadCompactQuerySchema) to compactThreadContext. POST /threads/:id/send passes acceptThreadSendRequest withCallerSender(payload, thread, getRequestSource(...)) (agent-sender.fork.ts, imported at the top of the file): a CLI send with no senderThreadId whose caller header names the target thread records that thread as sender.",
+      "budget": 9
+    },
+    "packages/domain/src/system-message.ts": {
+      "seam": "system-compaction, thread-notices",
+      "intent": "systemMessageSubjectSchema has a { kind: \"compaction\", reason } member: the subject of a compaction bb ran on its own, which the thread view folds into one quiet row (relayedFold.fork.tsx). It also has a { kind: \"automation\", source, label } member: the subject of an automated input sent with experimental_notice, which the thread view draws as one quiet row (noticeFold.fork.ts).",
+      "budget": 2
+    },
+    "packages/server-contract/src/public-api.ts": {
+      "seam": "system-compaction",
+      "intent": "The compact route takes an optional query, threadCompactQuerySchema (api/thread-compact.fork.ts, imported at the top of the file): { reason? }.",
+      "budget": 3
+    },
+    "packages/sdk/src/areas/threads.ts": {
+      "seam": "system-compaction, thread-notices",
+      "intent": "threads.compact takes an optional reason and sends it as the compact route's reason query. sendJson forwards experimental_notice.",
+      "budget": 4
+    },
+    "apps/server/src/services/threads/turn-retry.ts": {
+      "seam": "system-compaction, provider-move",
+      "intent": "dispatchRetry passes retrySystemCompactionNotice(db, { threadId, failed }) (system-compaction.fork.ts, imported at the top of the file) as the retry's systemNotice: a retried compaction bb ran on its own keeps its reason when it re-sends the same /compact; every other retry still has none. retryTurnAfterRestart, for an idle thread, calls assertRequestAfterProviderMove (provider-move-state.fork.ts, imported at the top) before dispatching the resume, so a request made before the thread's newest provider move is never replayed with its old execution on the new provider.",
+      "budget": 5
+    },
+    "plugins/provider-codex/src/session-params.ts": {
+      "seam": "codex-defer-loading",
+      "intent": "toCodexDynamicTools passes its list through forkGroupDeferredCodexTools (src/defer-loading.fork.ts, imported at the top): a tool whose inputSchema carries the vendor key x-bb-defer-loading (true or a namespace name) goes to Codex without the key, with deferLoading: true, inside a namespace of that name. On a Codex older than DEFER_LOADING_MIN_CODEX, or of unknown version, the key is removed and every tool goes eagerly.",
+      "budget": 5
+    },
+    "apps/cli/src/commands/thread/actions.ts": {
+      "seam": "thread-successor",
+      "intent": "`bb thread tell` sends through sendToLiveThread (commands/thread/tell-successor.fork.ts) and prints the thread it reached: an archived-thread 409 becomes an error that names the live successor or how to find one, and --follow-successor sends to the successor instead (JSON adds redirectedFrom).",
+      "budget": 18
+    },
+    "apps/server/src/services/threads/thread-send-request.ts": {
+      "seam": "thread-notices",
+      "intent": "acceptThreadSendRequest takes experimental_notice off the payload and dispatches the inline send with automationNotice(experimental_notice, thread) (automation-notice.fork.ts, imported at the top of the file) as its systemNotice: the turn is the system's with the subject { kind: \"automation\", source, label }. Without a notice the send is unchanged. A thread that hasn't started (pending, or no environment) gets no notice, so the message starts it as before.",
+      "budget": 5
+    },
+    "apps/server/src/services/threads/thread-queued-messages.ts": {
+      "seam": "thread-notices",
+      "intent": "toThreadQueuedMessage resolves a queued row's author with systemAuthored(its parsed systemNotice, senderThreadId) (automation-notice.fork.ts, imported at the top of the file), the same rule as at dispatch: an automated input from another thread stays that thread's.",
+      "budget": 3
+    },
+    "apps/server/src/services/threads/queued-messages.ts": {
+      "seam": "thread-notices",
+      "intent": "sendClaimedQueuedMessageForThread sends a queued row as the message it was (sendQueuedMessagePayload: its sender, model, permission mode, reasoning level and service tier) when sendsAsQueuedMessage(systemNotice) (automation-notice.fork.ts, imported at the top of the file): no notice, or an automated input's. Only core's own notices go as { input, mode }, as upstream.",
+      "budget": 3
+    },
+    "apps/host-daemon/src/command-handlers/file-read.ts": {
+      "seam": "host-read-root",
+      "intent": "Both readers catch resolveReadablePath with forkReadError(args), so a realpath that fails during a folder swap or on a file it may not read throws an error with no real path in it. readFileForTransport computes mimeType once, then takes stat and fileContents from forkReadWithinRoot(readablePath, args, getFileSizeLimitBytes(mimeType)) instead of fs.stat and fs.readFile; readFileChunkForTransport opens through forkOpenWithinRoot(readablePath, args, upstream's flags) (both in file-read.fork.ts, imported at the top of the file). With a root the open refuses a symlink anywhere in the path (macOS O_NOFOLLOW_ANY with no weaker fallback, Linux O_NOFOLLOW plus /proc/self/fd), re-checks device and inode as bigint, and reads at most the size limit from the handle. Without a root both readers behave as upstream (the full reader follows a symlinked file).",
+      "budget": 29
+    },
+    "packages/provider-bridge-acp/src/bridge/bridge.ts": {
+      "seam": "acp-tools",
+      "intent": "Each thread's bb-bridge gets forkThreadToken(bridge.token, params.threadId) instead of the process token (buildSessionMcpServers), and the dynamic-tool socket accepts a request only when forkThreadTokenMatches(bridge.token, request.data.threadId, request.data.token), so a token works for its own thread only. forwardDynamicToolCall, after its active-session check, returns { ok: false, error } from forkCheckAcpToolCall(session.construction.dynamicTools, tool) for a tool the session was not offered. All from acp-tools.fork.ts, imported at the top of the file; arguments are not checked here.",
+      "budget": 7
+    },
+    "packages/provider-bridge-acp/src/bridge/tool-proxy-mcp.ts": {
+      "seam": "acp-tools",
+      "intent": "tools/list sends each tool's inputSchema through compactAcpToolSchema (acp-tools.fork.ts, imported at the top of the file), which drops only $comment, examples and a draft 2020-12 $schema, at schema positions; parameter names, constraints and nulls are kept.",
+      "budget": 3
+    },
+    "packages/provider-bridge-acp/src/session-params.ts": {
+      "seam": "acp-skills-listing",
+      "intent": "buildAcpSkillsInstructions first calls buildForkAcpSkillsInstructions(skillRoots, sanitizeAcpSkillDescription) (skills-listing.fork.ts, imported at the top) and returns its listing when it has one: each skill root's folder is named once (<root>/<name>/SKILL.md), then one name: description line per skill. Upstream's per-skill path lines below it are reached only when there is nothing to list.",
+      "budget": 3
+    },
+    "apps/server/src/services/threads/thread-runtime-config.ts": {
+      "seam": "agents-md-once",
+      "intent": "The <dataDir>/AGENTS.md section is added unless forkProviderReadsDataDirAgentsMd({ providerId, workspacePath, dataDir }) (agents-md-dedupe.fork.ts, imported at the top) says the provider reads that same file itself: Pi walks every parent folder for AGENTS.md, and the personal workspace sits inside the data dir.",
+      "budget": 3
+    },
+    "apps/server/src/services/plugins/plugin-settings.ts": {
+      "seam": "secret-redaction",
+      "intent": "buildPluginSettingsView shows a non-secret string setting's value through forkRedactSettingValue and each descriptor through forkRedactSettingDescriptor (its string default redacted; plugin-settings-view.fork.ts, imported at the top of the file), so the settings view never returns a token in a string setting or its default (the push relay URL's ?token=) to the CLI, the HTTP API or an agent.",
+      "budget": 5
+    },
+    "apps/app/src/components/plugin/PluginSettings.tsx": {
+      "seam": "secret-redaction",
+      "intent": "PluginSettingsForm draws ForkRedactedPluginSetting (ForkRedactedPluginSetting.tsx, imported at the top of the file) instead of AutosavingPluginSetting when isForkRedactedSetting says the stored value is redacted, so the redacted text is never in an editable field and Replace takes a whole new value.",
+      "budget": 5
+    },
+    "plugins/push-notifications/server.ts": {
+      "seam": "secret-redaction",
+      "intent": "The status command's stdout, text and --json, goes through redactSecrets (redact.fork.ts, imported at the top of the file), so the relay URL's token never prints. There is no flag that shows it.",
+      "budget": 5
+    },
+    "apps/cli/src/main.ts": {
+      "seam": "cli-name",
+      "intent": "Two fork imports at the top (guardStudioCliEnv from studio-cli-env.fork.ts, homedir) and one call, guardStudioCliEnv(process.env, homedir()), right before maybeReexecViaBbCli(). It drops what stock bb's shell or `bb` hands over (BB_DATA_DIR=~/.bb, a BB_SERVER_URL on port 38886 with that shell's thread context, BB_HOST_DAEMON_PORT 38887, a BB_CLI with no Studio `bbs` beside it) before the CLI re-execs or reads them. The guard file loads only node builtins, as startup-graph.test.ts requires. The CLI's name (`bbs`), description and Quick start come from rebrand.mjs.",
+      "budget": 3
+    },
+    "apps/cli/src/commands/guide.ts": {
+      "seam": "cli-name",
+      "intent": "One fork import (toStudioGuide, @bb/config/cli-command) and the rendered chapter wrapped in toStudioGuide(...), so `bbs guide` shows `bbs <command>` in its code. The command index prefix and hint come from rebrand.mjs.",
+      "budget": 3
+    },
+    "apps/host-daemon/scripts/build-bundles.mjs": {
+      "seam": "cli-name",
+      "intent": "One fork import and one call, writeStudioCliAliases(dist) after bb.cmd is written: the `bbs` and `bb-studio` files (scripts/fork/studio-cli-aliases.mjs) sit next to dist/bb, so agent shells, which put this folder first on PATH, run Studio's CLI under every name, and Studio's CLI can tell its own BB_CLI from stock bb's.",
+      "budget": 2
+    },
+    "packages/bb-app/scripts/build-host.mjs": {
+      "seam": "cli-name",
+      "intent": "One fork import and one call, writeStudioCliAliases(hostDaemonTarget), before bb-chunks is copied: the packaged host-daemon folder gets the same `bbs` and `bb-studio` files as apps/host-daemon/dist.",
+      "budget": 2
+    },
+    "packages/bb-app/package.json": {
+      "seam": "cli-name",
+      "intent": "`files` lists host-daemon/dist/bbs, bbs.cmd, bb-studio and bb-studio.cmd, so the package and the desktop app ship them.",
+      "budget": 4
+    },
+    "packages/config/src/cli-command.ts": {
+      "seam": "cli-name",
+      "intent": "One line at the top re-exports studio-cli.fork.ts (names, guardStudioCliEnv, isStudioCliPath, toStudioCommandText, toStudioGuide) through @bb/config/cli-command, which bb-app, the server and the CLI already import.",
+      "budget": 1
+    },
+    "apps/cli/src/commands/thread/index.ts": {
+      "seam": "provider-move",
+      "intent": "registerThreadCommands registers `thread move-provider` (and `move-provider status`) from commands/thread/move-provider.fork.ts, imported at the top.",
+      "budget": 2
+    },
+    "apps/server/src/services/threads/thread-events.ts": {
+      "seam": "provider-move",
+      "intent": "getLastExecutionOptions passes the newest stored turn request's execution through inheritedExecutionAfterProviderMove (provider-move-state.fork.ts, imported at the top), so until a turn is requested after a provider move every caller (the next turn's plan, forks, children's parent defaults) gets the move's model, lowered permission and reasoning, never the old provider's (which the target may reject or which could widen access).",
+      "budget": 3
+    },
+    "apps/server/src/services/threads/thread-edit-message.ts": {
+      "seam": "provider-move, agent-sender",
+      "intent": "editThreadMessage calls assertEditTargetAfterProviderMove (provider-move-state.fork.ts, imported at the top) on the request resolveEditableTurn chose, and again on the target it resolves after stopping the thread (a move may commit in between), so an edit of a request at or before the thread's newest provider move, or one whose rewind would return to a turn at or before it, is refused with 409 crosses_provider_move: it would rewind the old provider's session on the new one and cut the move record away. editThreadMessage first replaces args.payload with withoutSelfSender(args.payload, args.thread) (agent-sender.fork.ts, imported at the top of the file): an edit naming its own thread as sender is the user's edit, as before the target could be its own sender.",
+      "budget": 5
+    },
+    "apps/server/src/services/threads/thread-fork.ts": {
+      "seam": "provider-move",
+      "intent": "createThreadForkFromRequest calls assertNotBeforeProviderMove (provider-move-state.fork.ts, imported at the top) with the request's sourceSeqEnd right after loading the source, so a fork whose point or anchor turn is at or before the source's newest provider move is refused with 409 crosses_provider_move: it would fork the old provider's session on the new provider.",
+      "budget": 2
+    },
+    "apps/app/src/components/sidebar/PluginThreadList.tsx": {
+      "seam": "sidebar",
+      "intent": "SidebarThreadListContent renders PluginSidebarSections (ForkSidebarSections.tsx, imported at the top of the file) after the thread list, inside the scrolling SidebarContent, so plugin sections scroll under the list.",
+      "budget": 2
+    },
+    "packages/plugin-sdk/src/internal/thread-event-gate.ts": {
+      "seam": "plugin-events",
+      "intent": "THREAD_OF_EVENT spreads FORK_THREAD_OF_EVENT (thread-event-gate.fork.ts, imported at the top of the file) first, so the fork's events (experimental_turn.interrupted, experimental_thread.fileChanged, experimental_host.connected/disconnected) name their thread, or none, for the delivery gate.",
+      "budget": 2
+    },
+    "packages/plugin-sdk/src/internal/context-runtime.ts": {
+      "seam": "plugin-events",
+      "intent": "events spreads FORK_PLUGIN_EVENT_KEYS (backend-contract.fork.ts, imported at the top of the file) first, so the context runtime maps the fork's four events (turn.interrupted, host.connected, host.disconnected, thread.fileChanged).",
+      "budget": 2
+    },
+    "packages/plugin-sdk/src/internal/host-policy.ts": {
+      "seam": "quiet-turns, plugin-events",
+      "intent": "createPluginHooks casts its returned api literal as PluginHooks because the fork's hooks (ForkPluginHooks) are attached onto hooks.api by plugin-api.ts and fake-plugin-host.ts.",
+      "budget": 4
+    },
+    "packages/plugin-sdk/src/internal/plugin-app-component-fields.ts": {
+      "seam": "sdk-tables",
+      "intent": "PLUGIN_APP_COMPONENT_FIELDS spreads FORK_COMPONENT_FIELDS (plugin-app-component-fields.fork.ts, imported at the top of the file) first, so every fork slot kind lists its component fields for lazy loading and the component checks.",
+      "budget": 2
+    },
+    "scripts/provider-literal-baseline.json": {
+      "seam": "agents-md-once",
+      "intent": "The provider-literal ratchet counts and allowlists the one \"pi\" literal in apps/server/src/services/threads/agents-md-dedupe.fork.ts (total raised by one), so the guard stays live for every other file.",
+      "budget": 9
+    },
+    "apps/server/src/services/plugins/app-bundle.ts": {
+      "seam": "plugin-chunk-names",
+      "intent": "PLUGIN_APP_CHUNK_FILE_PATTERN accepts dots after the first character of a chunk name (chunks/subset-shared.chunk-<hash>.js, as esbuild names a chunk after a dependency's dotted file name), still one path segment under chunks/. Without it a Studio bundle built with the 0.6.204 CLI is refused at load and reload.",
+      "budget": 2
+    },
+    "apps/server/src/services/plugins/plugin-registration.ts": {
+      "seam": "bundled-studio",
+      "intent": "refuseBuiltinShadow also calls refuseForkBundledShadow (services/plugins/builtin-registry.fork.ts, imported at the top), so a git, npm or catalog install can't claim a fork-bundled id such as studio; the registration call passes its source kind so a path install of Studio still replaces the bundled copy.",
+      "budget": 6
+    },
+    "apps/server/src/services/server-move/export.ts": {
+      "seam": "export-snapshot",
+      "intent": "One fork import (snapshotServerFile, server-move/snapshot-file.fork.ts). Every plain server-owned file is copied once into the export's private snapshot folder before writeServerArchive runs, and the archive is written from those copies, so a plugin that rewrites a file mid-export (account-pool's hub-token-*.json) cannot fail the archive with digest_mismatch. A file that disappeared since the inventory is left out and logged by name (args.logger).",
+      "budget": 12
+    },
+    "apps/app/src/lib/message-action-surface.tsx": {
+      "seam": "message-menu",
+      "intent": "useSurfaceMessageActionSlots builds its list with useForkMessageActionSlots(CORE_MESSAGE_ACTION_SLOTS, pluginSlots) (components/thread/timeline/forkMessageActions.ts, imported at the top of the file) and filters that list by surface. The fork hook appends each slots.experimental_messageAction item as a menu-placed message action in bb's branch group before Fork, and wraps bb's own Fork registration so it returns no item on a message where an experimental_replaces: \"thread.fork\" item is available.",
+      "budget": 6
+    },
+    "apps/app/src/core-contributions/parent-thread.tsx": {
+      "seam": "host-copy",
+      "intent": "Relationship is ParentRelationship and COPY has a reply entry (REPLY_COPY), both from components/promptbox/banner/parentRelationship.fork.ts, imported at the top of the file. useParentThread returns relationship parentRelationship(thread.originKind, thread.originPluginId), so a fork a plugin made reads \"Reply to <title>\" with its own icon in the banner and the card; upstream's own fork-or-parent rule still picks the related thread.",
+      "budget": 6
+    },
+    "apps/app/src/components/plugin/PluginThreadContextCard.tsx": {
+      "seam": "host-entries",
+      "intent": "ThreadContextCardProvider filters coreItems through useForkVisibleContextCardEntries (components/fork/ForkHiddenHostEntries.tsx, imported at the top of the file), so plugins' slots.experimental_hideHostEntries({ contextCard }) can hide core thread context card entries such as \"childThreads\" while leaving plugin items untouched.",
+      "budget": 4
+    },
+    "plugins/provider-pi/src/bridge/bb-pi-extension.ts": {
+      "seam": "pi-open-map-schemas",
+      "intent": "toObjectSchema in the bridge extension source carries additionalProperties into the TypeBox object: true and false as they are, a schema object through toTypeBoxSchema, so an open map (z.record, Studio's studio_tool_call args) reaches the Pi model as an open object instead of an empty closed-looking one.",
+      "budget": 4
+    },
+    "apps/app/src/lib/timeline-viewport.tsx": {
+      "seam": "thread-switch-perf",
+      "intent": "TimelineViewportProvider uses useThreadTimelineViewportStore(threadId, createTimelineViewportStore) (timeline-viewport.fork.ts, imported at the top) instead of a single useState store, so switching threads resets viewport state and scroll subscriptions cleanly without keying and remounting PageShell.",
+      "budget": 7
+    },
+    "apps/app/src/components/ui/bottom-anchored-scroll-body.tsx": {
+      "seam": "thread-switch-perf",
+      "intent": "BottomAnchoredScrollBody scopes its ScrollPositionKeeper to scrollAnchorThreadId via useThreadScrollPositionKeeper (bottom-anchored-scroll-body.fork.ts, imported at the top) and syncs isAtBottom via useScrollPositionKeeperAttached, resets the scroll-anchor throttle window on thread switch, and guards writeScrollAnchor in cleanup with latestThreadIdRef so switching threads does not overwrite the outgoing thread's saved anchor with the incoming thread's DOM.",
+      "budget": 33
+    },
+    "apps/app/src/components/thread/timeline/TimelineReasoningExpansion.tsx": {
+      "seam": "thread-switch-perf",
+      "intent": "TimelineReasoningExpansionProvider accepts an optional threadId prop and delegates its override map to useThreadReasoningOverrides (timeline-reasoning-expansion.fork.ts, imported at the top), and useTimelineReasoningExpansion syncs its local expanded state when the context map changes, so switching threads resets reasoning expansion overrides without keying and remounting ConversationTimeline.",
+      "budget": 25
+    },
+    "apps/app/src/components/thread/timeline/ThreadTimelineSurface.tsx": {
+      "seam": "thread-switch-perf",
+      "intent": "Passes displayedThreadId to TimelineReasoningExpansionProvider instead of key={threadId} so ConversationTimeline stays mounted across thread switches, and calls useRetainedTimelineRows (timeline-transition.fork.ts, imported at the top) to keep outgoing rows briefly visible (dimmed) during the 200ms fetch window instead of flashing blank.",
+      "budget": 60
+    },
+    "apps/app/src/components/thread/timeline/useThreadTimelineController.ts": {
+      "seam": "thread-switch-perf",
+      "intent": "Raises MAX_RETAINED_LOADED_TIMELINES from 8 to 24 so switching among active threads hits the in-memory timeline LRU.",
+      "budget": 2
+    },
+    "apps/app/src/components/thread/timeline/MessageMetadata.tsx": {
+      "seam": "message-metadata-below",
+      "intent": "Supports placement=\"below\": renders always-visible flex metadata aligned to the message side (justify-end for user, justify-start for assistant) without double-applying parent bubble/prose insets, using has-[>*>*]:mt-1.5 so empty slots take zero space.",
+      "budget": 12
+    },
+    "apps/server/src/services/install/bb-app-artifact.ts": {
+      "seam": "cli-name",
+      "intent": "One fork import (writeStudioCliAliases, studio-cli-aliases.fork.ts) and one call in materializePackagedHostPackage right after chmodding `bb`, so the host-package tarball served to enrolled remote host daemons includes executable `bbs` and `bb-studio` aliases next to `bb`.",
+      "budget": 2
+    },
+    "packages/db/src/data/events.ts": {
+      "seam": "provider-move",
+      "intent": "One fork import (FORK_PROVIDER_MOVE_OPERATION, provider-move-boundary.fork.ts) and one IN-clause in buildNewestStoredProviderThreadIdentityQuery so a completed thread/provider-move event ends the previous provider session without emitting a context_clear event that would hide earlier timeline history.",
+      "budget": 3
+    },
+    "apps/server/src/services/threads/thread-head-state.ts": {
+      "seam": "provider-move",
+      "intent": "One fork import (getLatestProviderMoveSequence, provider-move-state.fork.ts) and Math.max with getLatestCompletedThreadContextClearSequence in readThreadContextWindowUsage so a provider move resets the displayed context window usage without hiding timeline history.",
+      "budget": 10
+    },
+    "packages/thread-view/src/parse-operation-message.ts": {
+      "seam": "provider-move",
+      "intent": "One fork import (forkSystemOperationOverride, parse-provider-move.fork.ts) and title/detail override in system/operation parsing so thread/provider-move renders as a quiet \"Switched to <model>\" divider with no expandable detail.",
+      "budget": 12
+    }
+  }
+}

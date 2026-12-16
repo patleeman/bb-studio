@@ -409,10 +409,11 @@ function EnvironmentDiffTab({
     [diffRepos, environment, environmentId],
   );
   const openFileInEditor = useCallback(
-    (path: string) => {
+    (path: string, line?: number | null) => {
       navigate.openFileExternally({
         target: resolveFileTarget(path),
-        location: null,
+        location:
+          typeof line === "number" ? { kind: "line", line, column: null } : null,
       });
     },
     [navigate, resolveFileTarget],

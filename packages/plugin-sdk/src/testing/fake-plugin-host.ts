@@ -6,6 +6,11 @@ import { testApply, testProducts } from "../injection.js";
 import { createProducts } from "../internal/thread-service.js";
 import { experimental_PluginRpcCallError } from "../rpc-contract.js";
 import {
+  forkEventCounts,
+  forkEventLists,
+  forkFakeHooks,
+} from "./fake-plugin-host.fork.js";
+import {
   rpcInvalidationTags,
   rpcResponseTags,
   type ContractTagDeclarations,
@@ -1240,6 +1245,7 @@ function createFakePluginHostInternal(
   const threadEventHandlers: {
     [E in PluginThreadEventName]: Array<PluginThreadEventHandler<E>>;
   } = {
+    ...forkEventLists(),
     "experimental_thread.events": [],
     "experimental_thread.parentChanged": [],
     "experimental_thread.read": [],
@@ -1565,6 +1571,7 @@ function createFakePluginHostInternal(
   const hooks = createPluginHooks(assertLive, () => {
     requestedDrains++;
   });
+  Object.assign(hooks.api, forkFakeHooks());
   const experimental_environments: PluginEnvironments = {
     register(
       declaration:
@@ -1909,6 +1916,7 @@ function createFakePluginHostInternal(
       },
       get threadEventHandlers() {
         return {
+          ...forkEventCounts(threadEventHandlers),
           "experimental_thread.events":
             threadEventHandlers["experimental_thread.events"].length,
           "experimental_thread.parentChanged":

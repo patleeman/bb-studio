@@ -1,3 +1,5 @@
+import { redactSecrets } from "../services/plugins/redact-secrets.fork.js";
+import { forkAppWindowCaller } from "../services/plugins/fork-app-window-caller.js";
 import { HOST_TAILWIND_VERSION } from "@bb/plugin-build/host-tailwind-version";
 import type { PluginUpdateJobs } from "../services/plugins/plugin-update-jobs.js";
 import { timingSafeEqual } from "node:crypto";
@@ -763,7 +765,7 @@ export function registerPluginRoutes(
     if (lines === undefined) {
       return context.json({ ok: false, error: "unknown plugin" }, 404);
     }
-    return context.json({ ok: true, lines });
+    return context.json({ ok: true, lines: lines.map(redactSecrets) });
   });
 
   app.post("/plugins/updates/check", async (context) => {
@@ -1141,7 +1143,9 @@ export function registerPluginRoutes(
       method,
       lookup.value,
       input,
-      callerResolution.caller,
+      forkAppWindowCaller(callerResolution.caller, (name) =>
+        context.req.header(name),
+      ),
       { id: getRequestUser(context) },
       context.req.raw.signal,
     );

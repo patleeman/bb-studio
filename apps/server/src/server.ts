@@ -1,3 +1,4 @@
+import { registerForkHeadless } from "./services/fork-headless/index.js";
 import {
   getOrCreateServerId,
   listThreadIdsWithProvisioningQueueWaitsForProvider,
@@ -8,6 +9,11 @@ import {
   restoreServerAccessOrigins,
 } from "./services/machines/server-access.js";
 import { createPluginUpdateJobs } from "./services/plugins/plugin-update-jobs.js";
+import { registerForkProviderMoveRoutes } from "./services/threads/thread-provider-move-routes.fork.js";
+import { registerForkApprovalRoutes } from "./services/fork-approvals/index.js";
+import { registerSkillsRegistryGate } from "./services/skills/registry-policy.fork.js";
+import { registerForkThreadSuccessors } from "./services/threads/thread-successor.fork.js";
+import { markListQuiet } from "./ws/list-quiet.fork.js";
 import { registerPluginUpdateJobRoutes } from "./routes/plugin-update-jobs.js";
 import {
   recheckEnvironmentProvisioning,
@@ -996,6 +1002,7 @@ export function createApp(
     }
     return next();
   });
+  registerForkHeadless(publicApi, deps);
   const pluginCatalogService = createPluginCatalogService({
     db: deps.db,
     appVersion: deps.config.appVersion,
@@ -1038,10 +1045,14 @@ export function createApp(
     pluginUpdateJobs,
     upgradeWebSocket,
   );
+  registerSkillsRegistryGate(publicApi, deps.db);
+  registerForkThreadSuccessors(deps.db);
   registerSkillsRegistryRoutes(publicApi, deps);
   registerServerMoveRoutes(publicApi, deps, serverMove);
   registerServerSweepRoutes(publicApi, deps);
   registerAccessRoutes(publicApi, deps);
+  registerForkApprovalRoutes(publicApi);
+  registerForkProviderMoveRoutes(publicApi, deps, pluginService);
   app.route("/api/v1", publicApi);
   app.use("/api/v1/*", () => {
     throw new ApiError(404, "not_found", "Not found");
@@ -1085,6 +1096,7 @@ export function createApp(
       return {
         onOpen: (_event, socket) => {
           credentialSocket.opened(socket);
+          markListQuiet(socket, context.req.url);
           onClientSocketOpen(deps.hub, socket);
         },
         onMessage: (event, socket) =>
