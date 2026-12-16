@@ -1,3 +1,5 @@
+import { withoutSelfSender } from "./agent-sender.fork.js";
+import { assertEditTargetAfterProviderMove } from "./provider-move-state.fork.js";
 import { createHash, randomUUID } from "node:crypto";
 import {
   deleteThreadEventSuffixInTransaction,
@@ -425,6 +427,7 @@ export async function editThreadMessage(
     thread: Thread;
   },
 ): Promise<EditMessageResponse> {
+  args = { ...args, payload: withoutSelfSender(args.payload, args.thread) };
   const fingerprint = requestFingerprint(args.payload);
   const committed = findCommittedOperation(deps.db, {
     operationId: args.payload.operationId,
@@ -469,6 +472,7 @@ export async function editThreadMessage(
     initialThread,
     args.payload.expectedRequestSequence,
   );
+  assertEditTargetAfterProviderMove(deps.db, initialThread.id, initialTarget.requestSequence);
   let editableThread = await stopThreadBeforeMessageEdit(deps, {
     environment: args.environment,
     threadId: initialThread.id,
@@ -494,6 +498,7 @@ export async function editThreadMessage(
     editableThread,
     initialTarget.requestSequence,
   );
+  assertEditTargetAfterProviderMove(deps.db, editableThread.id, target.requestSequence);
   const readyEnvironment = requireReadyThreadEnvironment(args.environment);
   await ensureHostSessionReadyForWork(deps, {
     hostId: readyEnvironment.hostId,
