@@ -864,6 +864,22 @@ final class UnifiedBotsTests: XCTestCase {
         XCTAssertEqual(WorkerNestSummary.from(adHocNest.nodes).label, "2 workers")
     }
 
+    func testThreadIdleFadeMatchesDesktopTwelveHourRule() {
+        let now = Date(timeIntervalSince1970: 1_700_000_000)
+        let nowMs = now.timeIntervalSince1970 * 1000
+        let stale = nowMs - (12 * 3_600_000 + 60_000)
+        let fresh = nowMs - (11 * 3_600_000)
+
+        XCTAssertTrue(ThreadIdleFade.isIdle(updatedAt: stale, needsYou: false, running: false, selected: false, now: now))
+        XCTAssertFalse(ThreadIdleFade.isIdle(updatedAt: fresh, needsYou: false, running: false, selected: false, now: now))
+        XCTAssertFalse(ThreadIdleFade.isIdle(updatedAt: stale, needsYou: true, running: false, selected: false, now: now))
+        XCTAssertFalse(ThreadIdleFade.isIdle(updatedAt: stale, needsYou: false, running: true, selected: false, now: now))
+        XCTAssertFalse(ThreadIdleFade.isIdle(updatedAt: stale, needsYou: false, running: false, selected: true, now: now))
+        XCTAssertFalse(ThreadIdleFade.isIdle(updatedAt: stale, needsYou: false, running: false, selected: false, failed: true, now: now))
+        XCTAssertFalse(ThreadIdleFade.isIdle(updatedAt: stale, needsYou: false, running: false, selected: false, unread: true, now: now))
+        XCTAssertFalse(ThreadIdleFade.isIdle(updatedAt: 0, needsYou: false, running: false, selected: false, now: now))
+    }
+
     func testHomeBotHeaderIndicatorsReflectsRunningNeedsYouAndUnread() throws {
         let view = BotThreadsView(try JSONDecoder().decode(Studio.BotThreadsViewOutput.self, from: Data(#"""
         {

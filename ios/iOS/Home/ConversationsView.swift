@@ -667,11 +667,33 @@ private struct BotHeaderStatusLine: View {
     }
 }
 
+/// Matches desktop's 12-hour idle fade: threads idle >12h with no open ask,
+/// running work, failure, unread badge, or active selection dim to low contrast
+/// and collapse their preview line while keeping their fixed spatial slot.
+enum ThreadIdleFade {
+    static let thresholdMs: Double = 12 * 3_600_000
+    static let opacity: Double = 0.45
+
+    static func isIdle(
+        updatedAt: Double,
+        needsYou: Bool,
+        running: Bool,
+        selected: Bool,
+        failed: Bool = false,
+        unread: Bool = false,
+        now: Date = .now
+    ) -> Bool {
+        guard !needsYou, !running, !selected, !failed, !unread, updatedAt > 0 else { return false }
+        return now.timeIntervalSince1970 * 1000 - updatedAt > thresholdMs
+    }
+}
+
 /// A conversation (8a): its title and time, one line of preview. Running
 /// adds a glyph before the time. One that needs the user is marked: an amber
 /// dot before its title and its reason in place of the preview, the
 /// desktop sidebar's marker. Failed or unread conversations get a leading
-/// status dot. Its workers follow as HomeWorkerLines.
+/// status dot. Threads idle >12h fade to low contrast and hide their preview.
+/// Its workers follow as HomeWorkerLines.
 struct HomeConversationRow: View {
     let line: BotConversationLine
     var liveState: ThreadLiveState? = nil
@@ -683,6 +705,16 @@ struct HomeConversationRow: View {
     private var isRunning: Bool { line.running || liveState?.running == true }
     private var isFailed: Bool { liveState?.failed == true }
     private var isUnread: Bool { liveState?.unread == true && !current }
+    private var isIdle: Bool {
+        ThreadIdleFade.isIdle(
+            updatedAt: line.updatedAt,
+            needsYou: isNeedsYou,
+            running: isRunning,
+            selected: current,
+            failed: isFailed,
+            unread: isUnread
+        )
+    }
 
     var body: some View {
         Button { open(.conversation(line.threadId)) } label: {
@@ -695,13 +727,19 @@ struct HomeConversationRow: View {
                     } else if isUnread {
                         ThreadStatusDot(color: look.accent)
                     }
-                    Text(line.title).font(.body.weight(.semibold)).lineLimit(1).layoutPriority(1)
+                    Text(line.title)
+                        .font(isIdle ? .body.weight(.medium) : .body.weight(.semibold))
+                        .lineLimit(1)
+                        .layoutPriority(1)
                     Spacer(minLength: 4)
                     HomeRowStatus(running: isRunning, age: BotShell.shortAge(line.updatedAt))
                 }
-                ConversationRowPreview(line: line, needsInput: liveState?.needsInput == true)
+                if !isIdle {
+                    ConversationRowPreview(line: line, needsInput: liveState?.needsInput == true)
+                }
             }
-            .padding(.vertical, 2)
+            .padding(.vertical, isIdle ? 0 : 2)
+            .opacity(isIdle ? ThreadIdleFade.opacity : 1)
             .contentShape(.rect)
         }
         .tint(.primary)
@@ -811,25 +849,29 @@ struct HomeWorkerLines: View {
 
     private var summary: WorkerNestSummary { WorkerNestSummary.from(nest.nodes) }
 
+    private var hasActiveStatus: Bool {
+        summary.running > 0 || summary.needsYou > 0 || summary.failed > 0
+    }
+
     var body: some View {
         if summary.total > 0 {
             Button {
                 withAnimation(.snappy) { expanded.toggle() }
             } label: {
-                HStack(spacing: 8) {
+                HStack(spacing: 6) {
                     Image(systemName: expanded ? "chevron.down" : "chevron.right")
-                        .font(.caption2.weight(.semibold))
+                        .font(.system(size: 9, weight: .semibold))
                         .foregroundStyle(.secondary)
-                        .frame(width: 12)
+                        .frame(width: 10)
                     Text(summary.label)
-                        .font(.subheadline)
+                        .font(.caption)
                         .foregroundStyle(.secondary)
                     Spacer(minLength: 6)
                     if summary.running > 0 {
                         HStack(spacing: 3) {
                             RunningGlyph()
                             Text("\(summary.running)")
-                                .font(.caption.monospacedDigit())
+                                .font(.caption2.monospacedDigit())
                                 .foregroundStyle(look.accent)
                         }
                     }
@@ -837,7 +879,7 @@ struct HomeWorkerLines: View {
                         HStack(spacing: 3) {
                             NeedsYouDot()
                             Text("\(summary.needsYou)")
-                                .font(.caption.monospacedDigit())
+                                .font(.caption2.monospacedDigit())
                                 .foregroundStyle(look.warningText)
                         }
                     }
@@ -845,18 +887,23 @@ struct HomeWorkerLines: View {
                         HStack(spacing: 3) {
                             ThreadStatusDot(color: look.error)
                             Text("\(summary.failed)")
-                                .font(.caption.monospacedDigit())
+                                .font(.caption2.monospacedDigit())
                                 .foregroundStyle(look.error)
                         }
                     }
                 }
                 .padding(.leading, HomeWorkerRow.indent(0))
+                .padding(.vertical, 1)
+                .opacity(hasActiveStatus || expanded ? 1 : 0.65)
                 .overlay(alignment: .leading) {
-                    Rectangle().fill(.separator).frame(width: 1).padding(.leading, HomeWorkerRow.indent(0) - 12).padding(.vertical, -6)
+                    Rectangle().fill(.separator).frame(width: 1).padding(.leading, HomeWorkerRow.indent(0) - 10).padding(.vertical, -2)
                 }
                 .contentShape(.rect)
             }
             .tint(.primary)
+            .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 4, trailing: 16))
+            .listRowSeparator(.hidden, edges: .top)
+            .environment(\.defaultMinListRowHeight, 22)
             .accessibilityLabel("\(summary.label), \(expanded ? "expanded" : "collapsed")")
             .accessibilityIdentifier("homeWorkersToggle-\(parent)")
 
@@ -865,20 +912,26 @@ struct HomeWorkerLines: View {
                     switch line {
                     case .worker(let worker, let depth):
                         HomeWorkerRow(worker: worker, depth: depth, open: open)
+                            .listRowInsets(EdgeInsets(top: 3, leading: 16, bottom: 3, trailing: 16))
+                            .listRowSeparator(.hidden, edges: .top)
+                            .environment(\.defaultMinListRowHeight, 30)
                     case .fold(let key, let count, let depth):
                         Button {
                             withAnimation(.snappy) { if openFolds.contains(key) { openFolds.remove(key) } else { openFolds.insert(key) } }
                         } label: {
                             HStack(spacing: 6) {
-                                Image(systemName: openFolds.contains(key) ? "chevron.down" : "chevron.right").font(.caption2.weight(.semibold))
+                                Image(systemName: openFolds.contains(key) ? "chevron.down" : "chevron.right").font(.system(size: 9, weight: .semibold))
                                 Text("\(count) done")
                                 Spacer()
                             }
-                            .font(.subheadline).foregroundStyle(.secondary)
+                            .font(.caption).foregroundStyle(.secondary)
                             .padding(.leading, HomeWorkerRow.indent(depth))
                             .contentShape(.rect)
                         }
                         .tint(.primary)
+                        .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 4, trailing: 16))
+                        .listRowSeparator(.hidden, edges: .top)
+                        .environment(\.defaultMinListRowHeight, 24)
                         .accessibilityIdentifier("homeFold-\(key)")
                     }
                 }
@@ -1333,6 +1386,12 @@ private struct HomeThreadsSection: View {
     var body: some View {
         Section {
             ForEach(councils.councils) { council in
+                let isIdle = ThreadIdleFade.isIdle(
+                    updatedAt: council.updatedAt,
+                    needsYou: council.needsInputCount > 0,
+                    running: council.runningCount > 0,
+                    selected: false
+                )
                 Button {
                     onOpenCouncil(council.id)
                 } label: {
@@ -1353,6 +1412,7 @@ private struct HomeThreadsSection: View {
                             RunningGlyph()
                         }
                     }
+                    .opacity(isIdle ? ThreadIdleFade.opacity : 1)
                     .contentShape(.rect)
                 }
                 .buttonStyle(.plain)
@@ -1385,6 +1445,14 @@ private struct HomeThreadsSection: View {
                 let isNeedsInput = state?.needsInput == true
                 let isFailed = state?.failed == true
                 let isUnread = state?.unread == true && !isCurrent
+                let isIdle = ThreadIdleFade.isIdle(
+                    updatedAt: thread.updatedAt,
+                    needsYou: isNeedsInput,
+                    running: isRunning,
+                    selected: isCurrent,
+                    failed: isFailed,
+                    unread: isUnread
+                )
                 Button {
                     onOpen(thread.threadId)
                 } label: {
@@ -1426,6 +1494,7 @@ private struct HomeThreadsSection: View {
                                 .lineLimit(1)
                         }
                     }
+                    .opacity(isIdle ? ThreadIdleFade.opacity : 1)
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
