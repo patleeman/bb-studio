@@ -178,16 +178,16 @@ it("toggles Vim Normal/Insert mode, hops panes with h/l, enters insert with i, a
     expect(getVimState().pane).toBe("workbench");
     expect(workbench.getAttribute("data-studio-vim-active")).toBe("true");
 
-    // i -> insert mode in composer
+    // i -> insert mode in composer (its own pane!)
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "i", bubbles: true }));
-    expect(getVimState()).toMatchObject({ enabled: true, mode: "insert", pane: "chat", inComposer: true });
+    expect(getVimState()).toMatchObject({ enabled: true, mode: "insert", pane: "composer", inComposer: true });
     expect(document.activeElement).toBe(composer);
 
-    // Type text, Esc -> Composer Normal mode (keeps focus in composer!)
+    // Type text, Esc -> Composer Normal mode (stays pinned in composer pane!)
     composer.value = "hello world";
     composer.setSelectionRange(0, 0);
     composer.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
-    expect(getVimState()).toMatchObject({ enabled: true, mode: "normal", pane: "chat", inComposer: true });
+    expect(getVimState()).toMatchObject({ enabled: true, mode: "normal", pane: "composer", inComposer: true });
 
     // V (visual-line) -> q (quote) wraps line in Markdown blockquote
     composer.dispatchEvent(new KeyboardEvent("keydown", { key: "V", bubbles: true }));
@@ -677,7 +677,7 @@ it("supports jump list (Ctrl+o/i, Ctrl+^), thread marks (m/'), block caret, , re
   }
 });
 
-it("auto-opens Workbench on Ctrl+l, auto-closes when empty on leave, and scrolls on u/d/U/D after one Esc in an empty composer", async () => {
+it("auto-opens Workbench on Ctrl+l, auto-closes when empty on leave, treats Composer as its own pane with Ctrl+Up/Down, and scrolls on u/d/U/D", async () => {
   const chat = document.createElement("div");
   chat.setAttribute("data-thread-window", "");
   const viewport = document.createElement("div");
@@ -726,10 +726,21 @@ it("auto-opens Workbench on Ctrl+l, auto-closes when empty on leave, and scrolls
 
   const dispose = installVimMode();
   try {
-    // Focus empty composer -> Insert mode -> ONE Esc goes straight to Chat browse Normal mode
+    // Focus empty composer -> Insert mode -> Esc stays pinned in Composer Normal mode (never teleports out!)
     composer.focus();
-    expect(getVimState()).toMatchObject({ mode: "insert", pane: "chat", inComposer: true });
+    expect(getVimState()).toMatchObject({ mode: "insert", pane: "composer", inComposer: true });
     composer.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(getVimState()).toMatchObject({ mode: "normal", pane: "composer", inComposer: true });
+    // Second Esc stays pinned in Composer
+    composer.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(getVimState()).toMatchObject({ mode: "normal", pane: "composer", inComposer: true });
+
+    // Ctrl+ArrowUp hops vertically from Composer -> Chat transcript; Ctrl+ArrowDown hops back to Composer
+    composer.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", ctrlKey: true, bubbles: true }));
+    expect(getVimState()).toMatchObject({ mode: "normal", pane: "chat", inComposer: false });
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", ctrlKey: true, bubbles: true }));
+    expect(getVimState()).toMatchObject({ mode: "normal", pane: "composer", inComposer: true });
+    composer.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", ctrlKey: true, bubbles: true }));
     expect(getVimState()).toMatchObject({ mode: "normal", pane: "chat", inComposer: false });
 
     // u / d / U / D immediately scroll [data-page-scroll-viewport] and dispatch wheel events
@@ -786,7 +797,7 @@ it("auto-opens Workbench on Ctrl+l, auto-closes when empty on leave, and scrolls
     chat.appendChild(shell);
 
     pm.focus();
-    expect(getVimState()).toMatchObject({ mode: "insert", pane: "chat" });
+    expect(getVimState()).toMatchObject({ mode: "insert", pane: "composer" });
     msg.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
     expect(getVimState()).toMatchObject({ mode: "normal", pane: "chat", inComposer: false });
     expect(document.activeElement).not.toBe(pm);

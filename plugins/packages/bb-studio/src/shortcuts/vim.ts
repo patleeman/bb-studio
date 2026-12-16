@@ -43,7 +43,7 @@ import {
 } from "./vim-editor";
 
 export type VimMode = "normal" | "insert" | "visual" | "visual-line" | "command" | "search";
-export type VimPane = "sidebar" | "chat" | "workbench";
+export type VimPane = "sidebar" | "chat" | "composer" | "workbench";
 
 export interface VimState {
   enabled: boolean;
@@ -341,8 +341,18 @@ function findPaneElement(pane: VimPane): HTMLElement | null {
     // Prefer the outer split pane wrapper if present so the entire workbench pane highlights/dims cleanly as its own pane.
     return wb.closest<HTMLElement>('[data-sidebar-split-tab-group], [data-testid="secondary-panel-shelf"]') ?? wb;
   }
-  // Never match <main> if it wraps the Workbench too — otherwise dimming Chat would dim Workbench!
   const threadWin = document.querySelector<HTMLElement>("[data-thread-window]");
+  const scrollFooter = threadWin?.querySelector<HTMLElement>("[data-scroll-footer]") ?? null;
+  if (pane === "composer") {
+    if (scrollFooter) return scrollFooter;
+    const comp = findComposerElement();
+    return comp?.closest<HTMLElement>('[data-promptbox-shell], [data-slot="composer"]') ?? comp;
+  }
+  // Transcript pane ("chat"): if BB's BottomAnchoredScrollBody has a sibling [data-scroll-footer],
+  // target the transcript sibling so dimming Chat never dims the Composer (and vice versa)!
+  if (scrollFooter?.previousElementSibling instanceof HTMLElement) {
+    return scrollFooter.previousElementSibling;
+  }
   if (threadWin) return threadWin;
   const main = document.querySelector<HTMLElement>("main");
   const wb = findWorkbenchContainer();
@@ -442,15 +452,16 @@ function syncPaneVisuals(): void {
     clearRowHighlight();
     return;
   }
-  const panes: VimPane[] = ["sidebar", "chat", "workbench"];
+  const panes: VimPane[] = ["sidebar", "chat", "composer", "workbench"];
+  const activeEl = findPaneElement(state.pane);
+  if (activeEl) activeEl.setAttribute(ACTIVE_ATTR, "true");
   for (const p of panes) {
+    if (p === state.pane) continue;
     const el = findPaneElement(p);
-    if (!el) continue;
-    if (p === state.pane) {
-      el.setAttribute(ACTIVE_ATTR, "true");
-    } else {
-      el.setAttribute(DIM_ATTR, "true");
-    }
+    if (!el || el === activeEl) continue;
+    // Never dim an ancestor of the active pane (e.g. simple DOMs where composer sits inside [data-thread-window]).
+    if (activeEl && el.contains(activeEl)) continue;
+    el.setAttribute(DIM_ATTR, "true");
   }
   if (state.inComposer && state.mode === "normal") {
     ensureSearchHighlightStyles();
@@ -499,18 +510,6 @@ function currentFocusedRow(): HTMLElement | null {
     if (found) return found;
   }
   return rows[rows.length - 1] ?? null;
-}
-
-function stepTimelineRow(delta: -1 | 1): boolean {
-  const rows = timelineRows();
-  if (!rows.length) return false;
-  const curIdx = focusedRowId ? rows.findIndex((r) => r.dataset.timelineRowId === focusedRowId) : -1;
-  const nextIdx =
-    curIdx < 0
-      ? (delta < 0 ? rows.length - 1 : 0)
-      : Math.max(0, Math.min(rows.length - 1, curIdx + delta));
-  highlightRow(rows[nextIdx] ?? null);
-  return true;
 }
 
 export function runVimThreadSearch(query: string, direction: 1 | -1 = 1, setBaseDir = false): void {
@@ -602,7 +601,7 @@ function quoteRowIntoComposer(row: HTMLElement): boolean {
   if (!composer) return false;
   composer.focus();
   appendTextToComposer(composer, snippet);
-  setState({ mode: "insert", pane: "chat", inComposer: true });
+  setState({ mode: "insert", pane: "composer", inComposer: true });
   return true;
 }
 
@@ -651,6 +650,8 @@ export function executeVimCommand(raw: string): void {
       if (state.inComposer) collapseBlockCaret(prevFocus);
     } else if (state.pane === "sidebar") {
       getSidebarShortcutActions()?.focusSidebar();
+    } else if (state.pane === "composer") {
+      findComposerElement()?.focus({ preventScroll: true });
     } else if (state.pane === "workbench") {
       focusWorkbenchElement();
     } else {
@@ -818,6 +819,8 @@ export function cancelVimPrompt(restoreFocus = true): void {
       if (state.inComposer) collapseBlockCaret(prev);
     } else if (state.pane === "sidebar") {
       getSidebarShortcutActions()?.focusSidebar();
+    } else if (state.pane === "composer") {
+      findComposerElement()?.focus({ preventScroll: true });
     } else if (state.pane === "workbench") {
       focusWorkbenchElement();
     } else {
@@ -959,13 +962,6 @@ function isMultiLineEditorTarget(target: EventTarget | null): boolean {
   return false;
 }
 
-function isEditorEmpty(el: HTMLElement): boolean {
-  if (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) {
-    return el.value.length === 0;
-  }
-  return (el.textContent ?? "").replace(/\u200B/g, "").trim().length === 0;
-}
-
 let pendingWorkbenchOpenTimers: Array<ReturnType<typeof setTimeout>> = [];
 
 function cancelPendingWorkbenchOpen(): void {
@@ -1007,6 +1003,12 @@ function activatePane(pane: VimPane): void {
   if (pane === "sidebar") {
     setState({ mode: "normal", pane: "sidebar", inComposer: false, emojiPickerOpen: false, pendingCmd: "" });
     getSidebarShortcutActions()?.focusSidebar();
+  } else if (pane === "composer") {
+    const comp = findComposerElement();
+    if (!comp) return;
+    comp.focus();
+    collapseBlockCaret(comp);
+    setState({ mode: "normal", pane: "composer", inComposer: true, emojiPickerOpen: false, pendingCmd: "" });
   } else if (pane === "workbench") {
     if (!findWorkbenchContainer()) return;
     setState({ mode: "normal", pane: "workbench", inComposer: false, emojiPickerOpen: false, pendingCmd: "" });
@@ -1032,11 +1034,19 @@ export function installVimMode(): () => void {
   recordVimThreadVisit();
   const initialEditable = isTextField(document.activeElement);
   const initialZone = detectFocusZone(document.activeElement);
+  const initialInComposer = isComposerTarget(document.activeElement);
   setState({
     enabled: true,
     mode: initialEditable ? "insert" : "normal",
-    pane: initialZone === "sidebar" ? "sidebar" : initialZone === "workbench" ? "workbench" : "chat",
-    inComposer: isComposerTarget(document.activeElement),
+    pane:
+      initialZone === "sidebar"
+        ? "sidebar"
+        : initialZone === "workbench"
+          ? "workbench"
+          : initialZone === "composer" || initialInComposer
+            ? "composer"
+            : "chat",
+    inComposer: initialInComposer,
     emojiPickerOpen: false,
     promptPrefix: "",
     statusMessage: null,
@@ -1063,13 +1073,20 @@ export function installVimMode(): () => void {
       pendingCmd: "",
     };
     const zone = detectFocusZone(target);
-    const pane: VimPane = zone === "sidebar" ? "sidebar" : zone === "workbench" ? "workbench" : "chat";
     const inEd = isMultiLineEditorTarget(target);
+    const pane: VimPane =
+      zone === "sidebar"
+        ? "sidebar"
+        : zone === "workbench"
+          ? "workbench"
+          : zone === "composer" || isComposerTarget(target)
+            ? "composer"
+            : "chat";
     if (isTextField(target)) {
       if (inEd && (state.mode === "normal" || state.mode === "visual" || state.mode === "visual-line") && state.inComposer) {
         setState({ ...promptClear, pane, inComposer: true });
       } else {
-        setState({ ...promptClear, mode: "insert", pane, inComposer: inEd });
+        setState({ ...promptClear, mode: "insert", pane, inComposer: inEd || pane === "composer" });
       }
     } else {
       setState({ ...promptClear, mode: "normal", pane, inComposer: false });
@@ -1155,17 +1172,26 @@ export function installVimMode(): () => void {
         event.stopPropagation();
         if (wk === "h" || wk === "ArrowLeft") {
           if (state.pane === "workbench") activatePane("chat");
-          else if (state.pane === "chat") activatePane("sidebar");
+          else if (state.pane === "chat" || state.pane === "composer") activatePane("sidebar");
           return;
         }
         if (wk === "l" || wk === "ArrowRight") {
           if (state.pane === "sidebar") activatePane("chat");
-          else if (state.pane === "chat") openAndFocusWorkbench();
+          else if (state.pane === "chat" || state.pane === "composer") openAndFocusWorkbench();
+          return;
+        }
+        if (wk === "k" || wk === "ArrowUp") {
+          if (state.pane === "composer") activatePane("chat");
+          return;
+        }
+        if (wk === "j" || wk === "ArrowDown") {
+          if (state.pane === "chat") activatePane("composer");
           return;
         }
         if (wk === "w") {
           if (state.pane === "sidebar") activatePane("chat");
-          else if (state.pane === "chat") activatePane(findWorkbenchContainer() ? "workbench" : "sidebar");
+          else if (state.pane === "chat") activatePane(findComposerElement() ? "composer" : findWorkbenchContainer() ? "workbench" : "sidebar");
+          else if (state.pane === "composer") activatePane(findWorkbenchContainer() ? "workbench" : "sidebar");
           else activatePane("sidebar");
           return;
         }
@@ -1271,18 +1297,20 @@ export function installVimMode(): () => void {
             return;
           }
         }
-        // Universal LazyVim pane hopping from ANY mode (Normal, Insert, Visual): Ctrl+h / Ctrl+l (and Ctrl+← / Ctrl+→).
-        // You stay pinned to your current pane unless you hold Ctrl!
+        // Universal LazyVim 2D pane hopping from ANY mode (Normal, Insert, Visual):
+        //   Ctrl+h / Ctrl+l (and Ctrl+← / Ctrl+→): horizontal (Sidebar ↔ Chat/Composer ↔ Workbench)
+        //   Ctrl+k / Ctrl+j (macOS) and Ctrl+↑ / Ctrl+↓ (all): vertical (Transcript ↕ Composer)
+        const isMac = typeof navigator !== "undefined" && /mac/i.test(navigator.platform || navigator.userAgent);
         if (event.key === "ArrowLeft" || event.key === "h") {
           if (state.pane === "workbench") { activatePane("chat"); event.preventDefault(); event.stopPropagation(); return; }
-          if (state.pane === "chat") { activatePane("sidebar"); event.preventDefault(); event.stopPropagation(); return; }
+          if (state.pane === "chat" || state.pane === "composer") { activatePane("sidebar"); event.preventDefault(); event.stopPropagation(); return; }
           event.preventDefault();
           event.stopPropagation();
           return;
         }
         if (event.key === "ArrowRight" || event.key === "l") {
           if (state.pane === "sidebar") { activatePane("chat"); event.preventDefault(); event.stopPropagation(); return; }
-          if (state.pane === "chat") {
+          if (state.pane === "chat" || state.pane === "composer") {
             event.preventDefault();
             event.stopPropagation();
             openAndFocusWorkbench();
@@ -1291,6 +1319,22 @@ export function installVimMode(): () => void {
           event.preventDefault();
           event.stopPropagation();
           return;
+        }
+        if (event.key === "ArrowUp" || (isMac && event.key === "k")) {
+          if (state.pane === "composer") {
+            activatePane("chat");
+            event.preventDefault();
+            event.stopPropagation();
+            return;
+          }
+        }
+        if (event.key === "ArrowDown" || (isMac && event.key === "j")) {
+          if (state.pane === "chat" && findComposerElement()) {
+            activatePane("composer");
+            event.preventDefault();
+            event.stopPropagation();
+            return;
+          }
         }
       }
     }
@@ -1316,14 +1360,13 @@ export function installVimMode(): () => void {
         event.preventDefault();
         event.stopPropagation();
         const zone = detectFocusZone(event.target);
-        // When the Chat composer is empty, one Esc goes straight to Chat Normal browse mode
-        // so u/d/j/k/gg/G scroll & navigate immediately without getting stuck in an empty box.
-        if (zone !== "workbench" && event.target instanceof HTMLElement && isEditorEmpty(event.target)) {
-          activatePane("chat");
-          return;
-        }
         if (event.target instanceof HTMLElement) collapseBlockCaret(event.target);
-        setState({ mode: "normal", pane: zone === "workbench" ? "workbench" : "chat", inComposer: true, pendingCmd: "" });
+        setState({
+          mode: "normal",
+          pane: zone === "workbench" ? "workbench" : "composer",
+          inComposer: true,
+          pendingCmd: "",
+        });
         return;
       }
       if (state.mode === "insert" || (editable && !inEd)) {
@@ -1334,10 +1377,10 @@ export function installVimMode(): () => void {
         activatePane(zone === "workbench" ? "workbench" : "chat");
         return;
       }
-      if (state.inComposer) {
+      if (state.inComposer && state.pane === "workbench") {
         event.preventDefault();
         event.stopPropagation();
-        activatePane(state.pane === "workbench" ? "workbench" : "chat");
+        activatePane("workbench");
         return;
       }
       if (focusedRowId) {
@@ -1346,7 +1389,7 @@ export function installVimMode(): () => void {
         highlightRow(null);
         return;
       }
-      // Stay pinned in the current pane on Esc (never teleport across panes without Ctrl+h / Ctrl+l)
+      // Stay pinned in the current pane on Esc (use Ctrl+h/j/k/l or Ctrl+arrows to switch panes)
       return;
     }
 
@@ -1395,11 +1438,6 @@ export function installVimMode(): () => void {
       if (res.handled) {
         event.preventDefault();
         event.stopPropagation();
-        if (res.exitedTop && state.pane === "chat") {
-          activatePane("chat");
-          stepTimelineRow(-1);
-          return;
-        }
         if (res.triggerEmoji) {
           setState({ emojiPickerOpen: true, pendingCmd: "" });
           return;
@@ -1485,7 +1523,7 @@ export function installVimMode(): () => void {
         const comp = findComposerElement();
         collapseBlockCaret(comp);
         pushUndoSnapshot(comp);
-        setState({ mode: "insert", pane: "chat", inComposer: true });
+        setState({ mode: "insert", pane: "composer", inComposer: true });
         event.preventDefault();
       }
       return;
@@ -1511,7 +1549,7 @@ export function installVimMode(): () => void {
           const comp = findComposerElement();
           collapseBlockCaret(comp);
           pushUndoSnapshot(comp);
-          setState({ mode: "insert", pane: "chat", inComposer: true });
+          setState({ mode: "insert", pane: "composer", inComposer: true });
           event.preventDefault();
         }
         return;
