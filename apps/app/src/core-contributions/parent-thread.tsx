@@ -1,3 +1,4 @@
+import { parentRelationship, REPLY_COPY, type ParentRelationship } from "@/components/promptbox/banner/parentRelationship.fork";
 import {
   experimental_THREAD_INFO_ROW_GROUPS,
   experimental_threadDisplayTitle,
@@ -20,7 +21,7 @@ import {
   SectionToggleButton,
 } from "@bb/shared-ui/prompt-stack-disclosure";
 
-type Relationship = "parent" | "fork";
+type Relationship = ParentRelationship;
 
 interface ParentThread {
   threadId: string;
@@ -42,6 +43,7 @@ const COPY: Record<
     bodyLead: "This thread was forked from ",
     icon: "Fork",
   },
+  reply: REPLY_COPY,
 };
 
 const TOGGLE_ID = "thread-prompt-banner-parent-thread-toggle";
@@ -72,7 +74,7 @@ function useParentThread(threadId: string): ParentThread | null {
   return {
     threadId: relatedThreadId,
     title: experimental_threadDisplayTitle(related),
-    relationship,
+    relationship: parentRelationship(thread.originKind, thread.originPluginId),
   };
 }
 
