@@ -2,7 +2,7 @@ import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import type { ApnsConfigLoader } from "./apns-config.js";
 import { studioCliName, studioCliRegistration } from "./cli-name.js";
 import { LAST_DELIVERY_KEY, type LastDelivery } from "./contract.js";
-import type { DeskStatus } from "./delivery.js";
+import type { DeliveryDeskStatus } from "./delivery.js";
 import { JOURNAL_KEY, journalSummary, type JournalEntry } from "./journal.js";
 import type { LiveActivityTokens } from "./live-activities.js";
 import { redactSecrets } from "./redact.js";
@@ -11,7 +11,7 @@ export function registerMobileCli(deps: {
   bb: BbPluginApi;
   apnsConfig: ApnsConfigLoader;
   activityTokens: LiveActivityTokens;
-  deskStatus: () => DeskStatus;
+  deskStatus: () => DeliveryDeskStatus;
 }): void {
   const { bb, apnsConfig, activityTokens, deskStatus } = deps;
 

@@ -2,7 +2,7 @@ import { defineRpcContract } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import { botIdSchema, deviceIdSchema, liveActivityPushSchema, tokenKindSchema, activityTokenSchema } from "./live-activities.js";
 
-export const messageSchema = z.object({ to: z.string().min(1), body: z.string().optional(), data: z.record(z.string(), z.unknown()).optional() }).passthrough();
+const messageSchema = z.looseObject({ to: z.string().min(1), body: z.string().optional(), data: z.record(z.string(), z.unknown()).optional() });
 export const batchSchema = z.union([z.array(messageSchema).max(100), messageSchema.transform((message) => [message])]);
 
 export type LastDelivery = { at: string; apns: number; expo: number; failed?: number; errors: string[]; categories?: string[] };
@@ -14,21 +14,15 @@ export const DEVICES_KEY = "devices";
 /** The "Hold phone notifications while I'm at my Mac" switch (desk.ts); on unless set false. */
 export const DESK_HOLD_KEY = "desk-hold";
 
-export const deskOutput = z.object({ enabled: z.boolean(), atDesk: z.boolean().nullable(), held: z.number().int().min(0) });
+const deskOutput = z.object({ enabled: z.boolean(), atDesk: z.boolean().nullable(), held: z.number().int().min(0) });
 const threadRef = z.string().min(1).max(200);
 
-export const notifyInput = z.object({
+const notifyInput = z.object({
   title: z.string().max(200),
   body: z.string().max(4000),
   kind: z.enum(["turn-finished", "thread-error", "pending-interaction", "needs-you"]),
   threadId: z.string().min(1).nullable(),
   projectId: z.string().min(1),
-  path: z.string().max(500).optional(),
-  category: z.literal('BB_LOOP').optional(),
-  loopId: z.string().min(1).optional(),
-  actions: z.array(z.enum(['done','snooze','got_it','drop','choose','hand_off','nudge'])).optional(),
-  loopKind: z.enum(['do','decide','read','waiting']).optional(),
-  options: z.array(z.string().max(120)).max(4).optional(),
   coalesceKey: z.string().max(300).optional(),
   botId: botIdSchema.optional(),
   conversationId: threadRef.optional(),
@@ -57,7 +51,7 @@ export const mobileContract = defineRpcContract({
   notify: {
     experimental_description: "Another plugin sends a notification to the phones BB Studio has delivered to.",
     input: notifyInput,
-    output: z.object({ ok: z.literal(true), sent: z.number() }),
+    output: z.object({ ok: z.literal(true), sent: z.number().int().min(0) }),
   },
   live_activity_register: {
     experimental_description: "The app registers a Live Activity push token for one Bot on one device: its push-to-start token, or the update token of the Bot's running activity.",

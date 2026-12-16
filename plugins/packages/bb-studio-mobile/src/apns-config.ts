@@ -3,6 +3,8 @@ import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import {
+  APNS_TOKEN_PREFIX,
+  DEVICE_TTL_MS,
   ProviderToken,
   rememberedDevices,
   type ApnsConfig,
@@ -18,14 +20,19 @@ import {
   MOBILE_MIGRATED_KEY,
   type mobileConstants,
 } from "./settings.js";
+import { createSerialQueue, redactedErrorMessage } from "./utils.js";
+
+function expandHome(path: string): string {
+  return path.replace(/^~(?=\/)/, homedir());
+}
 
 export type MobileConstants = ReturnType<typeof mobileConstants>;
 
-export type MobileSettingsHandle = {
+type MobileSettingsHandle = {
   get(): Promise<{ apnsKey?: { toString(): string } | string; apnsKeyId: string }>;
   experimental_set(values: Record<string, string>): Promise<unknown>;
 };
-export type ApnsConfigResult = { config: ApnsConfig; token: ProviderToken } | { missing: string };
+type ApnsConfigResult = { config: ApnsConfig; token: ProviderToken } | { missing: string };
 export type ApnsConfigLoader = () => Promise<ApnsConfigResult>;
 
 export async function migrateSettingsIfNeeded(bb: BbPluginApi, settings: MobileSettingsHandle): Promise<void> {
@@ -37,7 +44,7 @@ export async function migrateSettingsIfNeeded(bb: BbPluginApi, settings: MobileS
       kv: bb.storage.kv,
       keys: { get: () => settings.get(), experimental_set: (values) => settings.experimental_set(values) },
       legacy: { get: () => legacy.get() },
-      readKeyFile: (path) => readFile(path.replace(/^~(?=\/)/, homedir()), "utf8"),
+      readKeyFile: (path) => readFile(expandHome(path), "utf8"),
     });
     if (report) {
       bb.log.info(describeMobileMigration(report));
@@ -45,14 +52,14 @@ export async function migrateSettingsIfNeeded(bb: BbPluginApi, settings: MobileS
         void Promise.resolve()
           .then(() => bb.sdk.plugins.reload({ pluginId: "mobile" }))
           .catch((error: unknown) =>
-            bb.log.warn(`Settings moved; reload Studio Mobile to hide the old fields (${error instanceof Error ? error.message : String(error)}).`),
+            bb.log.warn(`Settings moved; reload Studio Mobile to hide the old fields (${redactedErrorMessage(error)}).`),
           );
       }, 3000);
       timer.unref?.();
       bb.onDispose(() => clearTimeout(timer));
     }
   } catch (error) {
-    bb.log.warn(`Couldn't migrate Studio Mobile's settings; trying again next load: ${error instanceof Error ? error.message : String(error)}`);
+    bb.log.warn(`Couldn't migrate Studio Mobile's settings; trying again next load: ${redactedErrorMessage(error)}`);
   }
 }
 
@@ -67,9 +74,9 @@ export function createApnsConfigLoader(bb: BbPluginApi, settings: MobileSettings
     const keyPath = keyPem === "" ? (await bb.storage.kv.get<string>(LEGACY_KEY_PATH_KEY)) ?? "" : "";
     if (keyPath !== "") {
       try {
-        keyPem = await readFile(keyPath.replace(/^~(?=\/)/, homedir()), "utf8");
+        keyPem = await readFile(expandHome(keyPath), "utf8");
       } catch {
-        return { missing: `APNs key is not set, and the old key file isn't readable at ${keyPath}` };
+        return { missing: "APNs key is not set, and the legacy key file is not readable" };
       }
     }
     if (keyPem === "") return { missing: "APNs key is not set" };
@@ -102,36 +109,48 @@ export async function forwardToExpo(expoPushUrl: string, messages: ExpoMessage[]
       body: JSON.stringify(messages),
       signal: AbortSignal.timeout(20_000),
     });
-    const parsed = (await response.json()) as { data?: ExpoTicket[] };
-    if (!Array.isArray(parsed.data) || parsed.data.length !== messages.length) {
+    const parsed: unknown = await response.json();
+    const data = parsed && typeof parsed === "object" && "data" in parsed ? (parsed as { data?: unknown }).data : undefined;
+    if (!Array.isArray(data) || data.length !== messages.length) {
       return failed(`Expo returned an unexpected response (${response.status})`);
     }
-    return parsed.data;
+    return data as ExpoTicket[];
   } catch {
     return failed("Expo push request failed");
   }
 }
 
 export type DeviceStore = {
+  listActiveApnsDevices: (now?: number) => Promise<string[]>;
+  snapshotActiveApnsDevices: (now?: number) => Promise<Record<string, number>>;
   updateDevices: (update: (devices: Record<string, number>) => Record<string, number>) => Promise<void>;
   rememberDevices: (messages: ExpoMessage[], tickets: ExpoTicket[]) => Promise<void>;
 };
 
 export function createDeviceStore(bb: BbPluginApi): DeviceStore {
-  let devicesQueue: Promise<void> = Promise.resolve();
+  const enqueueDevices = createSerialQueue();
+
+  async function snapshotActiveApnsDevices(now = Date.now()): Promise<Record<string, number>> {
+    const devices = (await bb.storage.kv.get<Record<string, number>>(DEVICES_KEY)) ?? {};
+    return Object.fromEntries(
+      Object.entries(devices).filter(([to, seen]) => to.startsWith(APNS_TOKEN_PREFIX) && now - seen <= DEVICE_TTL_MS),
+    );
+  }
+
+  async function listActiveApnsDevices(now = Date.now()): Promise<string[]> {
+    return Object.keys(await snapshotActiveApnsDevices(now));
+  }
 
   function updateDevices(update: (devices: Record<string, number>) => Record<string, number>): Promise<void> {
-    const task = devicesQueue.then(async () => {
+    return enqueueDevices(async () => {
       const devices = (await bb.storage.kv.get<Record<string, number>>(DEVICES_KEY)) ?? {};
       await bb.storage.kv.set(DEVICES_KEY, update(devices));
     });
-    devicesQueue = task.catch(() => {});
-    return task;
   }
 
   async function rememberDevices(messages: ExpoMessage[], tickets: ExpoTicket[]): Promise<void> {
     await updateDevices((devices) => rememberedDevices(devices, messages, tickets, Date.now()));
   }
 
-  return { updateDevices, rememberDevices };
+  return { listActiveApnsDevices, snapshotActiveApnsDevices, updateDevices, rememberDevices };
 }

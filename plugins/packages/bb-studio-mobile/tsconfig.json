@@ -3,12 +3,5 @@
   "include": [
     "server.ts",
     "src/**/*.ts"
-  ],
-  "compilerOptions": {
-    "paths": {
-      "@/*": [
-        "./*"
-      ]
-    }
-  }
+  ]
 }

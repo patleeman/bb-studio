@@ -6,13 +6,13 @@
 // push-notifications is off or missing.
 import { z } from "zod";
 
-export const PUSH_PLUGIN_ID = "push-notifications";
+const PUSH_PLUGIN_ID = "push-notifications";
 const LIST_MAX = 50;
 
 type CallRpc = (call: { pluginId: string; method: string; input: never; outputSchema: z.ZodTypeAny }) => Promise<unknown>;
 
-const inputs = z.object({ own: z.string() }).passthrough();
-const listed = z.object({ threads: z.record(z.string(), inputs) }).passthrough();
+const inputs = z.looseObject({ own: z.string() });
+const listed = z.looseObject({ threads: z.record(z.string(), inputs) });
 
 /** Sets BB's level for a thread: muted, or back to its default. False when push-notifications can't be reached. */
 export async function setThreadMuted(callRpc: CallRpc, threadId: string, muted: boolean): Promise<boolean> {

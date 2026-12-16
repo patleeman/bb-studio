@@ -309,7 +309,7 @@ describe("one push per conversation per window", () => {
     } finally { await host.harness.lifecycle.dispose(); }
   });
 
-  it("windows Studio's reply pushes by conversation, but never loops, keyed alerts or a needs-you", async () => {
+  it("windows Studio's reply pushes by conversation, but never keyed alerts or a needs-you", async () => {
     vi.useFakeTimers();
     const host = await relay();
     try {
@@ -317,9 +317,8 @@ describe("one push per conversation per window", () => {
       expect(await host.harness.behavior.callRpc("notify", { ...base, body: "Morning card", kind: "turn-finished", threadId: "thr_main" })).toEqual({ ok: true, sent: 1 });
       expect(await host.harness.behavior.callRpc("notify", { ...base, body: "Second reply", kind: "turn-finished", threadId: "thr_main" })).toEqual({ ok: true, sent: 0 });
       expect(await host.harness.behavior.callRpc("notify", { ...base, body: "Pick a hotel", kind: "needs-you", threadId: "thr_main", coalesceKey: "needs-you:fd_1" })).toEqual({ ok: true, sent: 1 });
-      await host.harness.behavior.callRpc("notify", { ...base, body: "Renew the key", kind: "turn-finished", threadId: "thr_main", category: "BB_LOOP", loopId: "loop_1", actions: ["done"] });
       await host.harness.behavior.callRpc("notify", { ...base, body: "Runner stopped again", kind: "turn-finished", threadId: "thr_main", coalesceKey: "thread-resume:thr_r" });
-      expect(host.requests.map((request) => request.body.aps)).toMatchObject([{ alert: { body: "Morning card" } }, { alert: { body: "Pick a hotel" } }, { alert: { body: "Renew the key" } }, { alert: { body: "Runner stopped again" } }]);
+      expect(host.requests.map((request) => request.body.aps)).toMatchObject([{ alert: { body: "Morning card" } }, { alert: { body: "Pick a hotel" } }, { alert: { body: "Runner stopped again" } }]);
       await vi.advanceTimersByTimeAsync(PUSH_WINDOW_MS);
       expect(host.requests.at(-1)!.body).toMatchObject({ kind: "turn-finished", aps: { alert: { body: "2 new · Second reply" } } });
     } finally { await host.harness.lifecycle.dispose(); }

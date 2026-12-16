@@ -20,16 +20,17 @@ import { collapseIdFor, PushWindows, summaryBody, windowKey } from "./push-windo
 import { redactSecrets } from "./redact.js";
 import { NeedsYouQuiet } from "./needs-you-quiet.js";
 import type { Lookups, RelayFilters, TurnLookup } from "./relay-filters.js";
+import { createSerialQueue, redactedErrorMessage } from "./utils.js";
 
-export type DeliverOptions = { windowed?: boolean; held?: boolean; later?: "desk" | "window" };
-export type DeskStatus = { enabled: boolean; atDesk: boolean | null; held: number };
+type DeliverOptions = { windowed?: boolean; held?: boolean; later?: "desk" | "window" };
+export type DeliveryDeskStatus = { enabled: boolean; atDesk: boolean | null; held: number };
 
 export type DeliveryPipeline = {
   deliver: (messages: ExpoMessage[], options?: DeliverOptions) => Promise<ExpoTicket[]>;
   deliverWithOutcomes: (messages: ExpoMessage[], options?: DeliverOptions) => Promise<{ tickets: ExpoTicket[]; outcomes: JournalOutcome[] }>;
-  deskStatus: () => DeskStatus;
-  beatDesk: (input: DeskBeat) => DeskStatus;
-  setDeskHoldEnabled: (enabled: boolean) => Promise<DeskStatus>;
+  deskStatus: () => DeliveryDeskStatus;
+  beatDesk: (input: DeskBeat) => DeliveryDeskStatus;
+  setDeskHoldEnabled: (enabled: boolean) => Promise<DeliveryDeskStatus>;
 };
 
 export async function createDeliveryPipeline(deps: {
@@ -74,39 +75,41 @@ export async function createDeliveryPipeline(deps: {
       const state = await clearRunner.readState(threadId, workerId ? [workerId] : []);
       return state === undefined ? undefined : settled(state);
     },
-    // The badge a held push carries is counted again when it goes out.
-    badge: () => computeBadgeCount(bb),
     send: async (messages) => { await deliver(messages, { windowed: false, held: false, later: "desk" }); },
     log: (message) => bb.log.info(message),
   });
   bb.onDispose(() => desk.dispose());
 
-  const deskStatus = (): DeskStatus => {
+  const deskStatus = (): DeliveryDeskStatus => {
     const { atDesk, held } = desk.status();
     return { enabled: deskHoldEnabled, atDesk, held };
   };
 
-  let journalQueue: Promise<void> = Promise.resolve();
+  const enqueueJournal = createSerialQueue();
   function journal(entries: JournalEntry[]): Promise<void> {
-    if (entries.length === 0) return journalQueue;
-    journalQueue = journalQueue.then(async () => {
-      await bb.storage.kv.set(JOURNAL_KEY, appendJournal((await bb.storage.kv.get<JournalEntry[]>(JOURNAL_KEY)) ?? [], entries));
-    }).catch((error: unknown) => bb.log.warn(`delivery journal: ${error instanceof Error ? error.message : String(error)}`));
-    return journalQueue;
+    if (entries.length === 0) return Promise.resolve();
+    return enqueueJournal(async () => {
+      try {
+        await bb.storage.kv.set(JOURNAL_KEY, appendJournal((await bb.storage.kv.get<JournalEntry[]>(JOURNAL_KEY)) ?? [], entries));
+      } catch (error) {
+        bb.log.warn(`delivery journal: ${redactedErrorMessage(error)}`);
+      }
+    });
   }
 
   async function deliverWithOutcomes(messages: ExpoMessage[], options: DeliverOptions = {}): Promise<{ tickets: ExpoTicket[]; outcomes: JournalOutcome[] }> {
-    const outcomes: (JournalOutcome | undefined)[] = new Array(messages.length);
-    const tickets: ExpoTicket[] = new Array(messages.length);
+    const work: ExpoMessage[] = messages.map((message) => ({ ...message, ...(message.data ? { data: { ...message.data } } : {}) }));
+    const outcomes: (JournalOutcome | undefined)[] = new Array(work.length);
+    const tickets: ExpoTicket[] = new Array(work.length);
     const expoIndexes: number[] = [];
     const apnsIndexes: number[] = [];
     const lookups: Lookups = new Map();
     const owners = new Map<string, Promise<boolean>>();
     const lookup: TurnLookup = { turns: new Map() };
     // Only when a push first comes in: a desk or window release resends it later, and that's not when it went out to speak for the running turn.
-    if (options.later === undefined) needsYouQuiet.note(messages);
-    const studios = await Promise.all(messages.map(async (message) => isQuietCompletion(message) || await filters.sentByStudio(message, lookups, owners) || await filters.quietTurn(message, lookup, needsYouQuiet)));
-    messages.forEach((message, index) => {
+    if (options.later === undefined) needsYouQuiet.note(work);
+    const studios = await Promise.all(work.map(async (message) => isQuietCompletion(message) || await filters.sentByStudio(message, lookups, owners) || await filters.quietTurn(message, lookup, needsYouQuiet)));
+    work.forEach((message, index) => {
       if (studios[index]) {
         tickets[index] = { status: "ok" };
         outcomes[index] = "quiet";
@@ -120,7 +123,7 @@ export async function createDeliveryPipeline(deps: {
     if (muted.size > 0) {
       for (let position = apnsIndexes.length - 1; position >= 0; position--) {
         const index = apnsIndexes[position]!;
-        const data = messages[index]!.data;
+        const data = work[index]!.data;
         if ([data?.threadId, data?.workerId].some((id) => typeof id === "string" && muted.has(id))) {
           tickets[index] = { status: "ok" };
           outcomes[index] = "muted";
@@ -131,8 +134,8 @@ export async function createDeliveryPipeline(deps: {
 
     // While the user is at the desk, pushes about threads wait (desk.ts).
     if (deskHoldEnabled && options.held !== false && apnsIndexes.length > 0) {
-      const holding = apnsIndexes.filter((index) => holdable(messages[index]!));
-      if (desk.hold(holding.map((index) => messages[index]!))) {
+      const holding = apnsIndexes.filter((index) => holdable(work[index]!));
+      if (desk.hold(holding.map((index) => work[index]!))) {
         for (const index of holding) { tickets[index] = { status: "ok" }; outcomes[index] = "desk"; }
         apnsIndexes.splice(0, apnsIndexes.length, ...apnsIndexes.filter((index) => !holding.includes(index)));
       }
@@ -142,13 +145,13 @@ export async function createDeliveryPipeline(deps: {
     if (options.windowed !== false && apnsIndexes.length > 0) {
       const byKey = new Map<string, number[]>();
       for (const index of apnsIndexes) {
-        const key = windowKey(messages[index]!);
+        const key = windowKey(work[index]!);
         if (key) byKey.set(key, [...(byKey.get(key) ?? []), index]);
       }
       const held = new Set<number>();
       for (const [key, indexes] of byKey) {
-        if (windows.offer(key, indexes.map((index) => messages[index]!))) {
-          for (const index of indexes) messages[index] = { ...messages[index]!, collapseId: collapseIdFor(key) };
+        if (windows.offer(key, indexes.map((index) => work[index]!))) {
+          for (const index of indexes) work[index] = { ...work[index]!, collapseId: collapseIdFor(key) };
         } else {
           for (const index of indexes) { held.add(index); tickets[index] = { status: "ok" }; outcomes[index] = "window"; }
         }
@@ -157,13 +160,25 @@ export async function createDeliveryPipeline(deps: {
     }
 
     if (apnsIndexes.length > 0) {
-      await filters.enrichInteractions(apnsIndexes.map((index) => messages[index]!), lookups);
-      const badge = await computeBadgeCount(bb);
+      const enriched = await filters.enrichInteractions(apnsIndexes.map((index) => work[index]!), lookups);
+      apnsIndexes.forEach((index, position) => { work[index] = enriched[position]!; });
+      const needsBadge =
+        options.later === "desk" ||
+        apnsIndexes.some((index) => typeof work[index]!.data?.badge !== "number");
+      const badge = needsBadge ? await computeBadgeCount(bb) : undefined;
       for (const index of apnsIndexes) {
-        messages[index]!.data = {
-          ...messages[index]!.data,
-          serverId,
-          ...(badge !== undefined ? { badge } : {}),
+        const existingBadge = work[index]!.data?.badge;
+        const resolvedBadge =
+          options.later === "desk"
+            ? (badge ?? existingBadge)
+            : (typeof existingBadge === "number" ? existingBadge : badge);
+        work[index] = {
+          ...work[index]!,
+          data: {
+            ...work[index]!.data,
+            serverId,
+            ...(typeof resolvedBadge === "number" ? { badge: resolvedBadge } : {}),
+          },
         };
       }
       const apns = await apnsConfig();
@@ -172,12 +187,12 @@ export async function createDeliveryPipeline(deps: {
           tickets[index] =
             "missing" in apns
               ? { status: "error", message: apns.missing, details: { error: "MobilePluginNotConfigured" } }
-              : await deliverApns(messages[index]!, apns.config, apns.token, sender.send);
+              : await deliverApns(work[index]!, apns.config, apns.token, sender.send);
         }),
       );
     }
     if (expoIndexes.length > 0) {
-      const expoTickets = await forwardToExpo(constants.expoPushUrl, expoIndexes.map((index) => messages[index]!));
+      const expoTickets = await forwardToExpo(constants.expoPushUrl, expoIndexes.map((index) => work[index]!));
       expoIndexes.forEach((index, position) => {
         tickets[index] = expoTickets[position]!;
       });
@@ -185,16 +200,16 @@ export async function createDeliveryPipeline(deps: {
 
     // Only attempted deliveries refresh devices; quiet and muted messages do not.
     const deliveryIndexes = [...apnsIndexes, ...expoIndexes];
-    await devices.rememberDevices(deliveryIndexes.map((index) => messages[index]!), deliveryIndexes.map((index) => tickets[index]!));
+    await devices.rememberDevices(deliveryIndexes.map((index) => work[index]!), deliveryIndexes.map((index) => tickets[index]!));
     await clearRunner.rememberNotified(apnsIndexes.flatMap((index) => {
-      const { threadId, workerId } = messages[index]!.data ?? {};
+      const { threadId, workerId } = work[index]!.data ?? {};
       return tickets[index]?.status === "ok" && typeof threadId === "string"
         ? [{ threadId, ...(typeof workerId === "string" && workerId !== threadId ? { workerId } : {}) }]
         : [];
     }));
     const now = Date.now();
-    const resolvedOutcomes: JournalOutcome[] = messages.map((_message, index) => outcomes[index] ?? (tickets[index]?.status === "ok" ? "sent" : "error"));
-    await journal(messages.map((message, index) => {
+    const resolvedOutcomes: JournalOutcome[] = work.map((_message, index) => outcomes[index] ?? (tickets[index]?.status === "ok" ? "sent" : "error"));
+    await journal(work.map((message, index) => {
       const outcome = resolvedOutcomes[index]!;
       const category = outcome === "sent" && message.to.startsWith(APNS_TOKEN_PREFIX) ? notificationCategory(message.data ?? {}) : undefined;
       return journalEntry(message, outcome, now, { ...(category ? { category } : {}), ...(options.later && outcome === "sent" ? { later: options.later } : {}) });
@@ -208,7 +223,7 @@ export async function createDeliveryPipeline(deps: {
       expo: expoIndexes.length,
       failed: errors.length,
       errors: [...new Set(errors)],
-      categories: apnsIndexes.map((index) => notificationCategory(messages[index]!.data ?? {}) ?? "none"),
+      categories: apnsIndexes.map((index) => notificationCategory(work[index]!.data ?? {}) ?? "none"),
     } satisfies LastDelivery);
     return { tickets, outcomes: resolvedOutcomes };
   }
@@ -217,16 +232,19 @@ export async function createDeliveryPipeline(deps: {
     return (await deliverWithOutcomes(messages, options)).tickets;
   }
 
-  function beatDesk(input: DeskBeat): DeskStatus {
+  function beatDesk(input: DeskBeat): DeliveryDeskStatus {
     desk.beat(input);
     return deskStatus();
   }
 
-  async function setDeskHoldEnabled(enabled: boolean): Promise<DeskStatus> {
-    deskHoldEnabled = enabled;
-    await bb.storage.kv.set(DESK_HOLD_KEY, { enabled });
-    if (!enabled) await desk.releaseNow();
-    return deskStatus();
+  const enqueueDeskHold = createSerialQueue();
+  function setDeskHoldEnabled(enabled: boolean): Promise<DeliveryDeskStatus> {
+    return enqueueDeskHold(async () => {
+      deskHoldEnabled = enabled;
+      await bb.storage.kv.set(DESK_HOLD_KEY, { enabled });
+      if (!enabled) await desk.releaseNow();
+      return deskStatus();
+    });
   }
 
   return { deliver, deliverWithOutcomes, deskStatus, beatDesk, setDeskHoldEnabled };

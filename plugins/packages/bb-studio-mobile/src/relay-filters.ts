@@ -4,6 +4,7 @@ import { APNS_TOKEN_PREFIX, normalizeDeviceKey, type ExpoMessage } from "./apns.
 import { triggerOf, turnPushAllowed, type TurnTrigger } from "./notifications.js";
 import type { NeedsYouQuiet } from "./needs-you-quiet.js";
 import type { StudioApprovals } from "./studio-approvals.js";
+import { redactedErrorMessage } from "./utils.js";
 
 /** Option buttons on a question notification; iOS shows about this many before it gets cramped. */
 const MAX_CHOICES = 6;
@@ -12,7 +13,7 @@ const STUDIO_PLUGIN_ID = "studio";
 const CHECKED = Symbol("reply-push-checked");
 type CheckedMessage = ExpoMessage & { [CHECKED]?: true };
 
-const pushIdsOutput = z.object({ botId: z.string().optional(), conversationId: z.string().optional(), workerId: z.string().optional() }).passthrough();
+const pushIdsOutput = z.looseObject({ botId: z.string().optional(), conversationId: z.string().optional(), workerId: z.string().optional() });
 type EventRow = { type?: string; turnId?: string | null; scope?: { turnId?: string | null } | null; data?: Record<string, unknown>; createdAt?: number; seq?: number };
 const feedReplyOutput = z.object({ feedReply: z.boolean() });
 
@@ -22,7 +23,7 @@ export type TurnLookup = {
 };
 
 export type RelayFilters = {
-  enrichInteractions: (messages: ExpoMessage[], lookups: Lookups) => Promise<void>;
+  enrichInteractions: (messages: ExpoMessage[], lookups: Lookups) => Promise<ExpoMessage[]>;
   sentByStudio: (message: ExpoMessage, lookups: Lookups, owners: Map<string, Promise<boolean>>) => Promise<boolean>;
   quietTurn: (message: ExpoMessage, lookup: TurnLookup, needsYou: NeedsYouQuiet) => Promise<boolean>;
 };
@@ -44,39 +45,58 @@ export function createRelayFilters(bb: BbPluginApi, studioApprovals: StudioAppro
     try {
       const interactions = await bb.sdk.threads.interactions.list({ threadId });
       const pending = interactions.find((interaction) => interaction.status === "pending" && (interactionId === undefined || interaction.id === interactionId));
-      if (!pending) return null;
+      if (!pending || !pending.payload || typeof pending.payload !== "object") return null;
       const payload = pending.payload as {
-        kind: string;
-        subject?: { kind?: string };
-        availableDecisions?: string[];
-        questions?: Array<{ multiSelect?: boolean; allowFreeText?: boolean; options?: Array<{ label: string }> }>;
+        kind?: unknown;
+        subject?: unknown;
+        availableDecisions?: unknown;
+        questions?: unknown;
       };
+      if (typeof payload.kind !== "string") return null;
+      const subjectKind =
+        payload.subject && typeof payload.subject === "object" && "kind" in payload.subject && typeof (payload.subject as { kind?: unknown }).kind === "string"
+          ? (payload.subject as { kind: string }).kind
+          : undefined;
+      const decisions = Array.isArray(payload.availableDecisions)
+        ? payload.availableDecisions.filter((decision): decision is string => typeof decision === "string")
+        : undefined;
       // One single-select question gets a button per option (the app's notification extension builds them).
-      const question = payload.questions?.length === 1 ? payload.questions[0] : undefined;
-      const choices = question && !question.multiSelect ? (question.options ?? []).slice(0, MAX_CHOICES) : [];
+      const questions = Array.isArray(payload.questions) ? payload.questions : undefined;
+      const rawQuestion = questions?.length === 1 ? questions[0] : undefined;
+      const question = rawQuestion && typeof rawQuestion === "object"
+        ? (rawQuestion as { multiSelect?: unknown; allowFreeText?: unknown; options?: unknown })
+        : undefined;
+      const rawOptions = question && !question.multiSelect && Array.isArray(question.options) ? question.options : [];
+      const choices = rawOptions
+        .slice(0, MAX_CHOICES)
+        .flatMap((option) =>
+          option && typeof option === "object" && "label" in option && typeof (option as { label?: unknown }).label === "string"
+            ? [(option as { label: string }).label.slice(0, 40)]
+            : [],
+        );
       return {
         interactionId: pending.id,
         interactionKind: payload.kind,
-        ...(payload.subject?.kind ? { subjectKind: payload.subject.kind } : {}),
-        ...(payload.availableDecisions ? { decisions: payload.availableDecisions } : {}),
+        ...(subjectKind ? { subjectKind } : {}),
+        ...(decisions ? { decisions } : {}),
         ...(choices.length > 0
-          ? { choices: choices.map((option) => option.label.slice(0, 40)), choiceFreeText: question?.allowFreeText === true }
+          ? { choices, choiceFreeText: question?.allowFreeText === true }
           : {}),
       };
     } catch (error) {
-      bb.log.warn(`interaction lookup failed for ${threadId}: ${error instanceof Error ? error.message : String(error)}`);
+      bb.log.warn(`interaction lookup failed for ${threadId}: ${redactedErrorMessage(error)}`);
       return null;
     }
   }
 
-  async function enrichInteractions(messages: ExpoMessage[], lookups: Lookups): Promise<void> {
-    await Promise.all(
+  async function enrichInteractions(messages: ExpoMessage[], lookups: Lookups): Promise<ExpoMessage[]> {
+    return Promise.all(
       messages.map(async (message) => {
         const data = message.data;
         const threadId = typeof data?.workerId === "string" ? data.workerId : data?.threadId;
-        if (data?.kind !== "pending-interaction" || typeof threadId !== "string") return;
+        if (data?.kind !== "pending-interaction" || typeof threadId !== "string") return message;
         const extra = await interactionDetails(lookups, threadId, typeof data.interactionId === "string" ? data.interactionId : undefined);
-        if (extra) message.data = { ...message.data, ...extra };
+        return extra ? { ...message, data: { ...message.data, ...extra } } : message;
       }),
     );
   }

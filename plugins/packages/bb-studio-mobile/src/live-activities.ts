@@ -18,8 +18,8 @@ export const MOBILE_MIGRATIONS: string[] = [
 export const MAX_TOKENS_PER_DEVICE = 64;
 export const MAX_TOKENS = 512;
 
-export const LIVE_ACTIVITY_TOKEN_KINDS = ["push-to-start", "update"] as const;
-export type LiveActivityTokenKind = (typeof LIVE_ACTIVITY_TOKEN_KINDS)[number];
+const LIVE_ACTIVITY_TOKEN_KINDS = ["push-to-start", "update"] as const;
+type LiveActivityTokenKind = (typeof LIVE_ACTIVITY_TOKEN_KINDS)[number];
 
 export const deviceIdSchema = z.string().regex(/^[A-Za-z0-9-]{8,64}$/, "A device id is 8 to 64 letters, digits and dashes.");
 export const botIdSchema = z.string().min(1).max(100);
@@ -43,9 +43,9 @@ export const liveActivityPushSchema = z.discriminatedUnion("event", [
   z.strictObject({ event: z.literal("update"), botId: botIdSchema, contentState, alert: alert.optional(), staleDate: epochSeconds.optional() }),
   z.strictObject({ event: z.literal("end"), botId: botIdSchema, contentState, dismissalDate: epochSeconds.optional() }),
 ]);
-export type LiveActivityPush = z.infer<typeof liveActivityPushSchema>;
+type LiveActivityPush = z.infer<typeof liveActivityPushSchema>;
 
-export interface ActivityToken {
+interface ActivityToken {
   deviceId: string;
   botId: string;
   kind: LiveActivityTokenKind;

@@ -13,7 +13,7 @@ export function isQuietCompletion(message: Pick<ExpoMessage, "body" | "data">): 
 }
 
 /** Studio's cache keepalive starts with this (bb-studio src/bot-cache.ts). */
-export const KEEPALIVE_MARKER = "[studio:cache-keepalive]";
+const KEEPALIVE_MARKER = "[studio:cache-keepalive]";
 /** Headers of text BB, Studio, Signals, the Feed, an automation or another thread puts in a thread (bb-studio src/main-push.ts has the same list). */
 const RELAYED_HEADER = /^\s*\[(?:bb system|bb studio|bb signals|bb feed[^\]\n]*|bb automation due:[^\]\n]*|bb message from thread:[^\]\n]*)\]/u;
 

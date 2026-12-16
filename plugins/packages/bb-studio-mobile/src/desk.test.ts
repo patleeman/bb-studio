@@ -230,9 +230,8 @@ describe("holdable", () => {
       expect(holdable({ to: PHONE, data: { kind, threadId: "thr_a" } })).toBe(true);
     }
   });
-  it("never holds a test push, a loop, a keyed alert or a push without a thread", () => {
+  it("never holds a test push, a keyed alert or a push without a thread", () => {
     expect(holdable({ to: PHONE, body: "Test", data: {} })).toBe(false);
-    expect(holdable({ to: PHONE, data: { kind: "turn-finished", threadId: "thr_a", category: "BB_LOOP", loopId: "loop_1" } })).toBe(false);
     expect(holdable({ to: PHONE, collapseId: "k", data: { kind: "turn-finished", threadId: "thr_a" } })).toBe(false);
     expect(holdable({ to: PHONE, data: { kind: "turn-finished" } })).toBe(false);
   });

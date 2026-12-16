@@ -10,41 +10,42 @@
 // Pushes held longer than HOLD_MAX_MS are dropped: the user was at the desk
 // that whole time. No heartbeat at all means pushes go out as before.
 import type { ExpoMessage } from "./apns.js";
+import { redactedErrorMessage } from "./utils.js";
 
 /** A heartbeat counts this long; the overlay beats well inside it. */
 export const DESK_FRESH_MS = 2 * 60_000;
 /** A held push is sent only if the user goes away within this long. */
 export const HOLD_MAX_MS = 10 * 60_000;
 /** Max wait per seen() check before treating the thread as unseen so one hung check can't stall releases. */
-export const SEEN_TIMEOUT_MS = 10_000;
+const SEEN_TIMEOUT_MS = 10_000;
 /** Clients forgotten after this long without a beat. */
 const CLIENT_TTL_MS = 60 * 60_000;
 const MAX_CLIENTS = 50;
 /** Collapse id of the "while you were away" summary. */
 export const AWAY_COLLAPSE_ID = "desk-away";
 
-export type DeskState = "active" | "away";
+type DeskState = "active" | "away";
 export type DeskBeat = { clientId: string; state: DeskState; source: "system" | "window" };
 type Client = DeskBeat & { at: number };
 
 const HOLDABLE_KINDS = new Set(["turn-finished", "needs-you", "pending-interaction", "thread-error"]);
 
-/** A phone push about a thread, which a user at the desk sees there: replies, asks and errors, and Studio's needs-you (keyed per item). Loops, tests and other keyed alerts are not held. */
+/** A phone push about a thread, which a user at the desk sees there: replies, asks and errors, and Studio's needs-you (keyed per item). Tests and other keyed alerts are not held. */
 export function holdable(message: ExpoMessage): boolean {
   const data = message.data ?? {};
   return typeof data.threadId === "string" && data.threadId !== ""
     && typeof data.kind === "string" && HOLDABLE_KINDS.has(data.kind)
-    && data.category === undefined && data.loopId === undefined && (message.collapseId === undefined || needsYou(message));
+    && (message.collapseId === undefined || needsYou(message));
 }
 
 /** Studio's needs-you push: held at the desk like the rest; sent once the user is away unless its ask is over (stillNeeded), never dropped as old. */
 const needsYou = (message: ExpoMessage) => message.data?.kind === "needs-you";
 const expires = (push: HeldPush, now: number) => !needsYou(push.message) && now - push.heldAt > HOLD_MAX_MS;
 
-export type HeldPush = { message: ExpoMessage; heldAt: number };
+type HeldPush = { message: ExpoMessage; heldAt: number };
 
 /** The thread and worker whose read state decides whether a held push was seen. */
-export function seenKey(message: ExpoMessage): { threadId: string; workerId?: string } {
+function seenKey(message: ExpoMessage): { threadId: string; workerId?: string } {
   const data = message.data ?? {};
   const threadId = String(data.threadId);
   return typeof data.workerId === "string" && data.workerId !== threadId ? { threadId, workerId: data.workerId } : { threadId };
@@ -89,21 +90,19 @@ export function awayMessages(held: HeldPush[]): ExpoMessage[] {
   return out;
 }
 
-export type DeskHoldDeps = {
+type DeskHoldDeps = {
   now?: () => number;
   /** Whether the user saw the thread: true seen, false unseen, undefined unknown (treated as unseen). */
   seen(key: { threadId: string; workerId?: string }): Promise<boolean | undefined>;
   /** Whether a held needs-you push still says something on release: false once its ask is over (read since `heldAt`, or its item closed). */
   stillNeeded?(message: ExpoMessage, heldAt: number): Promise<boolean>;
-  /** How many items need the user now (Studio's count across their Bots), for the badge a held push carries; undefined keeps the one it was held with. */
-  badge?(): Promise<number | undefined>;
   /** Sends the pushes that go out when the user leaves. */
   send(messages: ExpoMessage[]): Promise<void>;
   log?(message: string): void;
   seenTimeoutMs?: number;
 };
 
-export type DeskStatus = { atDesk: boolean | null; held: number; clients: number; lastBeatAt: number | null };
+type DeskStatus = { atDesk: boolean | null; held: number; clients: number; lastBeatAt: number | null };
 
 export class DeskHold {
   private readonly clients = new Map<string, Client>();
@@ -182,6 +181,7 @@ export class DeskHold {
     const fresh = [...this.clients.values()].filter((client) => client.state === "active" && now - client.at <= DESK_FRESH_MS);
     const leaves = fresh.length ? Math.max(...fresh.map((client) => client.at + DESK_FRESH_MS + 1)) : Infinity;
     const next = Math.min(expiresAt, leaves);
+    if (!Number.isFinite(next)) return;
     this.timer = setTimeout(() => { this.timer = null; this.check(); }, Math.max(0, next - now));
     this.timer.unref?.();
   }
@@ -221,22 +221,14 @@ export class DeskHold {
       const unseen = pushes.filter((push, index) => (needsYou(push.message) ? needed[index] : unique.get(ids[index]!)?.seen !== true));
       // Each needs-you goes out as itself (its item, its key); the other unseen pushes as before.
       const messages = [...unseen.filter((push) => needsYou(push.message)).map((push) => push.message), ...awayMessages(unseen.filter((push) => !needsYou(push.message)))];
-      if (messages.length > 0) await this.deps.send(await this.recounted(messages));
+      if (messages.length > 0) await this.deps.send(messages);
       if (this.disposed) return;
       this.deps.log?.(`desk: away; ${pushes.length} held, ${unseen.length} unseen, sent ${messages.length}${messages.length ? `: ${messages.map((message) => JSON.stringify(message.title ?? "")).join(", ")}` : ""}`);
     }).catch((error: unknown) => {
-      if (!this.disposed) this.deps.log?.(`desk: release failed: ${error instanceof Error ? error.message : String(error)}`);
+      if (!this.disposed) this.deps.log?.(`desk: release failed: ${redactedErrorMessage(error)}`);
     });
     this.releasing = task;
     return task;
-  }
-
-  /** The badge is counted when a push goes out, not when it was held: what needs the user may have changed while they were at the desk. */
-  private async recounted(messages: ExpoMessage[]): Promise<ExpoMessage[]> {
-    if (!this.deps.badge || !messages.some((message) => typeof message.data?.badge === "number")) return messages;
-    const badge = await this.deps.badge().catch(() => undefined);
-    if (badge === undefined) return messages;
-    return messages.map((message) => (typeof message.data?.badge === "number" ? { ...message, data: { ...message.data, badge } } : message));
   }
 
   dispose(): void {

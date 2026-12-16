@@ -1,4 +1,4 @@
-export const STUDIO_APPROVAL_WAIT_MS = 5_000;
+const STUDIO_APPROVAL_WAIT_MS = 5_000;
 const KEEP_MS = 10 * 60_000;
 
 export class StudioApprovals {

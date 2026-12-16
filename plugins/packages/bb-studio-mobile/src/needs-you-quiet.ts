@@ -6,7 +6,7 @@
 // question or approval: its reply is what the user waited for).
 import type { ExpoMessage } from "./apns.js";
 
-export const NEEDS_YOU_QUIET_MS = 3 * 60_000;
+const NEEDS_YOU_QUIET_MS = 3 * 60_000;
 
 const conversationOf = (message: ExpoMessage): string | null => {
   const data = message.data ?? {};

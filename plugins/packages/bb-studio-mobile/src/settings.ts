@@ -28,7 +28,7 @@ export const LEGACY_MOBILE_SETTINGS = {
   expoPushUrl: { type: "string", label: "Expo push URL (moving)", description: MOVING, default: "https://exp.host/--/api/v2/push/send" },
 } as const satisfies Record<string, PluginSettingDescriptor>;
 
-export type ApnsEnvironment = "auto" | "production" | "development";
+type ApnsEnvironmentSetting = "auto" | "production" | "development";
 
 /** The settings that became constants, with the host's overrides. */
 export function mobileConstants(env: NodeJS.ProcessEnv = process.env) {
@@ -36,7 +36,7 @@ export function mobileConstants(env: NodeJS.ProcessEnv = process.env) {
   return {
     teamId: env.BB_MOBILE_APNS_TEAM_ID?.trim() || LEGACY_MOBILE_SETTINGS.apnsTeamId.default,
     bundleId: env.BB_MOBILE_BUNDLE_ID?.trim() || LEGACY_MOBILE_SETTINGS.bundleId.default,
-    environment: (environment === "production" || environment === "development" ? environment : "auto") as ApnsEnvironment,
+    environment: (environment === "production" || environment === "development" ? environment : "auto") as ApnsEnvironmentSetting,
     expoPushUrl: env.BB_MOBILE_EXPO_PUSH_URL?.trim() || LEGACY_MOBILE_SETTINGS.expoPushUrl.default,
   };
 }
@@ -45,14 +45,14 @@ export const MOBILE_MIGRATED_KEY = "settings:migrated";
 /** A key file path that couldn't be read during the migration; still tried when the key is empty. */
 export const LEGACY_KEY_PATH_KEY = "settings:apns-key-path";
 
-export interface MobileMigrationDeps {
+interface MobileMigrationDeps {
   kv: { get<T>(key: string): Promise<T | undefined>; set(key: string, value: unknown): Promise<void> };
   keys: { get(): Promise<Record<string, unknown>>; experimental_set(values: Record<string, string>): Promise<unknown> };
   legacy: { get(): Promise<Record<string, unknown>> };
   readKeyFile(path: string): Promise<string>;
 }
 
-export interface MobileMigrationReport {
+interface MobileMigrationReport {
   /** "copied": the key file's contents are the key now; "kept-path": unreadable, so its path is kept as a fallback. */
   keyFile: "none" | "copied" | "kept-path" | "key-set";
   /** Retired settings that weren't at their default; their constant (or environment variable) applies now. */

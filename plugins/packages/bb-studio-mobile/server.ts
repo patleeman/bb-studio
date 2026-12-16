@@ -24,7 +24,7 @@ import { registerMobileRpc } from "./src/rpc.js";
 import { MOBILE_SETTINGS, mobileConstants } from "./src/settings.js";
 import { StudioApprovals } from "./src/studio-approvals.js";
 
-export { mobileContract, notifyInput } from "./src/contract.js";
+export { mobileContract } from "./src/contract.js";
 
 export default async function plugin(bb: BbPluginApi) {
   // Durable identity lets the phone reject pushes from a different selected server.
@@ -48,7 +48,7 @@ export default async function plugin(bb: BbPluginApi) {
   const devices = createDeviceStore(bb);
   const studioApprovals = new StudioApprovals();
   const filters = createRelayFilters(bb, studioApprovals);
-  const clearRunner = createClearRunner({ bb, serverId, apnsConfig, sender, updateDevices: devices.updateDevices });
+  const clearRunner = createClearRunner({ bb, serverId, apnsConfig, sender, devices });
   const delivery = await createDeliveryPipeline({ bb, serverId, constants, apnsConfig, sender, devices, filters, clearRunner });
 
   // Token auth: only the push-notifications sender (given the tokened URL) may post here.
@@ -71,6 +71,6 @@ export default async function plugin(bb: BbPluginApi) {
     { auth: "token" },
   );
 
-  await registerMobileRpc({ bb, apnsConfig, sender, activityTokens, delivery, studioApprovals });
+  await registerMobileRpc({ bb, apnsConfig, sender, activityTokens, delivery, studioApprovals, devices });
   registerMobileCli({ bb, apnsConfig, activityTokens, deskStatus: delivery.deskStatus });
 }

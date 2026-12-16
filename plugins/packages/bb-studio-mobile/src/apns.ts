@@ -3,6 +3,7 @@
 // answers with Expo-format tickets so the sender's bookkeeping keeps working.
 import { createHash, createPrivateKey, sign, type KeyObject } from "node:crypto";
 import { connect, type ClientHttp2Session } from "node:http2";
+import { errorMessage } from "./utils.js";
 
 export const APNS_TOKEN_PREFIX = "apns:";
 
@@ -18,7 +19,7 @@ export type ExpoMessage = {
 };
 
 /** APNs caps `apns-collapse-id` at 64 bytes; longer keys are hashed to exactly 64 hex characters. */
-export function apnsCollapseId(key: string): string {
+function apnsCollapseId(key: string): string {
   return Buffer.byteLength(key) <= 64 ? key : createHash("sha256").update(key).digest("hex");
 }
 
@@ -37,7 +38,7 @@ export type ApnsConfig = {
   environment: ApnsEnvironment | "auto";
 };
 
-export type ApnsResult = { status: number; reason?: string; id?: string };
+type ApnsResult = { status: number; reason?: string; id?: string };
 
 export type ApnsSend = (
   environment: ApnsEnvironment,
@@ -97,12 +98,11 @@ export class ProviderToken {
  * messages among them) so the user can answer from the lock screen, and
  * Handled and Snooze on a conversation that needs the user. Errors are plain
  * alerts.
- * `BB_CHOICE` questions and `BB_LOOP` loops also get `mutable-content`, so the
- * app's notification extension can add a button per option. Interaction details come from
- * `enrichInteraction` in server.ts.
+ * `BB_CHOICE` questions also get `mutable-content`, so the app's notification
+ * extension can add a button per option. Interaction details come from
+ * `enrichInteractions` in relay-filters.ts.
  */
 export function notificationCategory(data: Record<string, unknown>): string | undefined {
-  if (data.category === 'BB_LOOP' && typeof data.loopId === 'string') return 'BB_LOOP';
   switch (data.kind) {
     case "pending-interaction": {
       if (typeof data.interactionId !== "string") return undefined;
@@ -162,8 +162,8 @@ function renderPayload(message: ExpoMessage, body: string): string {
       ...(category ? { category } : {}),
       // How many conversations need the user, which a needs-you push carries: the app icon shows it.
       ...(typeof data.badge === "number" ? { badge: data.badge } : {}),
-      // The app's extension gives loops per-kind buttons (and one per decision option).
-      ...(category === "BB_CHOICE" || category === "BB_LOOP" ? { "mutable-content": 1 } : {}),
+      // The app's extension adds a button per choice option.
+      ...(category === "BB_CHOICE" ? { "mutable-content": 1 } : {}),
     },
     ...data,
   });
@@ -177,7 +177,7 @@ export function isGoneResult(result: ApnsResult): boolean {
   return result.status === 410 || (result.reason !== undefined && GONE_REASONS.has(result.reason));
 }
 
-export type ApnsPush = {
+type ApnsPush = {
   deviceToken: string;
   payload: string;
   /** `alert` and `background` pushes use the bundle ID; Live Activity pushes use `<bundle>.push-type.liveactivity`. */
@@ -207,7 +207,7 @@ export async function sendApns(
     try {
       result = await send(environment, push.deviceToken, push.payload, headers);
     } catch (error) {
-      result = { status: 0, reason: error instanceof Error ? error.message : String(error) };
+      result = { status: 0, reason: errorMessage(error) };
     }
     if (!(result.status === 400 && result.reason === "BadDeviceToken")) break;
   }
@@ -219,7 +219,7 @@ export function normalizeDeviceKey(to: string): string {
   return `${APNS_TOKEN_PREFIX}${to.slice(APNS_TOKEN_PREFIX.length).trim().toLowerCase()}`;
 }
 
-export function isHexToken(value: string): boolean {
+function isHexToken(value: string): boolean {
   return /^[0-9a-f]{64,200}$/.test(value);
 }
 
@@ -290,7 +290,11 @@ export class Http2ApnsSender {
         request.on("close", () => {
           let reason: string | undefined;
           try {
-            reason = body ? (JSON.parse(body) as { reason?: string }).reason : undefined;
+            const parsed: unknown = body ? JSON.parse(body) : undefined;
+            reason =
+              parsed && typeof parsed === "object" && "reason" in parsed && typeof (parsed as { reason?: unknown }).reason === "string"
+                ? (parsed as { reason: string }).reason
+                : undefined;
           } catch {
             reason = undefined;
           }
@@ -298,7 +302,7 @@ export class Http2ApnsSender {
         });
         request.end(payload);
       } catch (error) {
-        resolve({ status: 0, reason: error instanceof Error ? error.message : String(error) });
+        resolve({ status: 0, reason: errorMessage(error) });
         try { close?.(); } catch { /* The transport may already be closed. */ }
       }
     });
