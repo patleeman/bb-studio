@@ -1,3 +1,4 @@
+import { createForkNavigate } from "./plugin-navigation.fork";
 import { useContext, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { useNavigate, type NavigateFunction } from "react-router-dom";
@@ -119,6 +120,7 @@ function createBbNavigate(
   openThreadPanel: ReturnType<typeof createRetiredOpenPanel>;
 } {
   return {
+    ...createForkNavigate(pluginId, latest),
     toThread(threadId, options) {
       const {
         isCompact,
@@ -150,6 +152,22 @@ function createBbNavigate(
       const cached = lookupCachedThread(queryClient, threadId);
       if (cached !== null) {
         open(cached.projectId);
+        return;
+      }
+      if (!options?.split) {
+        store.set(getThreadConversationCollapsedAtom(threadId), false);
+        void navigateRoute(
+          getThreadLocationPath({
+            threadId,
+            ...(messageSeq === undefined ? {} : { messageSeq }),
+          }),
+          revealInPlace ? { replace: true } : undefined,
+        );
+        void queryClient.prefetchQuery(
+          threadDetailBootstrapQueryOptions(queryClient, threadId, {
+            timelinePrefetch: !isCompact,
+          }),
+        );
         return;
       }
       void queryClient

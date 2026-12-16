@@ -103,7 +103,7 @@ function loadSdkTypes() {
         ...part.getConstructSignatures(),
       ])
       .flatMap((signature) => signature.getParameters().slice(0, 1))
-      .map((parameter) => checker.getTypeOfSymbol(parameter))
+      .flatMap((parameter) => parts(checker.getTypeOfSymbol(parameter)).filter((part) => !checker.isArrayType(part)))
       .filter(
         (type) =>
           (type.flags &

@@ -1,3 +1,6 @@
+import { spawnFirstTurnEscalation } from "./agent-sender.fork.js";
+import { systemAuthored } from "./automation-notice.fork.js";
+import { systemCompactionNotice } from "./system-compaction.fork.js";
 import {
   requestQueuedMachineReadiness,
   requestQueuedMessageDispatch,
@@ -360,6 +363,7 @@ async function runOperationDispatch(
     senderUserId: args.senderUserId,
     thread: args.thread,
     trigger: args.trigger,
+    ...(args.systemNotice !== null ? { systemNotice: args.systemNotice } : {}),
     ...(source.beforeAppendInTransaction !== undefined
       ? { beforeAppendInTransaction: source.beforeAppendInTransaction }
       : {}),
@@ -464,7 +468,7 @@ async function runDispatchAttempt(
         };
   const author = resolveDispatchAuthor({
     retrying: args.retryOf !== undefined,
-    systemNotice: systemNotice !== null,
+    systemNotice: systemAuthored(systemNotice, senderThreadId),
     senderThreadId,
     startedOnBehalfOf: args.startedOnBehalfOf,
   });
@@ -1085,6 +1089,7 @@ async function admitPendingThread(
         if (starting === null) throw new PendingThreadAdmissionLost();
         const { messageSequence } = requestThreadProvision(deps, {
           author: args.author,
+          ...spawnFirstTurnEscalation(args.author, args.payload, startContext),
           thread: starting,
           environmentIntent: startContext.environmentIntent,
           execution,
@@ -1188,6 +1193,7 @@ export async function compactThreadContext(
   deps: LoggedPendingInteractionWorkSessionDeps,
   thread: Thread,
   senderUserId: string | null,
+  reason: string | null = null,
 ): Promise<void> {
   assertThreadCanCompact(deps, thread);
   if (isServerPlacedProvider(deps, thread.providerId)) {
@@ -1223,7 +1229,7 @@ export async function compactThreadContext(
     source: { kind: "operation", environment },
     queuePayload: { kind: "inline" },
     pluginSubmission: null,
-    systemNotice: null,
+    systemNotice: systemCompactionNotice(reason),
     origin: null,
     originPluginId: null,
     senderUserId,
