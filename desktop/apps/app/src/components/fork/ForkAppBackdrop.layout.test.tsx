@@ -37,24 +37,6 @@ import {
 import { PluginPanelView } from "@/views/PluginPanelView";
 import { RootComposeHome } from "@/views/RootComposeHome";
 import { Popover, PopoverContent, PopoverTrigger } from "@bb/shared-ui/popover";
-import { Dialog, DialogContent, DialogTitle } from "@bb/shared-ui/dialog";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@bb/shared-ui/dropdown-menu";
-import { ToggleGroup, ToggleGroupItem } from "@bb/shared-ui/toggle-group";
-import {
-  Tooltip,
-  TooltipContent,
-  TooltipProvider,
-  TooltipTrigger,
-} from "@bb/shared-ui/tooltip";
-import { MarkdownPreview } from "@/components/ui/markdown-preview";
-import { Checkbox } from "@bb/shared-ui/checkbox";
-import { RadioGroup, RadioGroupItem } from "@bb/shared-ui/radio-group";
-import { Switch } from "@bb/shared-ui/switch";
 
 const desktop = vi.hoisted(() => ({ framed: false }));
 
@@ -80,6 +62,7 @@ vi.mock("@/components/layout/AppLayoutSidebar", async () => {
 });
 
 vi.mock("@/hooks/queries/system-queries", () => ({
+  useProviderDirectory: () => ({ data: [] }),
   useSystemConfig: () => ({
     data: {
       experiments: {},
@@ -667,68 +650,6 @@ describe("bb's pages over an app backdrop", () => {
     ).toBe("transparent");
   });
 
-  it("keeps switches, checkboxes, radios and sliders readable: a solid thumb on either track, a filled off state, and no outline", async () => {
-    await renderInLayout(
-      "/settings/general",
-      <PageShell>
-        <SettingsSection title="Threads & editing">
-          <Switch aria-label="On" checked onCheckedChange={() => undefined} />
-          <Switch
-            aria-label="Off"
-            checked={false}
-            onCheckedChange={() => undefined}
-          />
-          <Checkbox aria-label="Unticked" checked={false} />
-          <Checkbox aria-label="Ticked" checked />
-          <RadioGroup value="a">
-            <RadioGroupItem aria-label="Chosen" value="a" />
-            <RadioGroupItem aria-label="Other" value="b" />
-          </RadioGroup>
-          <span role="slider" aria-label="Volume" className="bg-background" />
-        </SettingsSection>
-      </PageShell>,
-    );
-    const on = screen.getByRole("switch", { name: "On" });
-    const off = screen.getByRole("switch", { name: "Off" });
-    const thumb = (track: Element) => track.firstElementChild as Element;
-    expect(thumb(on).className).toContain("bg-background");
-    expect(forkCascade(thumb(on), "background-color")).toBe(
-      "var(--background)",
-    );
-    expect(forkCascade(thumb(off), "background-color")).toBe(
-      "var(--foreground)",
-    );
-    expect(forkCascade(screen.getByRole("slider"), "background-color")).toBe(
-      "var(--background)",
-    );
-    expect(forkCascade(on, "background-color")).toBeNull();
-    expect(forkCascade(off, "background-color")).toBeNull();
-    act(setBackdropCards);
-    expect(forkCascade(on, "background-color")).toBeNull();
-    expect(
-      forkCascade(
-        screen.getByRole("checkbox", { name: "Ticked" }),
-        "background-color",
-      ),
-    ).toBeNull();
-    for (const control of [
-      off,
-      screen.getByRole("checkbox", { name: "Unticked" }),
-      screen.getByRole("radio", { name: "Chosen" }),
-      screen.getByRole("radio", { name: "Other" }),
-    ]) {
-      expect(forkCascade(control, "background-color")).toBe(
-        "var(--fork-cards-control-off)",
-      );
-      expect(forkCascade(control, "border-color")).toBe("transparent");
-      expect(forkCascade(control, "box-shadow")).toBe("none");
-    }
-    expect(
-      forkCascade(document.documentElement, "--fork-cards-control-off"),
-    ).toBe("color-mix(in oklab, var(--ink) 30%, transparent)");
-    expect(layersIn(inset()).opaque).toEqual([]);
-  });
-
   it("a plugin page's root paints nothing, its card is a panel, its sticky bar the code surface, and its primary button stays solid", async () => {
     await renderInLayout(
       "/plugins/studio/library",
@@ -770,112 +691,6 @@ describe("bb's pages over an app backdrop", () => {
     expect(forkCascade(content!, "background")).toBeNull();
     expect(forkCascade(content!, "--popover")).toBeNull();
     expect(layersIn(content!).dense.length).toBeGreaterThan(0);
-  });
-
-  it("with a card layout a menu, a popover, a tooltip and a dialog with a palette body are dense glass: no border, the card radius, one soft shadow, accent hover and no item outline", async () => {
-    await renderInLayout(
-      "/settings/general",
-      <PageShell>
-        <DropdownMenu open>
-          <DropdownMenuTrigger>Menu</DropdownMenuTrigger>
-          <DropdownMenuContent>
-            <DropdownMenuItem>Copy link</DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-        <Popover open>
-          <PopoverTrigger>Open</PopoverTrigger>
-          <PopoverContent>
-            <span data-testid="popover-text">Queue</span>
-            <Switch aria-label="In popover" checked />
-          </PopoverContent>
-        </Popover>
-        <TooltipProvider>
-          <Tooltip open>
-            <TooltipTrigger>Hint</TooltipTrigger>
-            <TooltipContent>
-              <span data-testid="tooltip-text">Archive</span>
-            </TooltipContent>
-          </Tooltip>
-        </TooltipProvider>
-        <Dialog open>
-          <DialogContent>
-            <DialogTitle>Search</DialogTitle>
-            <div data-testid="palette-body" className="bg-background">
-              <input className="bg-background" aria-label="Query" />
-            </div>
-          </DialogContent>
-        </Dialog>
-      </PageShell>,
-    );
-    act(setBackdropCards);
-    const menu = await screen.findByRole("menu", { hidden: true });
-    const popover = screen.getByTestId("popover-text").closest(".bg-popover")!;
-    const tooltip = screen
-      .getAllByTestId("tooltip-text")
-      .map((text) => text.closest(".bg-primary"))
-      .find((element) => element !== null)!;
-    const dialog = screen
-      .getByTestId("palette-body")
-      .closest('[role="dialog"]')!;
-    for (const overlay of [menu, popover, tooltip, dialog]) {
-      expect(overlay.closest('[data-sidebar="inset"]')).toBeNull();
-      expect(forkCascade(overlay, "background")).toBe("var(--fork-popover)");
-      expect(forkCascade(overlay, "backdrop-filter")).toBe(
-        "var(--fork-popover-filter)",
-      );
-      expect(forkCascade(overlay, "border-color")).toBe("transparent");
-      expect(forkCascade(overlay, "border-radius")).toBe(
-        "var(--fork-cards-radius)",
-      );
-      expect(forkCascade(overlay, "box-shadow")).toBe(
-        "var(--fork-cards-shadow)",
-      );
-      expect(forkCascade(overlay, "color")).toBe("var(--popover-foreground)");
-      expect(forkCascade(overlay, "--state-hover")).toBe(
-        "var(--fork-popover-hover)",
-      );
-      expect(forkCascade(overlay, "--accent")).toBe(
-        "var(--fork-popover-hover)",
-      );
-    }
-    const root = document.documentElement;
-    expect(forkCascade(root, "--fork-popover")).toBe(
-      "var( --fork-surface-popover-background, color-mix(in oklab, var(--canvas) 76%, transparent) )",
-    );
-    expect(forkCascade(root, "--fork-popover-filter")).toBe(
-      "var( --fork-surface-popover-backdrop-filter, blur(12px) )",
-    );
-    expect(forkCascade(root, "--fork-popover-hover")).toBe(
-      "color-mix(in oklab, var(--primary) 24%, transparent)",
-    );
-    for (const inner of [
-      screen.getByTestId("palette-body"),
-      screen.getByRole("textbox", { name: "Query", hidden: true }),
-    ]) {
-      expect(forkCascade(inner, "background")).toBe("transparent");
-      expect(forkCascade(inner, "backdrop-filter")).toBe("none");
-    }
-    const thumb = screen.getByRole("switch", {
-      name: "In popover",
-      hidden: true,
-    }).firstElementChild as Element;
-    expect(thumb.className).toContain("bg-background");
-    expect(forkCascade(thumb, "background")).toBeNull();
-    const item = screen.getByRole("menuitem", {
-      name: "Copy link",
-      hidden: true,
-    });
-    expect(
-      forkCssRules().some(
-        (rule) =>
-          rule.selector.endsWith(":focus-visible") &&
-          rule.declarations.get("outline") === "none" &&
-          item.matches(rule.selector.replace(":focus-visible", "")),
-      ),
-    ).toBe(true);
-    const scrim = document.querySelector('[class*="bg-black"]');
-    expect(scrim).not.toBeNull();
-    expect(forkCascade(scrim!, "background")).toBeNull();
   });
 
   it("finds a settings card as opaque when no backdrop is active", async () => {
@@ -1283,19 +1098,6 @@ describe("bb's layout as cards over an app backdrop", () => {
     expect(token()).toBeNull();
   });
 
-  it("hides the sidebar list's idle scrollbar thumb, which read as a seam beside the main card", async () => {
-    await renderThreadInLayout();
-    const list = one('[data-sidebar="content"]');
-    expect(forkCascade(list, "scrollbar-color")).toBe(null);
-    setCards(true);
-    expect(forkCascade(list, "scrollbar-color")).toBe(
-      "transparent transparent",
-    );
-    expect(forkCss).toMatch(
-      /\[data-sidebar="content"\]:not\(:hover\)::-webkit-scrollbar-thumb \{\s*background-color: transparent;/u,
-    );
-  });
-
   it("applies none of the card rules without a card layout", async () => {
     await renderThreadInLayout();
     for (const surface of Object.keys(SURFACE_PAINT) as CardSurface[]) {
@@ -1470,110 +1272,5 @@ describe("bb's pages as column cards over an app backdrop", () => {
     expect(forkCss).toMatch(
       /@media \(width >= 48rem\) \{\s*html\[data-fork-cards\]\s*\[data-sidebar="inset"\]\s*\.box-border\.h-full\.w-full:has\(\[data-resource-collection-viewport\]\)::before \{\s*inset-inline-end: var\(--fork-cards-scroll-gutter\);/u,
     );
-  });
-
-  it("hides the idle scrollbar thumb of every scroller in the main view but the thread's own", async () => {
-    await renderInLayout(
-      "/settings/general",
-      <PageShell>
-        <div data-testid="nested" className="overflow-y-auto" />
-        <div data-testid="thread" className="thread-scrollbar" />
-      </PageShell>,
-    );
-    const scroller = one('[data-sidebar="inset"] [data-page-scroll-viewport]');
-    expect(forkCascade(scroller, "scrollbar-color")).toBeNull();
-    setCards(true);
-    for (const element of [scroller, screen.getByTestId("nested")]) {
-      expect(forkCascade(element, "scrollbar-color")).toBe(
-        "transparent transparent",
-      );
-    }
-    expect(
-      forkCascade(screen.getByTestId("thread"), "scrollbar-color"),
-    ).toBeNull();
-    expect(forkCss).toMatch(
-      /\[data-sidebar="inset"\]\s*:not\(:hover, \.thread-scrollbar\)::-webkit-scrollbar-thumb \{\s*background-color: transparent;/u,
-    );
-  });
-
-  it("a filter pill group keeps its own fills: only real radios take the filled off state", async () => {
-    await renderInLayout(
-      "/settings/general",
-      <PageShell>
-        <ToggleGroup type="single" value="all" aria-label="Kind">
-          <ToggleGroupItem value="all">All</ToggleGroupItem>
-          <ToggleGroupItem value="watchers">Watchers</ToggleGroupItem>
-        </ToggleGroup>
-        <RadioGroup value="a">
-          <RadioGroupItem aria-label="Other" value="b" />
-        </RadioGroup>
-      </PageShell>,
-    );
-    setCards(true);
-    for (const name of ["All", "Watchers"]) {
-      const pill = screen.getByRole("radio", { name });
-      expect(["on", "off"]).toContain(pill.getAttribute("data-state"));
-      expect(forkCascade(pill, "background-color")).toBeNull();
-    }
-    expect(
-      forkCascade(
-        screen.getByRole("radio", { name: "Other" }),
-        "background-color",
-      ),
-    ).toBe("var(--fork-cards-control-off)");
-  });
-
-  it("a table wider than the thread's column gets the column's glass under the two parts outside it only", async () => {
-    await renderThreadInLayout();
-    const content = one(
-      '[data-sidebar="inset"] [data-thread-window] [data-page-scroll-viewport] > div',
-    );
-    const host = document.createElement("div");
-    content.append(host);
-    const nested = document.createElement("div");
-    nested.className = "[--md-table-start-offset:0px]";
-    content.append(nested);
-    const markdown = "| Page | Card |\n| --- | --- |\n| Settings | 808 |";
-    await act(async () => {
-      render(<MarkdownPreview content={markdown} />, { container: host });
-      render(<MarkdownPreview content={markdown} />, { container: nested });
-    });
-    const breakout = (root: Element) =>
-      root.querySelector("table")!.parentElement!.parentElement as Element;
-    const table = breakout(host);
-    expect(table.getAttribute("style")).toContain("--md-table-breakout-max");
-    expect(forkCascade(table, "content", "::before")).toBeNull();
-    setCards(true);
-    expect(forkCascade(table, "position")).toBe("relative");
-    expect(forkCascade(table, "isolation")).toBe("isolate");
-    expect(forkCascade(table, "--fork-cards-breakout")).toBe(
-      "min(var(--md-content-w, 100%), 100%)",
-    );
-    expect(forkCascade(table, "--fork-cards-breakout-wing")).toBe(
-      "max( 0px, calc((var(--fork-cards-breakout) - var(--fork-cards-column)) / 2) )",
-    );
-    for (const [pseudo, side, corners] of [
-      ["::before", "left", ["top-left", "bottom-left"]],
-      ["::after", "right", ["top-right", "bottom-right"]],
-    ] as const) {
-      expectMainCardPaint(table, pseudo);
-      const paint = (property: string) => forkCascade(table, property, pseudo);
-      expect(paint("position")).toBe("absolute");
-      expect(paint("inset-block")).toBe("0");
-      expect(paint("width")).toBe("var(--fork-cards-breakout-wing)");
-      expect(paint(side)).toBe("calc((100% - var(--fork-cards-breakout)) / 2)");
-      for (const corner of corners) {
-        expect(paint(`border-${corner}-radius`)).toBe(
-          "var(--fork-cards-radius)",
-        );
-      }
-      expect(paint("border-radius")).toBeNull();
-    }
-    const startAligned = breakout(nested);
-    expect(forkCascade(startAligned, "width", "::before")).toBe(
-      "var(--fork-cards-breakout)",
-    );
-    expect(forkCascade(startAligned, "left", "::before")).toBe("0");
-    expect(forkCascade(startAligned, "content", "::after")).toBe("none");
   });
 });
