@@ -41,6 +41,7 @@ import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import type Database from "better-sqlite3";
 import { z } from "zod";
 import { mapPool } from "../kit/pool";
+import { DebouncedSweeper } from "../kit/server/debounced-sweeper";
 
 type Sdk = BbPluginApi["sdk"];
 type Listed = Awaited<ReturnType<Sdk["threads"]["list"]>>[number];
@@ -120,10 +121,14 @@ export interface BotOwnedDeps {
 export class BotOwnedThreads {
   /** Each owned thread's Bot, from the last sweep and thread.created. */
   private owners = new Map<string, string>();
-  private running: Promise<number> | null = null;
-  private timer: ReturnType<typeof setTimeout> | null = null;
+  private readonly sweeper: DebouncedSweeper<number>;
 
-  constructor(private readonly deps: BotOwnedDeps) {}
+  constructor(private readonly deps: BotOwnedDeps) {
+    this.sweeper = new DebouncedSweeper(() => this.run(), {
+      delayMs: deps.sweepDelayMs ?? 3000,
+      onError: (error) => deps.log?.(`Bot thread sweep failed: ${(error as Error)?.message ?? error}`),
+    });
+  }
 
   private chains(): Map<string, string> {
     return new Map(this.deps.bots().flatMap((bot) => bot.chain.map((id) => [id, bot.id] as const)));
@@ -281,19 +286,16 @@ export class BotOwnedThreads {
 
   /** A sweep soon, once (debounced). */
   later(): void {
-    if (this.timer) clearTimeout(this.timer);
-    this.timer = setTimeout(() => { this.timer = null; void this.sweep().catch((error) => this.deps.log?.(`Bot thread sweep failed: ${(error as Error)?.message ?? error}`)); }, this.deps.sweepDelayMs ?? 3000);
+    this.sweeper.later();
   }
 
   dispose(): void {
-    if (this.timer) clearTimeout(this.timer);
-    this.timer = null;
+    this.sweeper.dispose();
   }
 
   /** Finds every Bot-owned thread, the Bots' chains included, and hides the ones Studio never hid. Idempotent; returns how many it hid. */
   sweep(): Promise<number> {
-    this.running ??= this.run().finally(() => { this.running = null; });
-    return this.running;
+    return this.sweeper.sweep();
   }
 
   private async run(): Promise<number> {

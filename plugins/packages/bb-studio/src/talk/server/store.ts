@@ -12,54 +12,13 @@ import type {
   MeetingNotes,
   Speaker,
 } from "../shared/contract";
+import { MIGRATIONS as STUDIO_MIGRATIONS } from "../../migrations";
 import { knownCallInfo } from "../shared/contract";
 import { countWords, defaultTitle, joinTranscript, tail } from "../shared/format";
 
-// Historical schema for standalone store tests; Studio freezes its own copy.
+// Historical schema for standalone store tests, sourced from src/migrations.ts.
 // Append schema changes only at the END of MIGRATIONS in src/migrations.ts.
-export const MIGRATIONS = [
-  `CREATE TABLE IF NOT EXISTS recordings (
-     id TEXT PRIMARY KEY,
-     title TEXT NOT NULL,
-     title_source TEXT NOT NULL,
-     title_chars INTEGER NOT NULL DEFAULT 0,
-     kind TEXT NOT NULL,
-     status TEXT NOT NULL,
-     project_id TEXT,
-     thread_id TEXT,
-     created_at INTEGER NOT NULL,
-     updated_at INTEGER NOT NULL,
-     ended_at INTEGER,
-     heartbeat_at INTEGER NOT NULL
-   , archived_at INTEGER, meeting_notes TEXT, audio_removed_at INTEGER)`,
-  `CREATE TABLE IF NOT EXISTS segments (
-     recording_id TEXT NOT NULL REFERENCES recordings(id) ON DELETE CASCADE,
-     id TEXT NOT NULL,
-     session_id TEXT NOT NULL,
-     idx INTEGER NOT NULL,
-     started_at INTEGER NOT NULL,
-     duration_ms INTEGER NOT NULL,
-     mime_type TEXT NOT NULL,
-     bytes INTEGER NOT NULL,
-     file TEXT NOT NULL,
-     status TEXT NOT NULL,
-     text TEXT,
-     error TEXT,
-     attempts INTEGER NOT NULL DEFAULT 0,
-     next_attempt_at INTEGER NOT NULL DEFAULT 0,
-     created_at INTEGER NOT NULL, cleaned_text TEXT,
-     PRIMARY KEY (recording_id, id)
-   )`,
-  `CREATE INDEX IF NOT EXISTS segments_order ON segments(recording_id, started_at, idx)`,
-  `CREATE INDEX IF NOT EXISTS segments_pending ON segments(status, next_attempt_at)`,
-  `CREATE INDEX IF NOT EXISTS recordings_updated ON recordings(updated_at)`,
-  `ALTER TABLE recordings ADD COLUMN notes_page_id TEXT`,
-  `ALTER TABLE recordings ADD COLUMN notes_items TEXT`,
-  // Call recordings (capture removed; saved calls stay readable): the app and STT, each piece's side, and echoes the mic heard.
-  `ALTER TABLE recordings ADD COLUMN call TEXT;
-   ALTER TABLE segments ADD COLUMN speaker TEXT;
-   ALTER TABLE segments ADD COLUMN echo INTEGER NOT NULL DEFAULT 0`,
-];
+export const MIGRATIONS = [...STUDIO_MIGRATIONS.slice(14, 21), STUDIO_MIGRATIONS[83]!];
 
 interface RecordingRow {
   id: string;

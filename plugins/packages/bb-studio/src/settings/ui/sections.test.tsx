@@ -226,7 +226,7 @@ describe("Studio's settings sections", () => {
     await render("mobile-push");
     await act(async () => {});
     expect($("mobile-push-status")!.textContent).toContain("Sending to 2 phones");
-    expect($("mobile-push-status")!.textContent).toContain("Last push 4 minutes ago, to 2 phones.");
+    expect($("mobile-push-status")!.textContent).toContain("Last push 4m ago, to 2 phones.");
     await click([...host.querySelectorAll("button")].find((button) => button.textContent === "Send a test push"));
     expect(state.rpc).toHaveBeenCalledWith("mobile.push.test", null);
     expect(text()).toContain("Sent to 2 phones.");

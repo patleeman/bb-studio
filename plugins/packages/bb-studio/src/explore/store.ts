@@ -1,29 +1,13 @@
 // Explore's store: the Next row's click log, in Studio's database.
 import type Database from "better-sqlite3";
+import { MIGRATIONS as STUDIO_MIGRATIONS } from "../migrations";
 import { NEXT_KINDS, suggestionKey, type NextKind } from "./next";
 
 /**
- * The Next row's click log, which Studio keeps in its own database (Explore
- * kept explore.db beside Pages' database).
- * Each statement is exactly as Explore ran it, since a database records the
- * hash of every statement it ran; never edit or reorder them.
- * Studio freezes its own copy. Append schema changes only at the END of
- * MIGRATIONS in src/migrations.ts.
+ * The Next row's click log, sourced from src/migrations.ts.
+ * Append schema changes only at the END of MIGRATIONS in src/migrations.ts.
  */
-export const NEXT_LOG_MIGRATIONS = [
-  `CREATE TABLE IF NOT EXISTS next_suggestions (
-     key TEXT PRIMARY KEY,
-     thread_id TEXT NOT NULL,
-     message_id TEXT NOT NULL,
-     kind TEXT NOT NULL,
-     emoji TEXT NOT NULL,
-     label TEXT NOT NULL,
-     shown_at INTEGER NOT NULL,
-     clicked_at INTEGER,
-     clicks INTEGER NOT NULL DEFAULT 0
-   )`,
-  `CREATE INDEX IF NOT EXISTS next_suggestions_shown ON next_suggestions (shown_at)`,
-];
+export const NEXT_LOG_MIGRATIONS = STUDIO_MIGRATIONS.slice(34, 36);
 
 /** The click log keeps this many days, enough for `bb studio pages explore stats --days 180`. */
 export const NEXT_LOG_DAYS = 180;

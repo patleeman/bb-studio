@@ -196,20 +196,6 @@ export class Runners {
     return this.deps.sdk.threads.get({ threadId }).catch((error) => { if (rpcErrorStatus(error) === 404) throw new Error(gone); throw error; });
   }
 
-  async machines() {
-    return (await this.deps.sdk.hosts.list()).map(host => ({ id: host.id, name: host.name, connected: host.status === "connected" }));
-  }
-
-  async installProvider(input: { id?: string; machine: string }, botId?: string) {
-    const bot = this.bot(botId);
-    const row = input.id ? this.row(input.id, botId) : null;
-    const thread = await this.threadOrSay(row?.thread_id ?? bot.threadId, row ? `"${row.name}"'s thread is gone. Delete the runner and make it again.` : `${bot.name}'s Main conversation is gone. Pick a Main in Bot settings (or start a new one).`);
-    const host = await resolveRunnerMachine(this.deps.sdk, input.machine);
-    if (!host || !thread.providerId) throw new Error("Choose a machine and provider first.");
-    await this.deps.sdk.hosts.installProviderCli({ hostId: host.id, provider: thread.providerId, actionKind: "install" });
-    return { ok: true as const };
-  }
-
   /** No queue or fallback: a due run on an offline machine is skipped. */
   async available(id: string, notify = true): Promise<boolean> {
     let row = this.row(id);

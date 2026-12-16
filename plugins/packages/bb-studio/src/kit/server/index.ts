@@ -4,7 +4,8 @@ export { mustGet, storeActions, storeSearch } from "./provider";
 export { defineItemMention } from "./mention";
 export { serveBytes } from "./bytes";
 export { discoverProviderSnapshot, fanOutProviders, loadProviderItems, type ProviderItems, type ProviderDiscovery } from "./discovery";
-export { type Actor } from "./actor";
+export { writerKind, type Actor } from "./actor";
+export { DebouncedSweeper } from "./debounced-sweeper";
 export { studioServices, type StudioActivity, type StudioLink, type StudioRef } from "./studio-services";
 
 export { displayPath, readThreadFile, resolveSource, threadRoots, type ResolvedSource, type SourceRoot } from "./thread-files";

@@ -1,40 +1,27 @@
-import { useMemo, useSyncExternalStore } from "react";
+import { useMemo } from "react";
+import { createOptimisticOverrideStore, SAVED_HOLD_MS } from "../../kit/ui/optimistic-override-store";
 import { useLive } from "../../ui/live";
 import type { PresenceEntryView } from "../contract";
 import { defaultPresence, type Presence } from "../schema";
 
+export { SAVED_HOLD_MS };
 export interface PresenceDraft { botId: string; presence: Presence }
 
-let draft: PresenceDraft | null = null;
+const store = createOptimisticOverrideStore<Presence>(SAVED_HOLD_MS);
 const failed = new Map<string, string>();
-let version = 0;
-const listeners = new Set<() => void>();
-
-function emit(): void {
-  version++;
-  for (const listener of listeners) listener();
-}
-
-const subscribe = (listener: () => void) => { listeners.add(listener); return () => { listeners.delete(listener); }; };
 
 export function setPresenceDraft(botId: string, presence: Presence | null): void {
-  if (!presence && draft?.botId !== botId) return;
-  draft = presence ? { botId, presence } : null;
-  emit();
+  if (presence) store.setDraft(botId, presence);
+  else store.clearDraft(botId);
 }
 
-export const SAVED_HOLD_MS = 30_000;
-const saved = new Map<string, { presence: Presence; timer: ReturnType<typeof setTimeout> }>();
-
 export function markPresenceSaved(botId: string, presence: Presence): void {
-  const old = saved.get(botId);
-  if (old) clearTimeout(old.timer);
-  saved.set(botId, { presence, timer: setTimeout(() => { saved.delete(botId); emit(); }, SAVED_HOLD_MS) });
-  emit();
+  store.markSaved(botId, presence);
 }
 
 export function presenceDraft(): PresenceDraft | null {
-  return draft;
+  const draft = store.draft();
+  return draft ? { botId: draft.id, presence: draft.value } : null;
 }
 
 export function failureKey(entry: Pick<PresenceEntryView, "id" | "updatedAt">): string {
@@ -44,7 +31,7 @@ export function failureKey(entry: Pick<PresenceEntryView, "id" | "updatedAt">): 
 export function markPresenceFailed(key: string, reason: string): void {
   if (failed.get(key) === reason) return;
   failed.set(key, reason);
-  emit();
+  store.emit();
 }
 
 export function presenceFailure(key: string): string | null {
@@ -52,21 +39,19 @@ export function presenceFailure(key: string): string | null {
 }
 
 export function resetPresenceState(): void {
-  draft = null;
   failed.clear();
-  for (const entry of saved.values()) clearTimeout(entry.timer);
-  saved.clear();
-  emit();
+  store.reset();
 }
 
 export function usePresenceVersion(): number {
-  return useSyncExternalStore(subscribe, () => version, () => version);
+  return store.useVersion();
 }
 
 export function shownPresence(bot: { id: string; primary?: boolean; presence?: Presence }): Presence {
-  if (draft && draft.botId === bot.id) return draft.presence;
-  const held = saved.get(bot.id);
-  if (held) return held.presence;
+  const draft = store.draft();
+  if (draft && draft.id === bot.id) return draft.value;
+  const held = store.getSaved(bot.id);
+  if (held) return held;
   return bot.presence ?? defaultPresence(bot.id, !!bot.primary);
 }
 

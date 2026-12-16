@@ -2,27 +2,14 @@
 // takes its page sent to an agent. State belongs to the artifact, not a
 // version, so saving a new version keeps what the user entered.
 import { newId } from "../../kit/ids";
+import { MIGRATIONS as STUDIO_MIGRATIONS } from "../../migrations";
 import type Database from "better-sqlite3";
 
 /**
- * Historical live artifact schema; Studio freezes its own copy.
+ * Historical live artifact schema, sourced from src/migrations.ts.
  * Append schema changes only at the END of MIGRATIONS in src/migrations.ts.
  */
-export const ARTIFACT_LIVE_TABLES = `CREATE TABLE artifact_live_state (
-       artifact_id TEXT PRIMARY KEY REFERENCES artifacts (id) ON DELETE CASCADE,
-       state TEXT NOT NULL, version INTEGER NOT NULL, updated_by TEXT NOT NULL, updated_at INTEGER NOT NULL
-     );
-   CREATE TABLE artifact_live_events (
-       seq INTEGER PRIMARY KEY AUTOINCREMENT,
-       artifact_id TEXT NOT NULL REFERENCES artifacts (id) ON DELETE CASCADE,
-       type TEXT NOT NULL, name TEXT, data TEXT, by TEXT NOT NULL, at INTEGER NOT NULL
-     );
-   CREATE INDEX artifact_live_events_artifact ON artifact_live_events (artifact_id, seq);
-   CREATE TABLE artifact_takes (
-       id TEXT PRIMARY KEY,
-       artifact_id TEXT NOT NULL REFERENCES artifacts (id) ON DELETE CASCADE,
-       label TEXT NOT NULL, data TEXT NOT NULL, created_at INTEGER NOT NULL
-     );`;
+export const ARTIFACT_LIVE_TABLES = STUDIO_MIGRATIONS[58]!;
 
 /** A state, an event's data or a take, as JSON, is at most this long. */
 export const MAX_LIVE_JSON = 256 * 1024;

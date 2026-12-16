@@ -3,6 +3,8 @@
 // listens on WORKSPACE_CHANNEL for tabs an agent opens or closes. Reports live
 // in memory: the workspace itself is stored in the browser.
 
+import { relativeTime } from "./kit/format";
+
 export interface WorkspaceTabReport { href: string; title: string }
 export interface WorkspacePaneReport { id: string; focused: boolean; active: string | null; tabs: WorkspaceTabReport[] }
 export interface WorkspaceReport {
@@ -92,22 +94,13 @@ export class WorkspacePresence {
   }
 }
 
-function ago(ms: number): string {
-  const seconds = Math.max(0, Math.round(ms / 1000));
-  if (seconds < 60) return "just now";
-  const minutes = Math.round(seconds / 60);
-  if (minutes < 60) return `${minutes} min ago`;
-  const hours = Math.round(minutes / 60);
-  return `${hours} hour${hours === 1 ? "" : "s"} ago`;
-}
-
 /** The workspace as agents read it: each pane's tabs, and the one in front. */
 export function formatWorkspace(report: (WorkspaceReport & { at: number }) | null, now: number): string {
   if (!report) return "No BB window has reported a Studio workspace. The user may not have BB open, or Studio isn't installed in it.";
   const where = report.showing
     ? report.focused ? "The user is looking at it now." : "It's on screen in BB, which isn't the focused app."
     : "The user is elsewhere in BB right now; these tabs are kept for when they come back.";
-  const lines = [`The user's Studio workspace (updated ${ago(now - report.at)}). ${where}`];
+  const lines = [`The user's Studio workspace (updated ${relativeTime(report.at, now)}). ${where}`];
   const tabs = report.panes.reduce((sum, pane) => sum + pane.tabs.length, 0);
   if (!tabs) {
     lines.push("No tabs are open.");

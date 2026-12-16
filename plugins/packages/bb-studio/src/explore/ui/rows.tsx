@@ -6,12 +6,10 @@ import { useMemo } from "react";
 import { toast } from "sonner";
 import { composerFor } from "../../kit/composer";
 import { cn, Icon } from "../../kit/ui/index";
-import { PLUGIN_ID } from "../constants";
+import { SETTINGS_HREF } from "../constants";
 import { labelKey, parseExploreItems, type ExploreItem } from "../shared";
 import { appendDraft } from "./composer";
 
-/** Where the Explore setting lives: this plugin's page in Settings. */
-const SETTINGS_HREF = `/settings/plugins/${PLUGIN_ID}`;
 const EXPLORE_ICON = "studio/explore";
 /** Drafted by Tell me more; matches the Next row and the iOS app. */
 const MORE_EMOJI = "💬";

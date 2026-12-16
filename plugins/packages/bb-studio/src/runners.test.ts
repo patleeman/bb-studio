@@ -536,13 +536,11 @@ it("checks paths and Mac tools before creating, requires confirmation without ma
   expect(x.spawn).toHaveBeenCalledWith(expect.objectContaining({ environment: { type: "provider", environmentProviderId: "personal-workspace", inputs: null, machine: { type: "existing", hostId: "host_homelab" } } }));
 });
 
-it("blocks missing CLI and sign-in even when confirmed, installs only on the selected host", async () => {
+it("blocks missing CLI and sign-in even when confirmed", async () => {
   const x = await setup();
   const input = { name: "Files", job: "Check files", schedule, machine: "homelab", confirm: true };
   x.cli.codex.installed = false;
   await expect(x.runners.create(input)).rejects.toThrow("Install Codex on homelab");
-  await x.runners.installProvider({ machine: "homelab" });
-  expect(x.installProviderCli).toHaveBeenCalledWith({ hostId: "host_homelab", provider: "codex", actionKind: "install" });
   x.cli.codex.installed = true;
   x.providerStates.providers[0]!.status = "unauthenticated";
   await expect(x.runners.create(input)).rejects.toThrow("needs sign-in on homelab. Run codex login");

@@ -1,119 +1,18 @@
 // Designs in the plugin's SQLite database. A design holds rounds; a round
 // holds a few options; each option is one self-contained HTML screen.
-import type { Actor } from "../../kit/server/index";
+import { writerKind, type Actor } from "../../kit/server/index";
 import { newId } from "../../kit/ids";
+import { MIGRATIONS as STUDIO_MIGRATIONS } from "../../migrations";
 import type Database from "better-sqlite3";
 import { parseScreenId, parseSteps, parseViewport, screenUrl, type CommentView, type DesignView, type ReplyView, type RoundView, type ScreenView, type Viewport } from "../shared";
 import { tagOf, type PinAnchor } from "../pins";
 import { parseMarks, type Mark } from "../sketch";
 
 /**
- * Historical schema for standalone store tests; Studio freezes its own copy.
+ * Historical schema for standalone store tests, sourced from src/migrations.ts.
  * Append schema changes only at the END of MIGRATIONS in src/migrations.ts.
  */
-export const MIGRATIONS = [
-  `CREATE TABLE IF NOT EXISTS designs (
-       id TEXT PRIMARY KEY,
-       name TEXT NOT NULL,
-       created_at INTEGER NOT NULL,
-       updated_at INTEGER NOT NULL,
-       project_id TEXT,
-       updated_by TEXT,
-       archived_at INTEGER,
-       template INTEGER NOT NULL DEFAULT 0
-     );
-   CREATE TABLE IF NOT EXISTS design_rounds (
-       design_id TEXT NOT NULL REFERENCES designs(id) ON DELETE CASCADE,
-       round INTEGER NOT NULL,
-       title TEXT NOT NULL DEFAULT '',
-       intro TEXT NOT NULL DEFAULT '',
-       PRIMARY KEY (design_id, round)
-     );
-   CREATE TABLE IF NOT EXISTS design_screens (
-       design_id TEXT NOT NULL REFERENCES designs(id) ON DELETE CASCADE,
-       id TEXT NOT NULL,
-       round INTEGER NOT NULL,
-       title TEXT NOT NULL DEFAULT '',
-       caption TEXT NOT NULL DEFAULT '',
-       viewport TEXT NOT NULL DEFAULT 'desktop',
-       html TEXT NOT NULL,
-       created_at INTEGER NOT NULL,
-       updated_at INTEGER NOT NULL,
-       PRIMARY KEY (design_id, id)
-     );`,
-  `ALTER TABLE designs ADD COLUMN thread_id TEXT;`,
-  `CREATE TABLE IF NOT EXISTS design_comments (
-       id TEXT PRIMARY KEY,
-       design_id TEXT NOT NULL REFERENCES designs(id) ON DELETE CASCADE,
-       screen_id TEXT NOT NULL,
-       selector TEXT NOT NULL,
-       element_html TEXT NOT NULL DEFAULT '',
-       element_text TEXT NOT NULL DEFAULT '',
-       body TEXT NOT NULL,
-       created_at INTEGER NOT NULL,
-       sent_at INTEGER,
-       resolved_at INTEGER
-     );
-   CREATE INDEX IF NOT EXISTS design_comments_design ON design_comments(design_id, created_at);`,
-  `ALTER TABLE design_comments ADD COLUMN step TEXT NOT NULL DEFAULT '';`,
-  `CREATE TABLE IF NOT EXISTS design_styles (
-       id TEXT PRIMARY KEY,
-       name TEXT NOT NULL,
-       notes TEXT NOT NULL DEFAULT '',
-       css TEXT NOT NULL,
-       source_design_id TEXT,
-       source_screen_id TEXT,
-       created_at INTEGER NOT NULL,
-       updated_at INTEGER NOT NULL
-     );`,
-  // Design comments: right-click pins (a stable per-design pin number, the click point on the page as percent
-  // of the frame, the point inside the element (0-1), the element's role and accessible name, each design's
-  // next pin number, never reused; older comments get pins in creation order and keep no point); replies;
-  // the marks drawn with a comment; and every state each screen has had, numbered from 1 per screen.
-  `ALTER TABLE design_comments ADD COLUMN pin INTEGER;
-   ALTER TABLE design_comments ADD COLUMN x REAL;
-   ALTER TABLE design_comments ADD COLUMN y REAL;
-   ALTER TABLE design_comments ADD COLUMN element_x REAL;
-   ALTER TABLE design_comments ADD COLUMN element_y REAL;
-   ALTER TABLE design_comments ADD COLUMN element_role TEXT NOT NULL DEFAULT '';
-   ALTER TABLE design_comments ADD COLUMN element_name TEXT NOT NULL DEFAULT '';
-   UPDATE design_comments SET pin = (
-       SELECT COUNT(*) FROM design_comments AS earlier
-       WHERE earlier.design_id = design_comments.design_id
-         AND (earlier.created_at < design_comments.created_at OR (earlier.created_at = design_comments.created_at AND earlier.id <= design_comments.id))
-     );
-   CREATE TABLE IF NOT EXISTS design_pin_counters (
-       design_id TEXT PRIMARY KEY REFERENCES designs(id) ON DELETE CASCADE,
-       next_pin INTEGER NOT NULL
-     );
-   INSERT INTO design_pin_counters (design_id, next_pin)
-     SELECT design_id, MAX(pin) + 1 FROM design_comments GROUP BY design_id;
-   CREATE TABLE IF NOT EXISTS design_comment_replies (
-       id TEXT PRIMARY KEY,
-       comment_id TEXT NOT NULL REFERENCES design_comments(id) ON DELETE CASCADE,
-       author TEXT NOT NULL,
-       body TEXT NOT NULL,
-       created_at INTEGER NOT NULL,
-       sent_at INTEGER
-     );
-   CREATE INDEX IF NOT EXISTS design_comment_replies_comment ON design_comment_replies(comment_id, created_at);
-   ALTER TABLE design_comments ADD COLUMN marks TEXT NOT NULL DEFAULT '';
-   CREATE TABLE IF NOT EXISTS design_screen_versions (
-       design_id TEXT NOT NULL REFERENCES designs(id) ON DELETE CASCADE,
-       screen_id TEXT NOT NULL,
-       version INTEGER NOT NULL,
-       title TEXT NOT NULL DEFAULT '',
-       caption TEXT NOT NULL DEFAULT '',
-       viewport TEXT NOT NULL DEFAULT 'desktop',
-       html TEXT NOT NULL,
-       created_at INTEGER NOT NULL,
-       created_by TEXT NOT NULL DEFAULT '',
-       note TEXT NOT NULL DEFAULT '',
-       PRIMARY KEY (design_id, screen_id, version)
-     );
-   INSERT INTO design_screen_versions (design_id, screen_id, version, title, caption, viewport, html, created_at, created_by, note)
-     SELECT design_id, id, 1, title, caption, viewport, html, updated_at, '', '' FROM design_screens;`,
-];
+export const MIGRATIONS = [...STUDIO_MIGRATIONS.slice(9, 14), STUDIO_MIGRATIONS[135]!];
 
 /** The id of the style Studio generates from its theme code (src/design/server/studio-style.ts); no user save replaces it. */
 export const GENERATED_STYLE_ID = "dst_studio_theme";
@@ -243,10 +142,7 @@ type RoundRow = { design_id: string; round: number; title: string; intro: string
 
 /** Who wrote a change. The CLI counts as an agent: agents are its main users. */
 export type Writer = Extract<Actor["kind"], "editor" | "agent" | "cli" | "app">;
-
-export function writerKind(by: Writer): "user" | "agent" {
-  return by === "agent" || by === "cli" ? "agent" : "user";
-}
+export { writerKind };
 
 /** The name to show for a design; Studio creates them untitled. */
 export function displayName(row: Pick<DesignRow, "name">): string {

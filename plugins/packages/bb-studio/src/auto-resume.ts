@@ -27,6 +27,7 @@
 //
 // When: at startup, on the five-minute sweep, and soon after a target thread
 // goes idle or fails (BB sends plugins no automation events).
+import { DebouncedSweeper } from "./kit/server/debounced-sweeper";
 import { readAvailable, type Available } from "./kit/server/read-available";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import type Database from "better-sqlite3";
@@ -107,10 +108,14 @@ export function resumeLog(db: Database.Database, automationIds: readonly string[
 }
 
 export class AutoResume {
-  private running: Promise<number> | null = null;
-  private timer: ReturnType<typeof setTimeout> | null = null;
+  private readonly sweeper: DebouncedSweeper<number>;
 
-  constructor(private readonly deps: AutoResumeDeps) {}
+  constructor(private readonly deps: AutoResumeDeps) {
+    this.sweeper = new DebouncedSweeper(() => this.run(), {
+      delayMs: deps.delayMs ?? 30_000,
+      onError: (error) => deps.log?.(`Auto-resume failed: ${(error as Error)?.message ?? error}`),
+    });
+  }
 
   /** The targets BB runs; Studio's own schedules need no resume. */
   private targets(): ResumeTarget[] {
@@ -149,19 +154,16 @@ export class AutoResume {
 
   /** A sweep soon, once (debounced): a target thread went idle or failed. */
   later(): void {
-    if (this.timer) clearTimeout(this.timer);
-    this.timer = setTimeout(() => { this.timer = null; void this.sweep().catch((error) => this.deps.log?.(`Auto-resume failed: ${(error as Error)?.message ?? error}`)); }, this.deps.delayMs ?? 30_000);
+    this.sweeper.later();
   }
 
   dispose(): void {
-    if (this.timer) clearTimeout(this.timer);
-    this.timer = null;
+    this.sweeper.dispose();
   }
 
   /** Checks every target once; returns how many it resumed. */
   sweep(): Promise<number> {
-    this.running ??= this.run().finally(() => { this.running = null; });
-    return this.running;
+    return this.sweeper.sweep();
   }
 
   private async run(): Promise<number> {

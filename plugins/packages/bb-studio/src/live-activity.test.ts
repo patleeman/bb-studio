@@ -140,11 +140,11 @@ it("gives a conversation the others of its own Bot: not itself, not archived, no
   x.db.prepare("INSERT INTO bot_threads (thread_id, bot_id, kind, is_main, source, created_at, updated_at, latest, latest_at) VALUES ('stale', 'dot', 'conversation', 0, 'created', 1, 1, 'Old news', ?)").run(T0 - 48 * HOUR);
   x.db.prepare("INSERT INTO bot_threads (thread_id, bot_id, kind, is_main, source, created_at, updated_at, archived_at) VALUES ('gone', 'dot', 'conversation', 0, 'created', ?, 1, 5)").run(T0);
   const text = digestFor(x.db, "prep", x.now())!;
-  expect(text).toContain("- Main (thr_main) idle · now · \"Morning card is out\"");
+  expect(text).toContain("- Main (thr_main) idle · just now · \"Morning card is out\"");
   expect(text).toContain("- \"Fork redesign\" (redesign) needs the user: Approve the push");
   expect(text).toContain("- \"Fable lead: sidebar rewrite\" (lead) running");
   expect(text).toContain("for \"Fork redesign\" · bb-studio-native");
-  expect(text).toContain("- \"Reviewer: plan page\" (review) finished · now · for this conversation");
+  expect(text).toContain("- \"Reviewer: plan page\" (review) finished · just now · for this conversation");
   for (const left of ["(prep)", "(stale)", "(gone)", "(trip)", "Great Wolf"]) expect(text).not.toContain(left);
   // A finished worker past six hours drops out; a running one stays.
   x.tick(7 * HOUR);

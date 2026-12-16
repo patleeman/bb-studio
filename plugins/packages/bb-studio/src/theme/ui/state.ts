@@ -1,65 +1,51 @@
-import { useMemo, useSyncExternalStore } from "react";
+import { useMemo } from "react";
+import { createOptimisticOverrideStore, SAVED_HOLD_MS } from "../../kit/ui/optimistic-override-store";
 import { useLive } from "../../ui/live";
 import { sameAppearance, type Appearance } from "../appearance";
 import { createThemeRegistry, type ThemeRegistry } from "../registry";
 
+export { SAVED_HOLD_MS };
 export interface AppearanceDraft { botId: string; appearance: Appearance | null }
 export interface AppearanceOverrides { draft: AppearanceDraft | null; saved: ReadonlyMap<string, Appearance | null> }
 
-export const SAVED_HOLD_MS = 30_000;
+const store = createOptimisticOverrideStore<Appearance | null>(SAVED_HOLD_MS);
 
-let draft: AppearanceDraft | null = null;
-let saved = new Map<string, { appearance: Appearance | null; timer: ReturnType<typeof setTimeout> }>();
-let snapshot: AppearanceOverrides = { draft: null, saved: new Map() };
-const listeners = new Set<() => void>();
-
-function emit(): void {
-  snapshot = { draft, saved: new Map([...saved].map(([botId, entry]) => [botId, entry.appearance])) };
-  for (const listener of listeners) listener();
+function toOverrides(snap: ReturnType<typeof store.snapshot>): AppearanceOverrides {
+  return {
+    draft: snap.draft ? { botId: snap.draft.id, appearance: snap.draft.value } : null,
+    saved: snap.saved,
+  };
 }
 
 export function setAppearanceDraft(botId: string, appearance: Appearance | null, editing = true): void {
-  const next = editing ? { botId, appearance } : null;
-  if (!next && draft?.botId !== botId) return;
-  draft = next;
-  emit();
+  if (editing) store.setDraft(botId, appearance);
+  else store.clearDraft(botId);
 }
 
 export function appearanceDraft(): AppearanceDraft | null {
-  return draft;
+  const draft = store.draft();
+  return draft ? { botId: draft.id, appearance: draft.value } : null;
 }
 
 export function markAppearanceSaved(botIds: readonly string[], appearance: Appearance | null): void {
-  if (!botIds.length) return;
-  const next = new Map(saved);
-  for (const botId of botIds) {
-    const old = next.get(botId);
-    if (old) clearTimeout(old.timer);
-    next.set(botId, { appearance, timer: setTimeout(() => forgetSavedAppearance([botId]), SAVED_HOLD_MS) });
-  }
-  saved = next;
-  emit();
+  store.markSaved(botIds, appearance);
 }
 
 export function forgetSavedAppearance(botIds: readonly string[]): void {
-  const gone = botIds.filter((botId) => saved.has(botId));
-  if (!gone.length) return;
-  const next = new Map(saved);
-  for (const botId of gone) { clearTimeout(next.get(botId)!.timer); next.delete(botId); }
-  saved = next;
-  emit();
+  store.forgetSaved(botIds);
 }
 
 export function settleSavedAppearances(bots: readonly { id: string; appearance?: Appearance | null }[]): void {
-  forgetSavedAppearance(bots.filter((bot) => saved.has(bot.id) && sameAppearance(saved.get(bot.id)!.appearance, bot.appearance ?? null)).map((bot) => bot.id));
+  forgetSavedAppearance(bots.filter((bot) => store.hasSaved(bot.id) && sameAppearance(store.getSaved(bot.id) ?? null, bot.appearance ?? null)).map((bot) => bot.id));
 }
 
 export function appearanceOverrides(): AppearanceOverrides {
-  return snapshot;
+  return toOverrides(store.snapshot());
 }
 
 export function useAppearanceDraft(): AppearanceOverrides {
-  return useSyncExternalStore((listener) => { listeners.add(listener); return () => { listeners.delete(listener); }; }, () => snapshot, () => snapshot);
+  const snap = store.useSnapshot();
+  return useMemo(() => toOverrides(snap), [snap]);
 }
 
 export function shownAppearance(bot: { id: string; appearance?: Appearance | null } | null | undefined, overrides: AppearanceOverrides): Appearance | null {

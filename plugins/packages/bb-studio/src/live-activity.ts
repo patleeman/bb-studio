@@ -27,6 +27,7 @@
 //   that owns it: state, latest reply, needs-you, owner or workers, a
 //   finished conversation's summary, and its last tool calls (read from BB's
 //   events, with a short timeout).
+import { relativeTime } from "./kit/format";
 import { sessionTitlePrefix } from "./decisions/server/classifier";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import type Database from "better-sqlite3";
@@ -161,28 +162,19 @@ export interface DigestWorker {
   at: number;
 }
 
-/** "now", "5m ago", "3h ago", "2d ago". */
-export function ago(at: number, now: number): string {
-  const minutes = Math.floor(Math.max(0, now - at) / 60_000);
-  if (minutes < 1) return "now";
-  if (minutes < 60) return `${minutes}m ago`;
-  if (minutes < 48 * 60) return `${Math.floor(minutes / 60)}h ago`;
-  return `${Math.floor(minutes / (24 * 60))}d ago`;
-}
-
 const quote = (text: string) => JSON.stringify(text.length > 60 ? `${text.slice(0, 59)}…` : text);
 const clip = (text: string, max: number) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 
 function conversationLine(row: DigestConversation, now: number): string {
   const name = row.isMain ? "Main" : quote(row.title);
   const state = row.needsYou ? `needs the user: ${clip(row.needsYou, 80)}` : row.running ? "working" : "idle";
-  return `- ${name} (${row.threadId}) ${state} · ${ago(row.at, now)}${row.line ? ` · ${quote(clip(row.line, 90))}` : ""}`;
+  return `- ${name} (${row.threadId}) ${state} · ${relativeTime(row.at, now)}${row.line ? ` · ${quote(clip(row.line, 90))}` : ""}`;
 }
 
 const WORKER_STATE: Record<WorkerStatus, string> = { running: "running", "needs-you": "waiting on an answer", failed: "failed", done: "finished" };
 
 function workerLine(row: DigestWorker, now: number): string {
-  return `- ${quote(row.title)} (${row.threadId}) ${WORKER_STATE[row.status]} · ${ago(row.at, now)}${row.owner ? ` · for ${row.owner === "this conversation" ? row.owner : quote(row.owner)}` : ""}${row.tag ? ` · ${row.tag}` : ""}`;
+  return `- ${quote(row.title)} (${row.threadId}) ${WORKER_STATE[row.status]} · ${relativeTime(row.at, now)}${row.owner ? ` · for ${row.owner === "this conversation" ? row.owner : quote(row.owner)}` : ""}${row.tag ? ` · ${row.tag}` : ""}`;
 }
 
 export const DIGEST_HEADER = "Elsewhere with the user (your other conversations and your workers, newest first; not this conversation):";
@@ -336,8 +328,8 @@ export async function lookUp(sdk: Sdk, activity: LiveActivity, threads: BotThrea
   const live = activity.get(threadId);
   const name = (id: string) => { const other = threads.get(id); return other?.isMain ? "Main" : other?.title?.trim() || activity.get(id)?.title || id; };
   const title = rec.isMain ? "Main" : rec.title?.trim() || live?.title || (rec.kind === "worker" ? "Worker" : "New conversation");
-  const lines = [`${rec.kind === "worker" ? "Worker" : "Conversation"} ${JSON.stringify(title)} (${threadId})${rec.archivedAt ? `, ${rec.finishedSummary ? "finished" : "archived"} ${ago(rec.archivedAt, now)}` : ""}`];
-  const state = live ? (live.state === "running" ? `running since ${ago(live.startedAt ?? live.updatedAt, now)}` : live.state === "needs-you" ? "waiting on an answer" : live.state === "failed" ? `failed ${ago(live.endedAt ?? live.updatedAt, now)}` : `idle since ${ago(live.endedAt ?? live.updatedAt, now)}`) : "state unknown";
+  const lines = [`${rec.kind === "worker" ? "Worker" : "Conversation"} ${JSON.stringify(title)} (${threadId})${rec.archivedAt ? `, ${rec.finishedSummary ? "finished" : "archived"} ${relativeTime(rec.archivedAt, now)}` : ""}`];
+  const state = live ? (live.state === "running" ? `running since ${relativeTime(live.startedAt ?? live.updatedAt, now)}` : live.state === "needs-you" ? "waiting on an answer" : live.state === "failed" ? `failed ${relativeTime(live.endedAt ?? live.updatedAt, now)}` : `idle since ${relativeTime(live.endedAt ?? live.updatedAt, now)}`) : "state unknown";
   lines.push(`State: ${state}${live?.tag ? ` · in ${live.tag}${live.branch ? ` (${live.branch})` : ""}` : ""}`);
   if (rec.needsYou) lines.push(`Needs the user: ${rec.needsYou.reason}`);
   if (rec.kind === "worker" && rec.ownerConversationId) lines.push(`Works for: ${JSON.stringify(name(rec.ownerConversationId))} (${rec.ownerConversationId})`);

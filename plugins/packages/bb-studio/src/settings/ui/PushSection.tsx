@@ -6,28 +6,19 @@
 import { useRpc } from "@get-bb/plugin-sdk/app";
 import { useCallback, useEffect, useState } from "react";
 import { openAppPath } from "../../kit/app/nav";
-import { errorMessage } from "../../kit/format";
+import { errorMessage, relativeTime } from "../../kit/format";
 import { Button, cn } from "../../kit/ui/index";
 import type { DeskHoldStatus, PushStatus, PushTest, settingsContract } from "../contract";
 import { Card, Row, Switch } from "./controls";
 
 const MOBILE_SETTINGS = "/settings/plugins/mobile";
 
-function ago(at: number, now = Date.now()): string {
-  const minutes = Math.round((now - at) / 60_000);
-  if (minutes < 1) return "just now";
-  if (minutes < 60) return `${minutes} minute${minutes === 1 ? "" : "s"} ago`;
-  const hours = Math.round(minutes / 60);
-  if (hours < 48) return `${hours} hour${hours === 1 ? "" : "s"} ago`;
-  return `${Math.round(hours / 24)} days ago`;
-}
-
 /** The status line's words, from what the Mobile plugin answered. */
 export function pushWords(status: PushStatus): { headline: string; detail: string; ok: boolean } {
   if (!status.installed) return { headline: "Not installed", detail: status.problem ?? "", ok: false };
   if (!status.ready) return { headline: "Not set up", detail: status.problem ?? "Add the APNs key and Key ID.", ok: false };
   const phones = `${status.devices} phone${status.devices === 1 ? "" : "s"}`;
-  const last = status.lastDelivery ? `Last push ${ago(status.lastDelivery.at)}, to ${status.lastDelivery.sent} phone${status.lastDelivery.sent === 1 ? "" : "s"}.` : "No push sent yet.";
+  const last = status.lastDelivery ? `Last push ${relativeTime(status.lastDelivery.at)}, to ${status.lastDelivery.sent} phone${status.lastDelivery.sent === 1 ? "" : "s"}.` : "No push sent yet.";
   return { headline: status.devices ? `Sending to ${phones}` : "Ready", detail: status.devices ? last : "No phone has received a push yet. Open the BB Studio app and allow notifications.", ok: true };
 }
 

@@ -5,3 +5,8 @@ export interface Actor {
   name?: string;
 }
 
+/** Maps an actor kind to a stored writer ("user" or "agent"). The CLI counts as an agent. */
+export function writerKind(by: Actor["kind"]): "user" | "agent" {
+  return by === "agent" || by === "cli" || by === "bot" ? "agent" : "user";
+}
+

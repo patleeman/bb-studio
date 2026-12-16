@@ -42,7 +42,7 @@ describe("Studio workspace for agents", () => {
   it("says when nothing is open or the user is elsewhere", () => {
     expect(formatWorkspace(null, 0)).toMatch(/No BB window/);
     const away = { ...report("a", true, { showing: false, panes: [{ id: "p1", focused: true, active: null, tabs: [] }] }), at: 0 };
-    expect(formatWorkspace(away, 3 * 60_000)).toBe("The user's Studio workspace (updated 3 min ago). The user is elsewhere in BB right now; these tabs are kept for when they come back.\nNo tabs are open.");
+    expect(formatWorkspace(away, 3 * 60_000)).toBe("The user's Studio workspace (updated 3m ago). The user is elsewhere in BB right now; these tabs are kept for when they come back.\nNo tabs are open.");
   });
 
   it("stops trusting a focused report once it goes stale, such as a closed window's", () => {

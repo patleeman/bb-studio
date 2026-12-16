@@ -1,90 +1,12 @@
 import { newId } from "../kit/ids";
+import { MIGRATIONS as STUDIO_MIGRATIONS } from "../migrations";
 import type Database from "better-sqlite3";
 
 // SQLite persistence. A page's content is its Yjs state (`state`); `markdown`
 // is a derived cache for search, mentions and previews, refreshed on save.
-// Historical schema for standalone store tests; Studio freezes its own copy.
+// Historical schema for standalone store tests, sourced from src/migrations.ts.
 // Append schema changes only at the END of MIGRATIONS in src/migrations.ts.
-export const MIGRATIONS = [
-  `CREATE TABLE IF NOT EXISTS pages (
-     id TEXT PRIMARY KEY,
-     project_id TEXT,
-     parent_id TEXT,
-     title TEXT NOT NULL DEFAULT '',
-     icon TEXT NOT NULL DEFAULT '',
-     position REAL NOT NULL DEFAULT 0,
-     state BLOB,
-     markdown TEXT NOT NULL DEFAULT '',
-     created_at INTEGER NOT NULL,
-     updated_at INTEGER NOT NULL,
-     updated_by TEXT NOT NULL DEFAULT '',
-     archived_at INTEGER,
-     refresh_bot_id TEXT,
-     refresh_cron TEXT,
-     refresh_instructions TEXT NOT NULL DEFAULT '',
-     refresh_last_at INTEGER
-   , template INTEGER NOT NULL DEFAULT 0)`,
-  `CREATE TABLE IF NOT EXISTS snapshots (
-     id TEXT PRIMARY KEY,
-     page_id TEXT NOT NULL,
-     state BLOB NOT NULL,
-     label TEXT NOT NULL,
-     actor TEXT NOT NULL,
-     created_at INTEGER NOT NULL
-   )`,
-  `CREATE TABLE IF NOT EXISTS files (
-     id TEXT PRIMARY KEY,
-     page_id TEXT NOT NULL,
-     name TEXT NOT NULL,
-     mime TEXT NOT NULL,
-     size INTEGER NOT NULL,
-     data BLOB NOT NULL,
-     created_at INTEGER NOT NULL
-   )`,
-  `CREATE TABLE IF NOT EXISTS requests (
-     id TEXT PRIMARY KEY,
-     page_id TEXT NOT NULL,
-     bot_id TEXT NOT NULL,
-     bot_name TEXT NOT NULL,
-     thread_id TEXT,
-     kind TEXT NOT NULL,
-     block_id TEXT,
-     comment_thread_id TEXT,
-     summary TEXT NOT NULL,
-     status TEXT NOT NULL,
-     error TEXT,
-     result TEXT,
-     dedupe_key TEXT NOT NULL UNIQUE,
-     created_at INTEGER NOT NULL,
-     updated_at INTEGER NOT NULL
-   )`,
-  `CREATE TABLE IF NOT EXISTS chats (
-     thread_id TEXT PRIMARY KEY,
-     page_id TEXT NOT NULL,
-     created_at INTEGER NOT NULL
-   )`,
-  `CREATE TABLE IF NOT EXISTS checklist_handoffs (
-     thread_id TEXT PRIMARY KEY,
-     page_id TEXT NOT NULL,
-     block_id TEXT NOT NULL,
-     title TEXT NOT NULL,
-     state TEXT NOT NULL,
-     note TEXT,
-     created_at INTEGER NOT NULL,
-     updated_at INTEGER NOT NULL
-   )`,
-  `CREATE INDEX IF NOT EXISTS pages_parent ON pages (project_id, parent_id, position)`,
-  `CREATE INDEX IF NOT EXISTS snapshots_page ON snapshots (page_id, created_at)`,
-  `CREATE INDEX IF NOT EXISTS requests_page ON requests (page_id, created_at)`,
-  `CREATE INDEX IF NOT EXISTS requests_thread ON requests (thread_id, status)`,
-  `CREATE INDEX IF NOT EXISTS chats_page ON chats (page_id, created_at)`,
-  `CREATE INDEX IF NOT EXISTS checklist_handoffs_page ON checklist_handoffs (page_id, created_at)`,
-  // Bot workers were retired. Keep history, but never show old requests as live work.
-  `UPDATE requests SET status = 'failed',
-     error = COALESCE(NULLIF(error, ''), 'Bot profile automation was retired. Start a page chat to continue.'),
-     updated_at = CAST(strftime('%s', 'now') AS INTEGER) * 1000
-   WHERE status IN ('queued', 'working')`,
-];
+export const MIGRATIONS = STUDIO_MIGRATIONS.slice(21, 34);
 
 export { newId };
 

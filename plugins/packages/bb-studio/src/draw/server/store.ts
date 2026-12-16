@@ -1,30 +1,16 @@
 // Drawings in Studio's SQLite database, stored as serialized Excalidraw
 // scenes (the JSON shape Excalidraw's "save to file" uses).
 import { newId } from "../../kit/ids";
-import type { Actor } from "../../kit/server/index";
+import { writerKind, type Actor } from "../../kit/server/index";
+import { MIGRATIONS as STUDIO_MIGRATIONS } from "../../migrations";
 import type Database from "better-sqlite3";
 import { elementCount, parseSceneData, serializeSceneData } from "../merge";
 
 /**
- * Historical drawing schema; Studio freezes its own copy.
+ * Historical drawing schema, sourced from src/migrations.ts.
  * Append schema changes only at the END of MIGRATIONS in src/migrations.ts.
  */
-export const DRAWING_TABLES =
-  `CREATE TABLE IF NOT EXISTS drawings (
-       id TEXT PRIMARY KEY,
-       name TEXT NOT NULL,
-       data TEXT NOT NULL DEFAULT '{}',
-       created_at INTEGER NOT NULL,
-       updated_at INTEGER NOT NULL,
-       project_id TEXT,
-       updated_by TEXT,
-       archived_at INTEGER,
-       template INTEGER NOT NULL DEFAULT 0
-     );
-   CREATE TABLE IF NOT EXISTS drawing_recovery_copies (
-       recovery_key TEXT PRIMARY KEY,
-       drawing_id TEXT NOT NULL
-     );`;
+export const DRAWING_TABLES = STUDIO_MIGRATIONS[8]!;
 
 export type DrawingRow = {
   id: string;
@@ -41,10 +27,7 @@ export type DrawingRow = {
 
 /** Who wrote a change. The CLI counts as an agent: agents are its main users. */
 export type Writer = Extract<Actor["kind"], "editor" | "agent" | "cli" | "app">;
-
-export function writerKind(by: Writer): "user" | "agent" {
-  return by === "agent" || by === "cli" ? "agent" : "user";
-}
+export { writerKind };
 
 export type DrawingMeta = {
   id: string;

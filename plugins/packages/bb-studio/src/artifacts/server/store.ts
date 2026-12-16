@@ -1,4 +1,5 @@
-import type { Actor } from "../../kit/server/index";
+import { writerKind, type Actor } from "../../kit/server/index";
+import { MIGRATIONS as STUDIO_MIGRATIONS } from "../../migrations";
 // Artifacts in the plugin's SQLite database. An artifact is a titled item with
 // one or more versions; each version points at bytes stored once per sha256,
 // so saving an unchanged file again costs nothing.
@@ -8,39 +9,10 @@ import type Database from "better-sqlite3";
 import { MAX_ARTIFACT_BYTES, artifactType, formatBytes, type ArtifactType } from "../shared";
 
 /**
- * Historical artifact schema; Studio freezes its own copy.
+ * Historical artifact schema, sourced from src/migrations.ts.
  * Append schema changes only at the END of MIGRATIONS in src/migrations.ts.
  */
-export const ARTIFACT_TABLES =
-  `CREATE TABLE IF NOT EXISTS artifacts (
-       id TEXT PRIMARY KEY,
-       title TEXT NOT NULL,
-       description TEXT NOT NULL DEFAULT '',
-       project_id TEXT,
-       source_thread_id TEXT,
-       source_path TEXT,
-       created_at INTEGER NOT NULL,
-       updated_at INTEGER NOT NULL,
-       updated_by TEXT,
-       archived_at INTEGER
-     );
-   CREATE UNIQUE INDEX IF NOT EXISTS artifacts_source ON artifacts (source_thread_id, source_path)
-     WHERE source_thread_id IS NOT NULL AND source_path IS NOT NULL;
-   CREATE TABLE IF NOT EXISTS artifact_versions (
-       id TEXT PRIMARY KEY,
-       artifact_id TEXT NOT NULL REFERENCES artifacts (id) ON DELETE CASCADE,
-       number INTEGER NOT NULL,
-       name TEXT NOT NULL,
-       mime TEXT NOT NULL,
-       size INTEGER NOT NULL,
-       sha256 TEXT NOT NULL,
-       created_at INTEGER NOT NULL,
-       UNIQUE (artifact_id, number)
-     );
-   CREATE TABLE IF NOT EXISTS artifact_blobs (
-       sha256 TEXT PRIMARY KEY,
-       bytes BLOB NOT NULL
-     );`;
+export const ARTIFACT_TABLES = STUDIO_MIGRATIONS[6]!;
 
 export type ArtifactRow = {
   id: string;
@@ -73,10 +45,7 @@ export type ArtifactWithVersion = ArtifactRow & { version: VersionRow; versions:
 
 /** Who saved. The CLI counts as an agent: agents are its main users. */
 export type Writer = Extract<Actor["kind"], "agent" | "cli" | "app">;
-
-export function writerKind(by: Writer): "user" | "agent" {
-  return by === "app" ? "user" : "agent";
-}
+export { writerKind };
 
 export interface SaveInput {
   title?: string | null;

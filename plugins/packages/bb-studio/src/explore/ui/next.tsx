@@ -11,14 +11,13 @@ import { Icon } from "../../kit/ui/index";
 import { isTypingTarget } from "../../kit/ui/typing-target";
 import { CHAT_CARD_ICON_BUTTON, ChatCard, ChatCardHeader } from "../../kit/app/chat-card";
 import { useExploreRpc } from "../client";
-import { PLUGIN_ID } from "../constants";
+import { SETTINGS_HREF } from "../constants";
 import { BUG_EMOJI, nextItemCount, parseNextItems, type BtwNote, type NextKind } from "../next";
 import { labelKey, type ExploreItem } from "../shared";
 import { composerFor } from "../../kit/composer";
 import { appendDraft } from "./composer";
 import { useReadOnly } from "../../ui/conversations/ReadOnlyComposer";
 
-const SETTINGS_HREF = `/settings/plugins/${PLUGIN_ID}`;
 const MAX_SHOWN_KEYS = 500;
 const reportedShown = new Set<string>();
 
