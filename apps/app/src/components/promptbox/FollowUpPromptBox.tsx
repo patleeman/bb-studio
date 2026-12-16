@@ -29,6 +29,7 @@ import type { ComposerSubmitExtras } from "@get-bb/plugin-sdk/internal/composer-
 import type { ComposerTextEffectSource } from "@/lib/composer-text-effects";
 import { modifierSubmitShortcutLabel } from "./modifier-submit-shortcut";
 import { isKeyboardFocusTarget } from "@/components/layout/useMobileVisualViewportHeight";
+import { PluginComposerFooter } from "@/components/plugin/ForkComposerFooter";
 import { ComposerBannersSlot } from "@/components/plugin/PluginComposerBanners";
 import {
   composerScopeIdentity,
@@ -874,14 +875,22 @@ function FollowUpPromptBoxWithComposer({
             {isCompactViewport ? compactEnvironmentSummary : environmentSummary}
           </div>
           <div className="flex shrink-0 items-center gap-2 max-md:gap-0">
+            <PluginComposerFooter
+              scope={
+                suppressPluginComposerCustomizations ? null : composerScope
+              }
+            />
             {sessionOptionsControl}
             {permissionControl}
+            <span data-fork-context-control="" className="flex shrink-0 items-center gap-0.5">
+              <PluginComposerFooter scope={suppressPluginComposerCustomizations ? null : composerScope} placement="context" />
             {contextWindowUsage ? (
               <ThreadContextWindowIndicator
                 usage={contextWindowUsage}
                 nextModelLabel={nextModelLabel}
               />
             ) : null}
+            </span>
           </div>
         </div>
       ) : null}

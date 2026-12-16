@@ -1,3 +1,7 @@
+import { RelayedFoldContext, RelayedRowFolded, useRelayedFold } from "./relayedFold.fork";
+import { isEmptyThought } from "./emptyThought.fork";
+import { unreadDividerTurnStart } from "./unreadDividerTurnStart.fork";
+import { forkSignInErrorBody } from "./SignInErrorActions.fork";
 import {
   createContext,
   memo,
@@ -9,6 +13,8 @@ import {
   useRef,
   useState,
 } from "react";
+import { useQuietReply } from "@/lib/fork-reply-classifiers";
+import { QuietTurnMarker } from "./ForkQuietTurnMarker.js";
 import type { ComponentProps, CSSProperties } from "react";
 import { useComposedRefs } from "@radix-ui/react-compose-refs";
 import { TimelineImageGallery } from "./TimelineImageGallery";
@@ -739,13 +745,22 @@ function ConversationRow({
   row,
   showAssistantMessageActions,
 }: ConversationRowStateProps) {
+  if (
+    useQuietReply(row.text) &&
+    row.role === "assistant" &&
+    !isStreamingMessage
+  ) {
+    return <QuietTurnMarker />;
+  }
   return (
+    <RelayedRowFolded rowId={row.id}>
     <ConversationRowContent
       row={row}
       showAssistantMessageActions={showAssistantMessageActions}
       mobileActionDisplay={isLatestActionableMessage ? "inline" : "overflow"}
       streaming={isStreamingMessage}
     />
+    </RelayedRowFolded>
   );
 }
 
@@ -956,6 +971,7 @@ const ConversationRowContent = memo(function ConversationRowContent({
           actionMetadata={
             <MessageMetadata placement="actionRow" {...metadata} />
           }
+          belowMetadata={<MessageMetadata placement="below" {...metadata} />}
           text={row.text}
           timestamp={row.startedAt}
           threadId={row.threadId}
@@ -984,6 +1000,7 @@ const ConversationRowContent = memo(function ConversationRowContent({
         onSelectProse={onSelectProse}
         actions={actions}
         actionMetadata={<MessageMetadata placement="actionRow" {...metadata} />}
+        belowMetadata={<MessageMetadata placement="below" {...metadata} />}
         projectId={projectId}
         resolveUserAttachmentImageSrc={resolveUserAttachmentImageSrc}
         role="assistant"
@@ -1146,12 +1163,12 @@ function TimelineExpandableBodyContent({
           />
         ) : null;
       }
-      return row.detail ? (
+      return forkSignInErrorBody(row) ?? (row.detail ? (
         <TimelineSystemDetailBlock
           detail={row.detail}
           streaming={row.status === "pending"}
         />
-      ) : null;
+      ) : null);
     case "conversation":
       return null;
     default:
@@ -1934,7 +1951,7 @@ function findUnreadDividerIndex({
       isNewRowAfterCutoff(row, cutoffAt) &&
       isReadingResumeRow({ index, row, settledTurnReplyIndexes }),
   );
-  return resumeIndex === -1 ? firstNewIndex : resumeIndex;
+  return unreadDividerTurnStart(rows, resumeIndex === -1 ? firstNewIndex : resumeIndex, cutoffAt);
 }
 
 function isUserAuthoredConversationRow(row: ThreadTimelineViewRow): boolean {
@@ -2095,6 +2112,7 @@ export function buildTimelineRowsListItems({
     if (index === dividerIndex) {
       items.push({ kind: "unread-divider", id: "thread-unread-divider" });
     }
+    if (isEmptyThought(row)) continue;
     items.push({ kind: "row", row });
   }
 
@@ -2215,14 +2233,15 @@ function TimelineRowsList({
     rows,
     unreadDividerPlacement,
   });
+  const relayedFold = useRelayedFold(rows, scopeActive, findStreamingAssistantMessageId);
   const items = useMemo(
     () =>
       buildTimelineRowsListItems({
-        rows,
+        rows: relayedFold.rows,
         scopeActive,
         unreadDividerPlacement: loadedUnreadDividerPlacement,
       }),
-    [rows, scopeActive, loadedUnreadDividerPlacement],
+    [relayedFold.rows, scopeActive, loadedUnreadDividerPlacement],
   );
   useLandOnUnreadDivider({
     items,
@@ -2281,6 +2300,7 @@ function TimelineRowsList({
     rows,
   ]);
   return (
+    <RelayedFoldContext.Provider value={relayedFold.folded}>
     <TimelineSearchExpansionContext.Provider value={stableSearchExpandedRowIds}>
       <div
         className={cn(
@@ -2353,6 +2373,7 @@ function TimelineRowsList({
         />
       </div>
     </TimelineSearchExpansionContext.Provider>
+    </RelayedFoldContext.Provider>
   );
 }
 
