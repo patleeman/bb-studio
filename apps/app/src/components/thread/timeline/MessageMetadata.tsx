@@ -60,10 +60,14 @@ export const MessageMetadata = memo(function MessageMetadata({
           ? ACTION_ROW_METADATA_CLASS
           : cn(
               "flex w-full flex-wrap items-center gap-x-2 gap-y-0.5 text-xs text-muted-foreground",
-              role === "user"
-                ? cn("justify-end", BUBBLE_ALIGN_INSET_CLASS)
-                : cn("justify-start", PROSE_COLUMN_INSET_CLASS),
-              "has-[>*>*]:mb-1",
+              placement === "below"
+                ? role === "user"
+                  ? "justify-end"
+                  : "justify-start"
+                : role === "user"
+                  ? cn("justify-end", BUBBLE_ALIGN_INSET_CLASS)
+                  : cn("justify-start", PROSE_COLUMN_INSET_CLASS),
+              placement === "below" ? "has-[>*>*]:mt-1.5" : "has-[>*>*]:mb-1",
             )
       }
       aria-label="Message metadata"
