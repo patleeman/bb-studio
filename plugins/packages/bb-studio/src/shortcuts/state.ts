@@ -57,7 +57,7 @@ export function getSidebarShortcutActions(): SidebarShortcutActions | null {
 export function findComposerElement(): HTMLElement | null {
   if (typeof document === "undefined") return null;
   return document.querySelector<HTMLElement>(
-    '[data-testid="composer-field"], [data-slot="composer"] [contenteditable="true"], [data-slot="composer"] textarea, [contenteditable="true"][role="textbox"]',
+    '[data-testid="composer-field"], [data-promptbox-editor-content] [contenteditable="true"], [data-promptbox-shell] [contenteditable="true"], .ProseMirror[contenteditable="true"], [data-slot="composer"] [contenteditable="true"], [data-slot="composer"] textarea, [contenteditable="true"][role="textbox"]',
   );
 }
 
@@ -194,7 +194,11 @@ export function focusWorkbenchElement(): boolean {
 }
 
 function isScrollableY(el: HTMLElement): boolean {
-  if (el.tagName === "TEXTAREA" || el.tagName === "INPUT" || el.closest('[data-slot="composer"], [data-promptbox]')) {
+  if (
+    el.tagName === "TEXTAREA" ||
+    el.tagName === "INPUT" ||
+    el.closest('[data-slot="composer"], [data-promptbox], [data-promptbox-shell], [data-promptbox-editor-scroll]')
+  ) {
     return false;
   }
   if (el.scrollHeight <= el.clientHeight + 2) return false;
@@ -232,7 +236,6 @@ export function findChatScrollContainer(): HTMLElement | null {
   );
   const scrollableViewport = viewports.find((el) => isScrollableY(el));
   if (scrollableViewport) return scrollableViewport;
-  if (viewports[0]) return viewports[0];
 
   // 1. Walk up from the timeline row list (exact element ScrollPositionKeeper attaches to) or any timeline row.
   const row = root.querySelector<HTMLElement>("[data-timeline-row-list], [data-timeline-row-id]");
@@ -262,6 +265,7 @@ export function findChatScrollContainer(): HTMLElement | null {
 
   // 3. Structural fallback (also used in jsdom/happy-dom where layout heights are 0).
   return (
+    viewports[0] ??
     root.querySelector<HTMLElement>('[data-radix-scroll-area-viewport], [data-scroll-area], .overflow-y-auto, .overflow-auto') ??
     root
   );
@@ -302,7 +306,7 @@ export function detectFocusZone(target: EventTarget | null): FocusZone {
   ) {
     return "workbench";
   }
-  if (el.isContentEditable || el.tagName === "TEXTAREA" || el.tagName === "INPUT" || el.closest('[data-slot="composer"], [data-promptbox]')) return "composer";
+  if (el.isContentEditable || el.tagName === "TEXTAREA" || el.tagName === "INPUT" || el.closest('[data-slot="composer"], [data-promptbox], [data-promptbox-shell]')) return "composer";
   return "chat";
 }
 

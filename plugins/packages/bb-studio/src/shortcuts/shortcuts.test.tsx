@@ -769,6 +769,33 @@ it("auto-opens Workbench on Ctrl+l, auto-closes when empty on leave, and scrolls
     expect(getVimState().pane).toBe("chat");
     expect(toggleCount).toBe(3);
     expect(wbEl).not.toBeNull();
+
+    // Real BB ProseMirror composer inside [data-promptbox-shell] -> clicking transcript exits Insert & blurs composer so u/U scrolls!
+    const shell = document.createElement("div");
+    shell.setAttribute("data-promptbox-shell", "");
+    const editorWrap = document.createElement("div");
+    editorWrap.setAttribute("data-promptbox-editor-content", "");
+    const pm = document.createElement("div");
+    pm.className = "ProseMirror";
+    pm.setAttribute("contenteditable", "true");
+    editorWrap.appendChild(pm);
+    shell.appendChild(editorWrap);
+    const msg = document.createElement("p");
+    msg.textContent = "Assistant reply";
+    viewport.appendChild(msg);
+    chat.appendChild(shell);
+
+    pm.focus();
+    expect(getVimState()).toMatchObject({ mode: "insert", pane: "chat" });
+    msg.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
+    expect(getVimState()).toMatchObject({ mode: "normal", pane: "chat", inComposer: false });
+    expect(document.activeElement).not.toBe(pm);
+
+    viewport.scrollTop = 1000;
+    const beforeCalls = scrollBySpy.mock.calls.length;
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "u", bubbles: true }));
+    expect(scrollBySpy.mock.calls.length).toBe(beforeCalls + 1);
+    expect(viewport.scrollTop).toBeLessThan(1000);
   } finally {
     dispose();
     window.removeEventListener("keydown", onHostToggle);

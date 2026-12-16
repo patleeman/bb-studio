@@ -879,15 +879,24 @@ function scrollPane(pane: VimPane, amount: number | "top" | "bottom" | "half-up"
     // Disengage BB's ScrollPositionKeeper sticky-bottom while an agent is streaming and register an active input session.
     scroller.dispatchEvent(new WheelEvent("wheel", { deltaY: scrollingUp ? -120 : 120, bubbles: true }));
   }
+  const beforeTop = scroller.scrollTop;
   if (amount === "top") {
     scroller.scrollTo({ top: 0, behavior: "auto" });
+    if (scroller.scrollTop === beforeTop && beforeTop > 0) scroller.scrollTop = 0;
   } else if (amount === "bottom") {
     scroller.scrollTo({ top: scroller.scrollHeight, behavior: "auto" });
-  } else if (amount === "half-up" || amount === "half-down") {
-    const half = Math.max(240, Math.round((scroller.clientHeight || 840) * 0.55));
-    scroller.scrollBy({ top: amount === "half-down" ? half : -half, behavior: "auto" });
+    if (scroller.scrollTop === beforeTop && scroller.scrollHeight > scroller.clientHeight) {
+      scroller.scrollTop = scroller.scrollHeight;
+    }
   } else {
-    scroller.scrollBy({ top: amount, behavior: "auto" });
+    const delta =
+      amount === "half-up" || amount === "half-down"
+        ? (amount === "half-down" ? 1 : -1) * Math.max(240, Math.round((scroller.clientHeight || 840) * 0.55))
+        : amount;
+    scroller.scrollBy({ top: delta, behavior: "auto" });
+    if (scroller.scrollTop === beforeTop && scroller.scrollHeight > scroller.clientHeight) {
+      scroller.scrollTop = Math.max(0, Math.min(scroller.scrollHeight - scroller.clientHeight, beforeTop + delta));
+    }
   }
   return true;
 }
@@ -1057,11 +1066,14 @@ export function installVimMode(): () => void {
       setState({ mode: "insert", inComposer: true, pendingCmd: "" });
       return;
     }
-    // Clicking non-focusable areas (e.g. Chat transcript text while Sidebar is active) updates active pane!
-    if (!isTextField(target) && !target.closest('[data-slot="composer"], [data-promptbox]')) {
+    // Clicking non-focusable areas (e.g. Chat transcript text while Sidebar or Composer is active) updates active pane!
+    if (!isTextField(target) && !target.closest('[data-slot="composer"], [data-promptbox], [data-promptbox-shell]')) {
       const zone = detectFocusZone(target);
       const pane: VimPane = zone === "sidebar" ? "sidebar" : zone === "workbench" ? "workbench" : "chat";
-      if (pane !== state.pane || state.inComposer) {
+      if (document.activeElement instanceof HTMLElement && isTextField(document.activeElement)) {
+        document.activeElement.blur();
+      }
+      if (pane !== state.pane || state.inComposer || state.mode !== "normal") {
         setState({ mode: "normal", pane, inComposer: false, pendingCmd: "" });
       }
     }
@@ -1392,7 +1404,15 @@ export function installVimMode(): () => void {
       }
     }
 
-    if (editable) return;
+    if (editable) {
+      // If Vim is already in Chat Normal browse mode (!inComposer) but focus stayed on the composer
+      // (e.g. after clicking non-focusable transcript text), blur it so u/d/j/k still work!
+      if (!state.inComposer && state.mode === "normal" && isComposerTarget(event.target) && event.target instanceof HTMLElement) {
+        event.target.blur();
+      } else {
+        return;
+      }
+    }
 
     const key = event.key;
 
