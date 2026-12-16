@@ -796,6 +796,21 @@ it("auto-opens Workbench on Ctrl+l, auto-closes when empty on leave, and scrolls
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "u", bubbles: true }));
     expect(scrollBySpy.mock.calls.length).toBe(beforeCalls + 1);
     expect(viewport.scrollTop).toBeLessThan(1000);
+
+    // gg shows pending "g" then jumps straight to top (0); G jumps straight to bottom (scrollHeight)
+    const scrollToSpy = vi.fn();
+    viewport.scrollTo = scrollToSpy;
+    viewport.scrollTop = 900;
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "g", bubbles: true }));
+    expect(getVimState().pendingCmd).toBe("g");
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "g", bubbles: true }));
+    expect(getVimState().pendingCmd).toBe("");
+    expect(scrollToSpy).toHaveBeenLastCalledWith({ top: 0, behavior: "auto" });
+    expect(viewport.scrollTop).toBe(0);
+
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "G", shiftKey: true, bubbles: true }));
+    expect(scrollToSpy).toHaveBeenLastCalledWith({ top: 2400, behavior: "auto" });
+    expect(viewport.scrollTop).toBe(2400);
   } finally {
     dispose();
     window.removeEventListener("keydown", onHostToggle);

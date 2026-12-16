@@ -94,6 +94,24 @@ let getSettingCallback: ((key: StudioSettingKey) => boolean | undefined) | null 
 // --- Window control prefix (Ctrl+w) (#4) ---
 let pendingWindowCmd = false;
 let pendingWindowAt = 0;
+let pendingG = false;
+let pendingGTimer: ReturnType<typeof setTimeout> | null = null;
+
+function setPendingG(active: boolean): void {
+  pendingG = active;
+  if (pendingGTimer) {
+    clearTimeout(pendingGTimer);
+    pendingGTimer = null;
+  }
+  if (active) {
+    pendingGTimer = setTimeout(() => {
+      pendingG = false;
+      pendingGTimer = null;
+      syncPendingDisplay();
+    }, 1000);
+  }
+  syncPendingDisplay();
+}
 
 // --- Jump list (Ctrl+o / Ctrl+i / Ctrl+^ / :b#) & Thread marks (m<a-z> / '<a-z>) (#1) ---
 const MARKS_STORAGE_KEY = "bb-studio:vim-thread-marks";
@@ -275,7 +293,9 @@ function syncPendingDisplay(): void {
       ? "m"
       : pendingMarkJump
         ? "'"
-        : "";
+        : pendingG
+          ? "g"
+          : "";
   const editorPending = state.inComposer ? getEditorVimPendingDisplay() : "";
   const next = globalPending || editorPending;
   if (next !== state.pendingCmd) setState({ pendingCmd: next });
@@ -891,6 +911,12 @@ function scrollPane(pane: VimPane, amount: number | "top" | "bottom" | "half-up"
     if (scroller.scrollTop === beforeTop && scroller.scrollHeight > scroller.clientHeight) {
       scroller.scrollTop = scroller.scrollHeight;
     }
+    if (pane === "chat" && typeof document !== "undefined") {
+      const toBottomBtn = document.querySelector<HTMLElement>('[data-scroll-overlay] button[aria-label*="bottom" i]');
+      if (toBottomBtn && toBottomBtn.offsetParent !== null) {
+        toBottomBtn.click();
+      }
+    }
   } else {
     const delta =
       amount === "half-up" || amount === "half-down"
@@ -1016,13 +1042,12 @@ export function installVimMode(): () => void {
     statusMessage: null,
   });
 
-  let lastGAt = 0;
-
   const clearAllPending = () => {
     resetEditorVimPending();
     pendingWindowCmd = false;
     pendingMarkSet = false;
     pendingMarkJump = false;
+    setPendingG(false);
   };
 
   const onFocusIn = (event: FocusEvent) => {
@@ -1513,37 +1538,35 @@ export function installVimMode(): () => void {
       return;
     }
     if (key === "G") {
+      setPendingG(false);
       if (state.pane === "sidebar") {
         const items = visibleSidebarItems();
         const last = items[items.length - 1];
         if (last) { last.focus(); last.scrollIntoView?.({ block: "nearest" }); event.preventDefault(); }
         return;
       }
-      if (state.pane === "chat") {
-        const rows = timelineRows();
-        if (rows.length) highlightRow(rows[rows.length - 1] ?? null);
-      }
+      if (state.pane === "chat") highlightRow(null);
       if (scrollPane(state.pane, "bottom")) event.preventDefault();
       return;
     }
     if (key === "g" && !event.shiftKey) {
-      const now = Date.now();
-      if (now - lastGAt < 500) {
-        lastGAt = 0;
+      event.preventDefault();
+      if (pendingG) {
+        setPendingG(false);
         if (state.pane === "sidebar") {
           const first = visibleSidebarItems()[0];
-          if (first) { first.focus(); first.scrollIntoView?.({ block: "nearest" }); event.preventDefault(); }
+          if (first) { first.focus(); first.scrollIntoView?.({ block: "nearest" }); }
           return;
         }
-        if (state.pane === "chat") {
-          const rows = timelineRows();
-          if (rows.length) highlightRow(rows[0] ?? null);
-        }
-        if (scrollPane(state.pane, "top")) event.preventDefault();
+        if (state.pane === "chat") highlightRow(null);
+        scrollPane(state.pane, "top");
       } else {
-        lastGAt = now;
+        setPendingG(true);
       }
       return;
+    }
+    if (pendingG && key !== "?") {
+      setPendingG(false);
     }
 
     // Transcript message actions (Chat Normal mode): q quote, e react, y yank, o expand/open
@@ -1594,8 +1617,8 @@ export function installVimMode(): () => void {
     }
     if (key === "?") {
       event.preventDefault();
-      if (Date.now() - lastGAt < 500) {
-        lastGAt = 0;
+      if (pendingG) {
+        setPendingG(false);
         toggleShortcutsModal();
         return;
       }
