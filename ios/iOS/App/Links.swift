@@ -40,7 +40,7 @@ struct LinkRef: Hashable {
 
     var link: String {
         guard let id else { return "bb://\(kind.rawValue)" }
-        return "bb://\(kind.rawValue)/" + (id.addingPercentEncoding(withAllowedCharacters: .alphanumerics.union(CharacterSet(charactersIn: "-._~"))) ?? id)
+        return "bb://\(kind.rawValue)/" + id.urlQueryValueEncoded
     }
 }
 

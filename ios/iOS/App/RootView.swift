@@ -86,21 +86,7 @@ private struct RootNotice: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-        .overlay(alignment: .bottom) {
-            if let notice = model.notice {
-                Text(notice)
-                    .font(.subheadline.weight(.medium))
-                    .multilineTextAlignment(.center)
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .background(.regularMaterial, in: .capsule)
-                    .padding(.horizontal)
-                    .padding(.bottom, 64)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-                    .allowsHitTesting(false)
-            }
-        }
-        .animation(.snappy, value: model.notice)
+        .noticeOverlay(model.notice, bottomPadding: 64, allowsHitTesting: false)
         .alert("Notification unavailable", isPresented: Binding(
             get: { model.notificationError != nil },
             set: { if !$0 { model.notificationError = nil } }

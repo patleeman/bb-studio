@@ -515,7 +515,6 @@ final class ThreadModel: ObservableObject {
             let fresh = try await thread
             loaded = true
             if showsCache { showsCache = false }
-            ChatPerf.serverRowsLanded(rows: rows.count)
             unreadFrom = Self.firstUnread(in: page.rows, thread: fresh)
             self.thread = fresh
             error = nil
@@ -559,17 +558,6 @@ final class ThreadModel: ObservableObject {
             }
             if run == refreshRun { refreshTask = nil }
         }
-    }
-
-    /// The server's first page alone, dropping the rows shown: a hand-off
-    /// restarted the thread's timeline at the move, so nothing shown before
-    /// it continues (the chat's earlier exchanges show in its divider).
-    func reloadFromStart() async {
-        rows = []
-        hasOlder = false
-        timelineTag = nil
-        windowStart = nil
-        await load()
     }
 
     /// Refetches everything the next turn could have touched.

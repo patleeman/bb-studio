@@ -132,22 +132,12 @@ struct LookRoot: ViewModifier {
     }
 }
 
+extension Look {
+    var stackFill: Color { canvas.mix(with: ink, by: mode == .light ? 0.035 : 0.08) }
+}
+
 extension View {
     func lookRoot(_ store: LookStore = .shared, bot: BotSpace?, theme: LookTheme? = nil) -> some View {
         modifier(LookRoot(store: store, bot: bot, theme: theme))
-    }
-
-    /// Desktop's halo for bare text over a scene: the canvas color in three soft layers.
-    @ViewBuilder func lookHalo(_ look: Look) -> some View {
-        if look.showsScene && look.tokens.halo > 0 {
-            shadow(color: look.canvas.opacity(0.9), radius: 1).shadow(color: look.canvas.opacity(0.9), radius: 1).shadow(color: look.canvas.opacity(0.55), radius: 4)
-        } else {
-            self
-        }
-    }
-
-    /// Liquid Glass tinted by the look's surface color at desktop's glass opacity.
-    func lookGlass(_ look: Look, _ surface: KeyPath<LookTokens.Surfaces, Double> = \.sidebar, in shape: some Shape = .rect(cornerRadius: 24), interactive: Bool = false) -> some View {
-        glassEffect(interactive ? .regular.tint(look.glassTint(surface)).interactive() : .regular.tint(look.glassTint(surface)), in: shape)
     }
 }

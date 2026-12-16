@@ -152,28 +152,22 @@ public struct PagesSnapshot: Codable, Sendable {
 extension BBClient {
     /// Every page, global and in all projects, archived ones left out.
     public func pages() async throws -> [PageMeta] {
-        struct Tree: Decodable { var pages: [PageMeta] }
-        let tree: Tree = try await self.rpc("studio", Studio.Method.pages_tree, [:])
-        return tree.pages.filter { $0.archived != true }
+        let pages: [PageMeta] = try await rpcField("studio", Studio.Method.pages_tree, [:], field: "pages")
+        return pages.filter { $0.archived != true }
     }
 
     public func page(_ id: String) async throws -> PageMeta? {
-        struct Envelope: Decodable { var page: PageMeta? }
-        let envelope: Envelope = try await self.rpc("studio", Studio.Method.pages_get, ["id": .string(id)])
-        return envelope.page
+        try await rpcOptionalField("studio", Studio.Method.pages_get, ["id": .string(id)], field: "page")
     }
 
     public func pageMarkdown(_ id: String) async throws -> String {
-        struct Envelope: Decodable { var markdown: String }
-        let envelope: Envelope = try await self.rpc("studio", Studio.Method.pages_markdown, ["id": .string(id)])
-        return envelope.markdown
+        try await rpcField("studio", Studio.Method.pages_markdown, ["id": .string(id)], field: "markdown")
     }
 
     /// Title and content search.
     public func searchPages(_ query: String) async throws -> [PageMeta] {
-        struct Envelope: Decodable { var pages: [PageMeta] }
-        let envelope: Envelope = try await self.rpc("studio", Studio.Method.pages_search, ["query": .string(String(query.prefix(200)))])
-        return envelope.pages.filter { $0.archived != true }
+        let pages: [PageMeta] = try await rpcField("studio", Studio.Method.pages_search, ["query": .string(String(query.prefix(200)))], field: "pages")
+        return pages.filter { $0.archived != true }
     }
 
     /// Starts an agent thread about the page.
@@ -191,16 +185,12 @@ extension BBClient {
     }
 
     public func pageChats(_ id: String) async throws -> [PageChat] {
-        struct Result: Decodable { var chats: [PageChat] }
-        let result: Result = try await self.rpc("studio", Studio.Method.pages_chats, ["pageId": .string(id)])
-        return result.chats
+        try await rpcField("studio", Studio.Method.pages_chats, ["pageId": .string(id)], field: "chats")
     }
 
     /// The page a thread was started from with "Work with this page".
     public func chatPage(_ threadId: String) async throws -> PageMeta? {
-        struct Result: Decodable { var page: PageMeta? }
-        let result: Result = try await self.rpc("studio", Studio.Method.pages_chatPage, ["threadId": .string(threadId)])
-        return result.page
+        try await rpcOptionalField("studio", Studio.Method.pages_chatPage, ["threadId": .string(threadId)], field: "page")
     }
 
     /// `expectedTitle` guards a rename: Studio refuses it when someone renamed the page meanwhile.
@@ -213,23 +203,24 @@ extension BBClient {
         if let icon { input["icon"] = .string(String(icon.prefix(16))) }
         if let parentId { input["parentId"] = parentId.map(JSONValue.string) ?? .null }
         if let archived { input["archived"] = .bool(archived) }
-        let _: JSONValue = try await self.rpc("studio", Studio.Method.pages_update, .object(input))
+        try await rpcVoid("studio", Studio.Method.pages_update, .object(input))
     }
 
-    /// A new empty page, inside `parentId` when given.
-    public func createPage(projectId: String?, parentId: String?, title: String = "") async throws -> PageMeta {
-        struct Envelope: Decodable { var page: PageMeta }
-        let input: JSONValue = ["projectId": projectId.map(JSONValue.string) ?? .null, "parentId": parentId.map(JSONValue.string) ?? .null,
-                                "title": .string(String(title.prefix(200)))]
-        let envelope: Envelope = try await self.rpc("studio", Studio.Method.pages_create, input)
-        return envelope.page
+    /// A new page, inside `parentId` when given, optionally seeded with `markdown`.
+    public func createPage(projectId: String? = nil, parentId: String? = nil, title: String = "", markdown: String? = nil) async throws -> PageMeta {
+        var input: [String: JSONValue] = [
+            "projectId": projectId.map(JSONValue.string) ?? .null,
+            "parentId": parentId.map(JSONValue.string) ?? .null,
+            "title": .string(String(title.prefix(200))),
+        ]
+        if let markdown { input["markdown"] = .string(String(markdown.prefix(200_000))) }
+        return try await rpcField("studio", Studio.Method.pages_create, .object(input), field: "page")
     }
 
     /// Deletes the page and every page inside it; returns their ids.
+    @discardableResult
     public func removePage(_ id: String) async throws -> [String] {
-        struct Result: Decodable { var deleted: [String] }
-        let result: Result = try await self.rpc("studio", Studio.Method.pages_remove, ["id": .string(id)])
-        return result.deleted
+        try await rpcField("studio", Studio.Method.pages_remove, ["id": .string(id)], field: "deleted")
     }
 
     /// A web link's title, description and image, as the bookmark embed shows it.
@@ -248,16 +239,12 @@ extension BBClient {
 
     /// A Studio item exported as files (`markdown`, `html` or `pdf` for a page).
     public func exportItem(pluginId: String, id: String, format: String) async throws -> [ExportedFile] {
-        struct Result: Decodable { var files: [ExportedFile] }
-        let result: Result = try await self.rpc("studio", Studio.Method.exportItem,
-                                                ["pluginId": .string(pluginId), "id": .string(id), "format": .string(format)])
-        return result.files
+        try await rpcField("studio", Studio.Method.exportItem,
+                           ["pluginId": .string(pluginId), "id": .string(id), "format": .string(format)], field: "files")
     }
 
     public func pageSnapshots(_ id: String) async throws -> [PageSnapshot] {
-        struct Result: Decodable { var snapshots: [PageSnapshot] }
-        let result: Result = try await self.rpc("studio", Studio.Method.pages_snapshots, ["id": .string(id)])
-        return result.snapshots
+        try await rpcField("studio", Studio.Method.pages_snapshots, ["id": .string(id)], field: "snapshots")
     }
 
     public func snapshotPage(_ id: String, label: String?) async throws {
@@ -265,24 +252,20 @@ extension BBClient {
         if let label = label?.trimmingCharacters(in: .whitespacesAndNewlines), !label.isEmpty {
             input["label"] = .string(String(label.prefix(120)))
         }
-        let _: JSONValue = try await self.rpc("studio", Studio.Method.pages_snapshot, .object(input))
+        try await rpcVoid("studio", Studio.Method.pages_snapshot, .object(input))
     }
 
     public func restorePage(snapshotId: String) async throws {
-        let _: JSONValue = try await self.rpc("studio", Studio.Method.pages_restore, ["snapshotId": .string(snapshotId)])
+        try await rpcVoid("studio", Studio.Method.pages_restore, ["snapshotId": .string(snapshotId)])
     }
 
     /// Every comment thread, resolved ones included.
     public func pageComments(_ id: String) async throws -> [PageCommentThread] {
-        struct Result: Decodable { var threads: [PageCommentThread] }
-        let result: Result = try await self.rpc("studio", Studio.Method.pages_comments, ["id": .string(id), "includeResolved": .bool(true)])
-        return result.threads
+        try await rpcField("studio", Studio.Method.pages_comments, ["id": .string(id), "includeResolved": .bool(true)], field: "threads")
     }
 
     public func pageCommentBlocks(_ id: String) async throws -> [PageTextBlock] {
-        struct Result: Decodable { var blocks: [PageTextBlock] }
-        let result: Result = try await self.rpc("studio", Studio.Method.pages_commentBlocks, ["id": .string(id)])
-        return result.blocks
+        try await rpcField("studio", Studio.Method.pages_commentBlocks, ["id": .string(id)], field: "blocks")
     }
 
     /// Starts a page comment thread as you.
@@ -290,15 +273,15 @@ extension BBClient {
     public func commentOnPage(_ id: String, block: String, quote: String? = nil, text: String) async throws {
         var input: [String: JSONValue] = ["id": .string(id), "block": .string(block), "text": .string(String(text.prefix(8000)))]
         if let quote, !quote.isEmpty { input["quote"] = .string(String(quote.prefix(500))) }
-        let _: JSONValue = try await self.rpc("studio", Studio.Method.pages_commentCreate, .object(input))
+        try await rpcVoid("studio", Studio.Method.pages_commentCreate, .object(input))
     }
 
     public func replyToPageComment(_ id: String, thread: String, text: String) async throws {
-        let _: JSONValue = try await self.rpc("studio", Studio.Method.pages_commentReply, ["id": .string(id), "thread": .string(thread), "text": .string(String(text.prefix(8000)))])
+        try await rpcVoid("studio", Studio.Method.pages_commentReply, ["id": .string(id), "thread": .string(thread), "text": .string(String(text.prefix(8000)))])
     }
 
     public func resolvePageComment(_ id: String, thread: String, resolved: Bool) async throws {
-        let _: JSONValue = try await self.rpc("studio", Studio.Method.pages_commentResolve, ["id": .string(id), "thread": .string(thread), "resolved": .bool(resolved)])
+        try await rpcVoid("studio", Studio.Method.pages_commentResolve, ["id": .string(id), "thread": .string(thread), "resolved": .bool(resolved)])
     }
 
     /// The ids of plugins installed and running on the server.

@@ -16,30 +16,6 @@
     {
       "file": "ios/Shared/Artifacts.swift",
       "plugin": "studio",
-      "method": "artifacts.update",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/Artifacts.swift",
-      "plugin": "studio",
-      "method": "artifacts.move",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/Artifacts.swift",
-      "plugin": "studio",
-      "method": "artifacts.delete",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/Artifacts.swift",
-      "plugin": "studio",
-      "method": "artifacts.saveAsPage",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/Artifacts.swift",
-      "plugin": "studio",
       "method": "artifacts.threadArtifacts",
       "coverage": "generated method"
     },
@@ -65,12 +41,6 @@
       "file": "ios/Shared/Automations.swift",
       "plugin": "automations",
       "method": "automations_runs",
-      "coverage": "external host plugin; contract maintained outside this repository"
-    },
-    {
-      "file": "ios/Shared/Automations.swift",
-      "plugin": "automations",
-      "method": "automations_run",
       "coverage": "external host plugin; contract maintained outside this repository"
     },
     {
@@ -154,56 +124,8 @@
     {
       "file": "ios/Shared/BBClient+Notes.swift",
       "plugin": "studio",
-      "method": "notes.forThread",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/BBClient+Notes.swift",
-      "plugin": "studio",
       "method": "notes.send",
       "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/BBClient+Notes.swift",
-      "plugin": "studio",
-      "method": "notes.keep",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/BBClient+Notes.swift",
-      "plugin": "studio",
-      "method": "notes.discard",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/BBClient+PageEditing.swift",
-      "plugin": "studio",
-      "method": "pages.editableMarkdown",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/BBClient+PageEditing.swift",
-      "plugin": "studio",
-      "method": "pages.editDocument",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/BBClient+PageEditing.swift",
-      "plugin": "studio",
-      "method": "pages.requests",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/BBClient+Push.swift",
-      "plugin": "push-notifications",
-      "method": "pushSubscriptions.add",
-      "coverage": "external host plugin; contract maintained outside this repository"
-    },
-    {
-      "file": "ios/Shared/BBClient+Push.swift",
-      "plugin": "push-notifications",
-      "method": "pushSubscriptions.remove",
-      "coverage": "external host plugin; contract maintained outside this repository"
     },
     {
       "file": "ios/Shared/BBClient+Push.swift",
@@ -226,31 +148,13 @@
     {
       "file": "ios/Shared/BBClient.swift",
       "plugin": "studio",
-      "method": "recordings.segment_put",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/BBClient.swift",
-      "plugin": "studio",
       "method": "recordings.recording_state",
       "coverage": "generated method"
     },
     {
       "file": "ios/Shared/BBClient.swift",
       "plugin": "studio",
-      "method": "recordings.recording_heartbeat",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/BBClient.swift",
-      "plugin": "studio",
       "method": "recordings.recording_get",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/BBClient.swift",
-      "plugin": "studio",
-      "method": "recordings.recordings_list",
       "coverage": "generated method"
     },
     {
@@ -275,18 +179,6 @@
       "file": "ios/Shared/Bot.swift",
       "plugin": "studio",
       "method": "bot_set",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/Bot.swift",
-      "plugin": "studio",
-      "method": "bot_profile_changes",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/Bot.swift",
-      "plugin": "studio",
-      "method": "bot_profile_revert",
       "coverage": "generated method"
     },
     {
@@ -322,12 +214,6 @@
     {
       "file": "ios/Shared/Bot.swift",
       "plugin": "studio",
-      "method": "bot_side_thread_open",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/Bot.swift",
-      "plugin": "studio",
       "method": "bot_checkin_preset",
       "coverage": "generated method"
     },
@@ -347,30 +233,6 @@
       "file": "ios/Shared/Bot.swift",
       "plugin": "studio",
       "method": "bot_attention",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/Bot.swift",
-      "plugin": "studio",
-      "method": "bot_cache_state",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/Bot.swift",
-      "plugin": "studio",
-      "method": "bot_runners",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/Bot.swift",
-      "plugin": "studio",
-      "method": "paused",
-      "coverage": "dynamic dispatch; runtime validation required"
-    },
-    {
-      "file": "ios/Shared/Bot.swift",
-      "plugin": "studio",
-      "method": "bot_runner_run_now",
       "coverage": "generated method"
     },
     {
@@ -408,18 +270,6 @@
       "plugin": "studio",
       "method": "method",
       "coverage": "dynamic dispatch; runtime validation required"
-    },
-    {
-      "file": "ios/Shared/BotAutomations.swift",
-      "plugin": "studio",
-      "method": "bot_automation_delete",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/BotAutomations.swift",
-      "plugin": "studio",
-      "method": "bot_automation_runs",
-      "coverage": "generated method"
     },
     {
       "file": "ios/Shared/BotConversations.swift",
@@ -500,24 +350,6 @@
       "coverage": "generated method"
     },
     {
-      "file": "ios/Shared/BotSpaces.swift",
-      "plugin": "studio",
-      "method": "thread_assign_bot",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/BotSpaces.swift",
-      "plugin": "studio",
-      "method": "thread_reparent",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/BotThreads.swift",
-      "plugin": "studio",
-      "method": "bot_chain",
-      "coverage": "generated method"
-    },
-    {
       "file": "ios/Shared/BotWorkers.swift",
       "plugin": "studio",
       "method": "bot_thread_info",
@@ -533,12 +365,6 @@
       "file": "ios/Shared/DatasetReview.swift",
       "plugin": "studio",
       "method": "datasetReview.get",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/DatasetReview.swift",
-      "plugin": "studio",
-      "method": "datasetReview.list",
       "coverage": "generated method"
     },
     {
@@ -568,30 +394,6 @@
     {
       "file": "ios/Shared/Designs.swift",
       "plugin": "studio",
-      "method": "designs.renameDesign",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/Designs.swift",
-      "plugin": "studio",
-      "method": "designs.resolveComment",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/Designs.swift",
-      "plugin": "studio",
-      "method": "designs.addComment",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/Designs.swift",
-      "plugin": "studio",
-      "method": "designs.replyComment",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/Designs.swift",
-      "plugin": "studio",
       "method": "designs.screenVersions",
       "coverage": "generated method"
     },
@@ -605,24 +407,6 @@
       "file": "ios/Shared/Designs.swift",
       "plugin": "studio",
       "method": "designs.editText",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/Designs.swift",
-      "plugin": "studio",
-      "method": "designs.deleteDesign",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/Designs.swift",
-      "plugin": "studio",
-      "method": "designs.deleteComment",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/Designs.swift",
-      "plugin": "studio",
-      "method": "designs.sendComment",
       "coverage": "generated method"
     },
     {
@@ -641,18 +425,6 @@
       "file": "ios/Shared/Drawings.swift",
       "plugin": "studio",
       "method": "drawings.getDrawingUpdatedAt",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/Drawings.swift",
-      "plugin": "studio",
-      "method": "drawings.renameDrawing",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/Drawings.swift",
-      "plugin": "studio",
-      "method": "drawings.deleteDrawing",
       "coverage": "generated method"
     },
     {
@@ -694,121 +466,13 @@
     {
       "file": "ios/Shared/Pages.swift",
       "plugin": "studio",
-      "method": "pages.tree",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/Pages.swift",
-      "plugin": "studio",
-      "method": "pages.get",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/Pages.swift",
-      "plugin": "studio",
-      "method": "pages.markdown",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/Pages.swift",
-      "plugin": "studio",
-      "method": "pages.search",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/Pages.swift",
-      "plugin": "studio",
       "method": "pages.work",
       "coverage": "generated method"
     },
     {
       "file": "ios/Shared/Pages.swift",
       "plugin": "studio",
-      "method": "pages.chats",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/Pages.swift",
-      "plugin": "studio",
-      "method": "pages.chatPage",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/Pages.swift",
-      "plugin": "studio",
-      "method": "pages.update",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/Pages.swift",
-      "plugin": "studio",
-      "method": "pages.create",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/Pages.swift",
-      "plugin": "studio",
-      "method": "pages.remove",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/Pages.swift",
-      "plugin": "studio",
       "method": "pages.linkPreview",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/Pages.swift",
-      "plugin": "studio",
-      "method": "exportItem",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/Pages.swift",
-      "plugin": "studio",
-      "method": "pages.snapshots",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/Pages.swift",
-      "plugin": "studio",
-      "method": "pages.snapshot",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/Pages.swift",
-      "plugin": "studio",
-      "method": "pages.restore",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/Pages.swift",
-      "plugin": "studio",
-      "method": "pages.comments",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/Pages.swift",
-      "plugin": "studio",
-      "method": "pages.commentBlocks",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/Pages.swift",
-      "plugin": "studio",
-      "method": "pages.commentCreate",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/Pages.swift",
-      "plugin": "studio",
-      "method": "pages.commentReply",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/Pages.swift",
-      "plugin": "studio",
-      "method": "pages.commentResolve",
       "coverage": "generated method"
     },
     {
@@ -880,42 +544,6 @@
     {
       "file": "ios/Shared/Studio.swift",
       "plugin": "studio",
-      "method": "createTag",
-      "coverage": "literal method checked against contract"
-    },
-    {
-      "file": "ios/Shared/Studio.swift",
-      "plugin": "studio",
-      "method": "renameTag",
-      "coverage": "literal method checked against contract"
-    },
-    {
-      "file": "ios/Shared/Studio.swift",
-      "plugin": "studio",
-      "method": "deleteTag",
-      "coverage": "literal method checked against contract"
-    },
-    {
-      "file": "ios/Shared/Studio.swift",
-      "plugin": "studio",
-      "method": "starred",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/Studio.swift",
-      "plugin": "studio",
-      "method": "starItems",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/Studio.swift",
-      "plugin": "studio",
-      "method": "tagItems",
-      "coverage": "literal method checked against contract"
-    },
-    {
-      "file": "ios/Shared/Studio.swift",
-      "plugin": "studio",
       "method": "archive",
       "coverage": "literal method checked against contract"
     },
@@ -944,36 +572,6 @@
       "coverage": "literal method checked against contract"
     },
     {
-      "file": "ios/Shared/Studio.swift",
-      "plugin": "studio",
-      "method": "recordings.recording_rename",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/Studio.swift",
-      "plugin": "studio",
-      "method": "recordings.recording_retry",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/Studio.swift",
-      "plugin": "studio",
-      "method": "recordings.recording_delete",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/Studio.swift",
-      "plugin": "studio",
-      "method": "pages.remove",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/Studio.swift",
-      "plugin": "studio",
-      "method": "pages.create",
-      "coverage": "generated method"
-    },
-    {
       "file": "ios/Shared/Workbench.swift",
       "plugin": "studio",
       "method": "threadWorkbenchGet",
@@ -983,12 +581,6 @@
       "file": "ios/Shared/Workbench.swift",
       "plugin": "studio",
       "method": "threadWorkbenchMutate",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/Workbench.swift",
-      "plugin": "studio",
-      "method": "threadWorkbenchShown",
       "coverage": "generated method"
     },
     {
@@ -1036,30 +628,6 @@
     {
       "file": "ios/iOS/Bot/MemoryClient.swift",
       "plugin": "studio",
-      "method": "bot_skills",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/iOS/Bot/MemoryClient.swift",
-      "plugin": "studio",
-      "method": "bot_skill_write",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/iOS/Bot/MemoryClient.swift",
-      "plugin": "studio",
-      "method": "bot_skill_history",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/iOS/Bot/MemoryClient.swift",
-      "plugin": "studio",
-      "method": "bot_skill_revert",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/iOS/Bot/MemoryClient.swift",
-      "plugin": "studio",
       "method": "bot_learning",
       "coverage": "generated method"
     },
@@ -1067,12 +635,6 @@
       "file": "ios/iOS/Bot/MemoryClient.swift",
       "plugin": "studio",
       "method": "bot_learning_set",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/iOS/Bot/MemoryClient.swift",
-      "plugin": "studio",
-      "method": "bot_learning_review",
       "coverage": "generated method"
     },
     {
@@ -1182,24 +744,6 @@
       "plugin": "studio",
       "method": "councils.delete",
       "coverage": "literal method checked against contract"
-    },
-    {
-      "file": "ios/iOS/Home/BotControls.swift",
-      "plugin": "studio",
-      "method": "method",
-      "coverage": "dynamic dispatch; runtime validation required"
-    },
-    {
-      "file": "ios/iOS/Home/BotControls.swift",
-      "plugin": "studio",
-      "method": "bot_make_main",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/iOS/Home/BotControls.swift",
-      "plugin": "studio",
-      "method": "bot_new_main",
-      "coverage": "generated method"
     },
     {
       "file": "ios/iOS/Home/BotThemePicker.swift",

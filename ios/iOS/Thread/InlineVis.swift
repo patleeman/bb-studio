@@ -1,5 +1,4 @@
 import SwiftUI
-import WebKit
 
 extension EnvironmentValues {
     /// The thread whose messages are on screen, for directives that load the thread's files.
@@ -130,7 +129,7 @@ struct InlineVisCard: View {
                     ScrollView { markdown }
                 }
             } else if let url = app.client.inlineVisURL(threadId: threadId, file: preview.file, source: preview.source) {
-                SandboxedWebView(url: url)
+                WebView(url: url, sandboxed: true)
             }
         } else {
             ProgressView("Loading visualization…").font(.caption).frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -178,7 +177,7 @@ private struct InlineVisSheet: View {
                             .frame(maxWidth: .infinity)
                     }
                 } else if let url = app.client.inlineVisURL(threadId: threadId, file: preview.file, source: preview.source) {
-                    SandboxedWebView(url: url).ignoresSafeArea(edges: .bottom)
+                    WebView(url: url, sandboxed: true).ignoresSafeArea(edges: .bottom)
                 }
             }
             .navigationTitle(URL(fileURLWithPath: preview.file).lastPathComponent)
@@ -190,40 +189,11 @@ private struct InlineVisSheet: View {
     }
 }
 
-/// An agent-written page. BB serves it with a `sandbox allow-scripts` CSP, so
-/// its scripts run in an opaque origin; the web view also keeps its own,
-/// throwaway data store, apart from the app's BB web session.
-struct SandboxedWebView: UIViewRepresentable {
-    let url: URL
-
-    func makeUIView(context: Context) -> WKWebView {
-        let configuration = WKWebViewConfiguration()
-        configuration.websiteDataStore = .nonPersistent()
-        configuration.allowsInlineMediaPlayback = true
-        let view = WKWebView(frame: .zero, configuration: configuration)
-        view.isOpaque = false
-        view.backgroundColor = .clear
-        view.load(URLRequest(url: url))
-        context.coordinator.loaded = url
-        return view
-    }
-
-    func updateUIView(_ view: WKWebView, context: Context) {
-        guard context.coordinator.loaded != url else { return }
-        context.coordinator.loaded = url
-        view.load(URLRequest(url: url))
-    }
-
-    func makeCoordinator() -> WebView.Coordinator { WebView.Coordinator() }
-}
-
 extension BBClient {
     /// Where BB serves a thread's file raw: its workspace or its thread storage.
     func inlineVisURL(threadId: String, file: String, source: String) -> URL? {
-        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-_.!~*'()"))
-        let encode = { (part: String) in part.addingPercentEncoding(withAllowedCharacters: allowed) ?? part }
         let root = source == "thread-storage" ? "thread-storage/files" : "worktree/files"
-        let path = file.split(separator: "/", omittingEmptySubsequences: false).map { encode(String($0)) }.joined(separator: "/")
-        return URL(string: "/api/v1/threads/\(encode(threadId))/\(root)/\(path)", relativeTo: baseURL)?.absoluteURL
+        let path = file.split(separator: "/", omittingEmptySubsequences: false).map { String($0).urlPathSegmentEncoded }.joined(separator: "/")
+        return URL(string: "/api/v1/threads/\(threadId.urlPathSegmentEncoded)/\(root)/\(path)", relativeTo: baseURL)?.absoluteURL
     }
 }

@@ -523,7 +523,7 @@ extension BBClient {
 
     /// Moves a thread to a Bot, or detaches it back to Threads when `botId` is nil.
     public func assignThreadBot(threadId: String, botId: String?) async throws {
-        let _: JSONValue = try await rpc(
+        try await rpcVoid(
             "studio",
             Studio.Method.thread_assign_bot,
             .object([
@@ -535,7 +535,7 @@ extension BBClient {
 
     /// Nests a thread under another thread, or promotes it to top-level when `parentThreadId` is nil.
     public func reparentThread(threadId: String, parentThreadId: String?) async throws {
-        let _: JSONValue = try await rpc(
+        try await rpcVoid(
             "studio",
             Studio.Method.thread_reparent,
             .object([

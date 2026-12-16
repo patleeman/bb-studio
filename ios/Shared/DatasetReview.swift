@@ -493,15 +493,6 @@ extension BBClient {
         return result.review
     }
 
-    public func datasetReviews(limit: Int? = nil) async throws -> [DatasetReviewSummary] {
-        struct Result: Decodable {
-            var reviews: [DatasetReviewSummary]
-        }
-        let input: JSONValue = .object(omittingNil: ["limit": limit.map { .from($0) }])
-        let result: Result = try await self.rpc("studio", Studio.Method.datasetReview_list, input)
-        return result.reviews
-    }
-
     public func saveDatasetReviewVerdict(
         reviewId: String,
         rowId: String,

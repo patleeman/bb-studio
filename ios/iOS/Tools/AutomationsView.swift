@@ -79,9 +79,8 @@ struct AutomationsView: View {
                     < ($1.automation.enabled ? 0 : 1, $1.automation.name.localizedLowercase)
             }
             error = nil
-        } catch where BBClient.isCancellation(error) {
         } catch {
-            self.error = BBClient.describe(error, plugin: Self.plugin, server: app.client.baseURL)
+            if let message = BBClient.userFacingError(error, server: app.client.baseURL, plugin: Self.plugin) { self.error = message }
         }
         loaded = true
     }
@@ -299,9 +298,8 @@ struct AutomationView: View {
             runs = more ? runs + page.runs : page.runs
             nextCursor = page.next
             error = nil
-        } catch where BBClient.isCancellation(error) {
         } catch {
-            self.error = BBClient.describe(error, server: app.client.baseURL)
+            if let message = BBClient.userFacingError(error, server: app.client.baseURL) { self.error = message }
         }
         loaded = true
     }

@@ -99,22 +99,6 @@ extension BBClient {
         return info
     }
 
-    /// Edits the Bot made to its own profile, and your reverts of them, newest first. Empty from an older Studio.
-    public func botProfileChanges(botId: String? = nil) async throws -> [BotProfileChange] {
-        struct Output: Decodable { var changes: [BotProfileChange] }
-        let output: Output = try await rpc("studio", Studio.Method.bot_profile_changes, Self.scoped(botId))
-        return output.changes
-    }
-
-    /// Restores what one of the Bot's own edits replaced.
-    @discardableResult
-    public func revertBotProfileChange(_ id: Int, botId: String? = nil) async throws -> BotInfo? {
-        let output: BotWire = try await rpc("studio", Studio.Method.bot_profile_revert, Self.scoped(botId, ["changeId": .number(Double(id))]))
-        let info = output.info
-        remember(info)
-        return info
-    }
-
     public var cachedBotThreadId: String? {
         AppGroup.defaults.string(forKey: ServerScope.key("botThreadId", serverURL: baseURL))
     }
@@ -181,13 +165,6 @@ extension BBClient {
         }
     }
 
-    /// A reply's side thread, forked from the chat at that reply on first open (`bot_side_thread_open`).
-    public func openBotSideThread(threadId: String, messageId: String) async throws -> String {
-        struct Output: Decodable { var threadId: String }
-        let output: Output = try await rpc("studio", Studio.Method.bot_side_thread_open, ["threadId": .string(threadId), "messageId": .string(messageId)])
-        return output.threadId
-    }
-
     /// Sets the Bot's check-ins to a preset (`bot_checkin_preset`): one schedule and one line on its Memory page.
     @discardableResult
     public func setBotCheckinPreset(_ preset: BotCheckinPreset, botId: String? = nil) async throws -> BotInfo? {
@@ -225,32 +202,20 @@ extension BBClient {
         }
     }
 
-    /// A Bot chat's prompt cache (`bot_cache_state`); nil on a Studio without it.
-    public func botCacheState(threadId: String) async throws -> BotCacheState? {
-        do {
-            let state: BotCacheState = try await rpc("studio", Studio.Method.bot_cache_state, Self.scoped(nil, ["threadId": .string(threadId)]))
-            return state
-        } catch where Self.isMissingRPC(error) {
-            return nil
-        }
-    }
-
     /// The bot's runners (`bot_runners`): scheduled jobs that report back to it.
     public func botRunners(botId: String? = nil) async throws -> [BotRunner] {
-        struct Output: Decodable { var runners: [BotRunner]? }
-        let output: Output = try await rpc("studio", Studio.Method.bot_runners, Self.scoped(botId))
-        return output.runners ?? []
+        try await rpcOptionalField("studio", Studio.Method.bot_runners, Self.scoped(botId), field: "runners") ?? []
     }
 
     /// Pauses or resumes a runner.
     public func setRunnerPaused(_ id: String, paused: Bool, botId: String? = nil) async throws {
-        let _: JSONValue = try await rpc("studio", paused ? Studio.Method.bot_runner_pause : Studio.Method.bot_runner_resume,
-                                         Self.scoped(botId, ["id": .string(id)]))
+        try await rpcVoid("studio", paused ? Studio.Method.bot_runner_pause : Studio.Method.bot_runner_resume,
+                          Self.scoped(botId, ["id": .string(id)]))
     }
 
     /// Runs a runner now, off its schedule.
     public func runRunnerNow(_ id: String, botId: String? = nil) async throws {
-        let _: JSONValue = try await rpc("studio", Studio.Method.bot_runner_run_now, Self.scoped(botId, ["id": .string(id)]))
+        try await rpcVoid("studio", Studio.Method.bot_runner_run_now, Self.scoped(botId, ["id": .string(id)]))
     }
 }
 
@@ -425,48 +390,6 @@ extension BotInfo {
     }
 }
 
-/// An edit a Bot made to its own profile (`bot_profile_changes`), or your revert of one.
-public struct BotProfileChange: Decodable, Hashable, Sendable, Identifiable {
-    public var id: Int
-    public var field: String
-    public var oldValue: String?
-    public var newValue: String?
-    public var oldImageUrl: String?
-    public var newImageUrl: String?
-    public var actorName: String?
-    public var at: Double
-    /// The change this one undid; set on your reverts.
-    public var reverts: Int?
-    /// When you reverted this one.
-    public var revertedAt: Double?
-
-    public var canRevert: Bool { reverts == nil && revertedAt == nil }
-
-    /// "Changed by Dot", or "You reverted".
-    public var byLine: String { reverts != nil ? "You reverted" : "Changed by \(actorName ?? "an agent")" }
-
-    public var fieldLabel: String {
-        switch field {
-        case "role": "description"
-        case "avatar": "emoji"
-        case "avatarImage": "avatar"
-        default: field
-        }
-    }
-
-    /// One side of the diff, in words.
-    public func describe(_ value: String?) -> String {
-        switch field {
-        case "avatarImage": value?.isEmpty == false ? "an image" : "drawn"
-        case "shape": value ?? "emoji"
-        default: value?.isEmpty == false ? value! : "empty"
-        }
-    }
-
-    /// "name: Bot → Dot".
-    public var summary: String { "\(fieldLabel): \(describe(oldValue)) → \(describe(newValue))" }
-}
-
 /// One of a bot's runners: a scheduled job that reports back to it.
 public struct BotRunner: Decodable, Hashable, Sendable, Identifiable {
     public struct Schedule: Decodable, Hashable, Sendable { public var cadence: String?; public var time: String?; public var cron: String? }
@@ -603,32 +526,6 @@ public struct ThreadLead: Hashable, Sendable, Codable {
         ("hourly", "Hourly"), ("every2hours", "Every 2 hours"), ("every6hours", "Every 6 hours"),
         ("daily", "Daily"), ("weekdays", "Weekdays"), ("weekly", "Weekly"), ("custom", "Custom"),
     ]
-}
-
-/// A Bot chat's prompt cache (`bot_cache_state`, src/bot-cache.ts in Studio):
-/// warm while Studio keeps it so, cold once it expired, or not warmed.
-public struct BotCacheState: Decodable, Hashable, Sendable {
-    public struct Warming: Decodable, Hashable, Sendable {
-        public var active: Bool
-        public var reason: String?
-    }
-    public var botId: String?
-    /// "warm", "cold" or "off".
-    public var state: String
-    public var label: String
-    /// Milliseconds since 1970.
-    public var warmUntil: Double?
-    public var warming: Warming
-
-    /// "Warm · 42m" counted down to `now`, "Cold" or "Warming off"; nil when it isn't a Bot's chat.
-    public func line(now: Date = .now) -> String? {
-        guard botId != nil, !label.isEmpty else { return nil }
-        if state == "warm", let warmUntil {
-            let left = warmUntil / 1000 - now.timeIntervalSince1970
-            return left > 0 ? "Warm · \(max(1, Int((left / 60).rounded(.up))))m" : "Cold"
-        }
-        return label
-    }
 }
 
 /// The forks made at a message: the newest, and how many.

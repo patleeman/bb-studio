@@ -32,6 +32,12 @@ public final class BBRealtime {
         self.client = client
     }
 
+    deinit {
+        reconnectTask?.cancel()
+        pingTimer?.invalidate()
+        task?.cancel(with: .goingAway, reason: nil)
+    }
+
     public func start() {
         guard !running else { return }
         running = true
@@ -148,9 +154,11 @@ public final class BBRealtime {
     }
 
     private func scheduleReconnect() {
+        task?.cancel(with: .abnormalClosure, reason: nil)
         task = nil
         dropped = true
         pingTimer?.invalidate()
+        pingTimer = nil
         guard running else { return }
         // A socket that connects and drops at once keeps backing off; only one
         // that stayed up a while starts over from a short wait.

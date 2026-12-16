@@ -391,11 +391,10 @@ struct ComposerSettingsLabel: View {
     }
 }
 
-final class PastingTextView: UITextView {
+final class PastingTextView: DictationTextView {
     var onPasteImages: (([UIImage]) -> Void)?
     /// Shift+Tab, taken before the system's focus moves on it (`pressesBegan`).
     var onShiftTab: (() -> Void)?
-    var onDictation: ((DictationState.Event) -> Void)?
     let placeholder = UILabel()
 
     override init(frame: CGRect, textContainer: NSTextContainer?) {
@@ -496,26 +495,6 @@ final class PastingTextView: UITextView {
             return
         }
         super.paste(sender)
-    }
-
-    // The keyboard's dictation, through UITextInput's optional methods.
-    // UITextView doesn't implement these two, so there is no `super` to call.
-
-    override func dictationRecordingDidEnd() { onDictation?(.transcribing(.keyboard)) }
-
-    override func dictationRecognitionFailed() { onDictation?(.failed(.keyboard)) }
-
-    // It does implement the placeholder for a result still on its way.
-
-    override var insertDictationResultPlaceholder: Any {
-        let placeholder = super.insertDictationResultPlaceholder
-        onDictation?(.placeholderAdded)
-        return placeholder
-    }
-
-    override func removeDictationResultPlaceholder(_ placeholder: Any, willInsertResult: Bool) {
-        super.removeDictationResultPlaceholder(placeholder, willInsertResult: willInsertResult)
-        onDictation?(.placeholderRemoved)
     }
 }
 

@@ -125,7 +125,7 @@ extension BBClient {
     public func hostDirectory(hostId: String, path: String? = nil) async throws -> HostDirectoryListing {
         var components = URLComponents()
         if let path { components.queryItems = [URLQueryItem(name: "path", value: path)] }
-        let host = hostId.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? hostId
+        let host = hostId.urlPathSegmentEncoded
         let query = components.percentEncodedQuery.map { "?\($0)" } ?? ""
         return try await get("/api/v1/hosts/\(host)/directory\(query)")
     }

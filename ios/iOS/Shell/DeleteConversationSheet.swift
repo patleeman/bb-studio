@@ -102,7 +102,9 @@ struct DeleteConversationSheet: View {
         do {
             plan = try await app.client.deletePlan(deletion.threadId)
         } catch {
-            if !BBClient.isCancellation(error) { failure = "It can't delete it now: " + BBClient.describe(error, server: app.client.baseURL) }
+            if let message = BBClient.userFacingError(error, server: app.client.baseURL) {
+                failure = "It can't delete it now: " + message
+            }
         }
     }
 

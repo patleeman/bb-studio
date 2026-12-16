@@ -48,6 +48,14 @@ private struct CouncilStreamTurn: Identifiable {
     let stepCount: Int
 }
 
+private func kindRank(_ kind: CouncilStreamTurn.Kind) -> Int {
+    switch kind {
+    case .user: return 0
+    case .divider: return 1
+    case .member: return 2
+    }
+}
+
 private func buildCouncilStream(
     members: [CouncilMemberState],
     timelines: [String: [TimelineRow]]
@@ -130,20 +138,43 @@ private func buildCouncilStream(
         }
     }
 
-    return items.sorted { a, b in
-        if abs(a.createdAt - b.createdAt) < 1500 {
-            let rank: (CouncilStreamTurn.Kind) -> Int = { kind in
-                switch kind {
-                case .user: 0
-                case .divider: 1
-                case .member: 2
-                }
-            }
-            if rank(a.kind) != rank(b.kind) { return rank(a.kind) < rank(b.kind) }
-        }
+    let chronological = items.sorted { a, b in
         if a.createdAt != b.createdAt { return a.createdAt < b.createdAt }
-        return a.memberIndex < b.memberIndex
+        let ra = kindRank(a.kind), rb = kindRank(b.kind)
+        if ra != rb { return ra < rb }
+        if a.memberIndex != b.memberIndex { return a.memberIndex < b.memberIndex }
+        return a.id < b.id
     }
+
+    var bucketed: [(bucket: Int, turn: CouncilStreamTurn)] = []
+    bucketed.reserveCapacity(chronological.count)
+    var currentBucket = 0
+    var anchorTs: Double?
+    for turn in chronological {
+        if let anchor = anchorTs, turn.createdAt - anchor < 1500 {
+            bucketed.append((currentBucket, turn))
+        } else {
+            currentBucket += 1
+            anchorTs = turn.createdAt
+            bucketed.append((currentBucket, turn))
+        }
+    }
+
+    return bucketed
+        .sorted { a, b in
+            if a.bucket != b.bucket { return a.bucket < b.bucket }
+            let ra = kindRank(a.turn.kind), rb = kindRank(b.turn.kind)
+            if ra != rb { return ra < rb }
+            if a.turn.createdAt != b.turn.createdAt { return a.turn.createdAt < b.turn.createdAt }
+            if a.turn.memberIndex != b.turn.memberIndex { return a.turn.memberIndex < b.turn.memberIndex }
+            return a.turn.id < b.turn.id
+        }
+        .map(\.turn)
+}
+
+private struct QueuedFollowup: Identifiable {
+    let id = UUID()
+    let text: String
 }
 
 struct CouncilView: View {
@@ -156,12 +187,13 @@ struct CouncilView: View {
     @State private var council: CouncilDetail?
     @State private var providers: [CouncilProviderOption] = []
     @State private var timelines: [String: [TimelineRow]] = [:]
+    @State private var turns: [CouncilStreamTurn] = []
     @State private var loading = true
     @State private var error: String?
 
     @State private var draft = ""
     @State private var sending = false
-    @State private var queuedFollowups: [String] = []
+    @State private var queuedFollowups: [QueuedFollowup] = []
     @State private var discussing = false
     @State private var synthesizing = false
     @State private var membersSheetOpen = false
@@ -257,7 +289,7 @@ struct CouncilView: View {
             await load(includeTimelines: true)
             while !Task.isCancelled {
                 let running = council?.anyRunning == true || council?.latestSynthesis?.status == "running"
-                try? await Task.sleep(for: .seconds(running ? 2.5 : 10))
+                await EnergyGate.shared.pollWait(running ? .seconds(2.5) : .seconds(10))
                 if Task.isCancelled { break }
                 await load(includeTimelines: true)
             }
@@ -266,7 +298,6 @@ struct CouncilView: View {
 
     @ViewBuilder
     private func councilBody(_ council: CouncilDetail) -> some View {
-        let turns = buildCouncilStream(members: council.members, timelines: timelines)
         let repliedCount = council.members.filter { !($0.latestText?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) }.count
 
         ScrollViewReader { proxy in
@@ -393,8 +424,8 @@ struct CouncilView: View {
                     Text("QUEUED FOLLOW-UP")
                         .font(.system(size: 10, weight: .semibold))
                         .foregroundStyle(.secondary)
-                    ForEach(queuedFollowups, id: \.self) { item in
-                        Text(item)
+                    ForEach(queuedFollowups) { item in
+                        Text(item.text)
                             .font(.caption)
                             .lineLimit(1)
                             .foregroundStyle(.primary.opacity(0.85))
@@ -514,6 +545,14 @@ struct CouncilView: View {
         }
     }
 
+    private func rebuildTurns() {
+        guard let council else {
+            turns = []
+            return
+        }
+        turns = buildCouncilStream(members: council.members, timelines: timelines)
+    }
+
     private func load(includeTimelines: Bool) async {
         do {
             let loaded = try await app.client.councilGet(councilId)
@@ -536,6 +575,7 @@ struct CouncilView: View {
                 }
                 timelines = next
             }
+            rebuildTurns()
         } catch {
             self.error = error.localizedDescription
             loading = false
@@ -548,16 +588,22 @@ struct CouncilView: View {
         let mode = council.anyRunning ? "queue-if-active" : "auto"
         sending = true
         draft = ""
+        var queuedItem: QueuedFollowup?
         if council.anyRunning {
-            queuedFollowups.append(text)
+            let item = QueuedFollowup(text: text)
+            queuedItem = item
+            queuedFollowups.append(item)
         }
         defer { sending = false }
         do {
             self.council = try await app.client.councilMessage(council.id, text: text, mode: mode)
+            rebuildTurns()
             await load(includeTimelines: true)
         } catch {
             draft = text
-            if council.anyRunning { queuedFollowups.removeLast() }
+            if let queuedItem {
+                queuedFollowups.removeAll { $0.id == queuedItem.id }
+            }
             self.error = error.localizedDescription
         }
     }
@@ -566,6 +612,7 @@ struct CouncilView: View {
         do {
             council = try await app.client.councilStop(councilId)
             queuedFollowups.removeAll()
+            rebuildTurns()
         } catch {
             self.error = error.localizedDescription
         }
@@ -577,6 +624,7 @@ struct CouncilView: View {
         defer { discussing = false }
         do {
             council = try await app.client.councilCrossCheck(councilId)
+            rebuildTurns()
         } catch {
             self.error = error.localizedDescription
         }
@@ -588,19 +636,28 @@ struct CouncilView: View {
         defer { synthesizing = false }
         do {
             council = try await app.client.councilSynthesize(councilId, force: true)
+            rebuildTurns()
         } catch {
             self.error = error.localizedDescription
         }
     }
 
     private func archiveCouncil() async {
-        try? await app.client.councilArchive(councilId, archived: true)
-        dismiss()
+        do {
+            try await app.client.councilArchive(councilId, archived: true)
+            dismiss()
+        } catch {
+            self.error = error.localizedDescription
+        }
     }
 
     private func deleteCouncil() async {
-        try? await app.client.councilDelete(councilId)
-        dismiss()
+        do {
+            try await app.client.councilDelete(councilId)
+            dismiss()
+        } catch {
+            self.error = error.localizedDescription
+        }
     }
 }
 
@@ -821,7 +878,7 @@ struct CouncilMembersManageSheet: View {
                                 Spacer()
                             }
                         }
-                        .disabled(newName.trimmingCharacters(in: .whitespaces).isEmpty || adding)
+                        .disabled(newName.trimmingCharacters(in: .whitespaces).isEmpty || newProviderId.isEmpty || adding)
                     }
                 }
             }
@@ -849,7 +906,7 @@ struct CouncilMembersManageSheet: View {
 
     private func add() async {
         let name = newName.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !name.isEmpty, !adding else { return }
+        guard !name.isEmpty, !newProviderId.isEmpty, !adding else { return }
         adding = true
         defer { adding = false }
         do {
@@ -892,10 +949,14 @@ struct CouncilPresetPickerSheet: View {
 
     @State private var presetName = ""
     @State private var saving = false
+    @State private var error: String?
 
     var body: some View {
         NavigationStack {
             List {
+                if let error {
+                    Text(error).font(.caption).foregroundStyle(.red)
+                }
                 if !presets.isEmpty {
                     Section("Presets") {
                         ForEach(presets) { preset in
@@ -949,7 +1010,7 @@ struct CouncilPresetPickerSheet: View {
                         .padding(.vertical, 2)
                     }
                     .onDelete { offsets in
-                        if members.count > 1 {
+                        if members.count - offsets.count >= 1 {
                             members.remove(atOffsets: offsets)
                         }
                     }
@@ -990,10 +1051,14 @@ struct CouncilPresetPickerSheet: View {
         let name = presetName.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !name.isEmpty, !saving else { return }
         saving = true
+        error = nil
         defer { saving = false }
-        if let saved = try? await app.client.councilPresetSave(name: name, members: members) {
+        do {
+            let saved = try await app.client.councilPresetSave(name: name, members: members)
             selectedPresetId = saved.id
             onSavedPreset()
+        } catch {
+            self.error = error.localizedDescription
         }
     }
 }

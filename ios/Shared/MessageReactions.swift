@@ -106,9 +106,7 @@ public enum MessageReactions {
 
     /// Public Studio HTTP path for a cached Bufo image by manifest ID.
     public static func bufoImagePath(id: String) -> String {
-        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
-        let encoded = id.addingPercentEncoding(withAllowedCharacters: allowed) ?? id
-        return "/api/v1/plugins/studio/http/emoji-packs/bufo?id=\(encoded)"
+        "/api/v1/plugins/studio/http/emoji-packs/bufo?id=\(id.urlQueryValueEncoded)"
     }
 
     /// Pure optimistic toggle of the user's reaction on a message's badge list.

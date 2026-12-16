@@ -95,23 +95,14 @@ enum SceneSignals {
 final class SceneStills {
     static let shared = SceneStills()
 
-    private let memory: NSCache<NSString, UIImage> = {
-        let cache = NSCache<NSString, UIImage>()
-        cache.totalCostLimit = 48 << 20
-        return cache
-    }()
+    private let cache: LookStillCache
     private var inFlight: [String: Task<UIImage?, Never>] = [:]
     private(set) var renders = 0
     private(set) var lastError: String?
-    let directory: URL
+    var directory: URL { cache.directory }
 
-    init(directory: URL = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appending(path: "LookStills", directoryHint: .isDirectory)) {
-        self.directory = directory
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    }
-
-    private static func imageCost(_ image: UIImage) -> Int {
-        Int(image.size.width * image.size.height * image.scale * image.scale * 4)
+    init(directory: URL = LookStillCache.defaultDirectory(named: "LookStills")) {
+        self.cache = LookStillCache(directory: directory, format: .jpeg(quality: 0.9), totalCostLimit: 48 << 20)
     }
 
     static func key(theme: LookTheme, mode: LookTheme.Mode, size: CGSize, scale: CGFloat, now: Date = Date(), light: SceneLight? = nil) -> String {
@@ -136,11 +127,7 @@ final class SceneStills {
     }
 
     func cached(_ key: String) -> UIImage? {
-        let cacheKey = key as NSString
-        if let image = memory.object(forKey: cacheKey) { return image }
-        guard let data = try? Data(contentsOf: directory.appending(path: key + ".jpg")), let image = UIImage(data: data) else { return nil }
-        memory.setObject(image, forKey: cacheKey, cost: Self.imageCost(image))
-        return image
+        cache.cached(key)
     }
 
     func still(theme: LookTheme, mode: LookTheme.Mode, size: CGSize, scale: CGFloat, now: Date = Date(), light: SceneLight? = nil) async -> UIImage? {
@@ -178,11 +165,7 @@ final class SceneStills {
             }
             try await host.call("BBLook.scene.stop()")
             renders += 1
-            memory.setObject(image, forKey: key as NSString, cost: Self.imageCost(image))
-            let target = directory.appending(path: key + ".jpg")
-            await Task.detached(priority: .utility) {
-                if let data = image.jpegData(compressionQuality: 0.9) { try? data.write(to: target, options: .atomic) }
-            }.value
+            await cache.store(image, forKey: key)
             return image
         } catch {
             lastError = error.localizedDescription
@@ -191,12 +174,10 @@ final class SceneStills {
     }
 
     static func decode(_ dataURL: String) -> UIImage? {
-        guard let comma = dataURL.firstIndex(of: ","), dataURL.hasPrefix("data:image/"),
-              let data = Data(base64Encoded: String(dataURL[dataURL.index(after: comma)...])) else { return nil }
-        return UIImage(data: data, scale: 1)
+        LookStillCache.decode(dataURL)
     }
 
-    func clearMemory() { memory.removeAllObjects() }
+    func clearMemory() { cache.clearMemory() }
 }
 
 /// Look web views that render off screen sit under the app's root view, so

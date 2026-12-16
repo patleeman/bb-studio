@@ -23,21 +23,7 @@ struct ScreenToolbar: ViewModifier {
     }
 }
 
-/// A pushed screen's title; none in a Workbench tab, under the conversation's bar.
-private struct ScreenTitle: ViewModifier {
-    let title: String
-    @Environment(\.inWorkbench) private var inWorkbench
-
-    func body(content: Content) -> some View {
-        if inWorkbench { content } else { content.navigationTitle(title) }
-    }
-}
-
 extension View {
-    func screenTitle(_ title: String) -> some View {
-        modifier(ScreenTitle(title: title))
-    }
-
     func screenToolbar(_ title: String, actions: [ScreenAction], displayMode: NavigationBarItem.TitleDisplayMode = .inline) -> some View {
         modifier(ScreenToolbar(title: title, actions: actions, displayMode: displayMode))
     }

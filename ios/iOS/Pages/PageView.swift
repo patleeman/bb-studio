@@ -100,7 +100,7 @@ struct PageView: View {
                         PageWorkBar(page: meta, pageId: model.pageId, notice: $notice) { await loadChats() }
                     }
                 }
-                .overlay(alignment: .top) { PageNotice(notice: $notice) }
+                .noticeOverlay($notice, identifier: "pageNotice")
         }
     }
 
@@ -127,24 +127,6 @@ struct PageView: View {
             } catch {
                 notice = BBClient.describe(error, server: app.client.baseURL)
             }
-        }
-    }
-}
-
-/// A short note over the page that goes by itself after 4 s.
-private struct PageNotice: View {
-    @Binding var notice: String?
-
-    var body: some View {
-        if let notice {
-            Text(notice).font(.footnote).padding(.horizontal, 12).padding(.vertical, 6)
-                .background(.regularMaterial, in: .capsule).padding(.top, 4)
-                .onTapGesture { self.notice = nil }
-                .task(id: notice) {
-                    try? await Task.sleep(for: .seconds(4))
-                    self.notice = nil
-                }
-                .accessibilityIdentifier("pageNotice")
         }
     }
 }

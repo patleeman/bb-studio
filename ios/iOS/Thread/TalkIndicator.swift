@@ -173,6 +173,11 @@ final class VoiceClock {
         self.active = active
     }
 
+    deinit {
+        task?.cancel()
+        observers.forEach(NotificationCenter.default.removeObserver)
+    }
+
     var isRunning: Bool { task != nil }
 
     func subscribe(_ tick: @escaping () -> Void) -> UUID {

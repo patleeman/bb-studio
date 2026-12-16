@@ -46,8 +46,6 @@ public enum NoteRequests {
 }
 
 extension BBClient {
-    private struct NoteResult: Decodable { var note: StudioNote }
-
     /// Makes the thread's note from `text`, or adds it to the end of the open one.
     public func createNote(threadId: String, text: String) async throws -> (note: StudioNote, appended: Bool) {
         struct Result: Decodable { var note: StudioNote; var appended: Bool? }
@@ -57,9 +55,7 @@ extension BBClient {
 
     /// The thread's open note, or nil.
     public func threadNote(_ threadId: String) async throws -> StudioNote? {
-        struct Result: Decodable { var note: StudioNote? }
-        let result: Result = try await rpc("studio", Studio.Method.notes_forThread, NoteRequests.forThread(threadId))
-        return result.note
+        try await rpcOptionalField("studio", Studio.Method.notes_forThread, NoteRequests.forThread(threadId), field: "note")
     }
 
     /// Sends the note to its thread; `auto` sends the Markdown, or a link and "Summarize these notes" when it's long.
@@ -71,13 +67,11 @@ extension BBClient {
 
     /// Keeps the note as an ordinary page with this title. It stays in Notes.
     public func keepNote(_ pageId: String, title: String) async throws -> StudioNote {
-        let result: NoteResult = try await rpc("studio", Studio.Method.notes_keep, NoteRequests.keep(pageId, title: title))
-        return result.note
+        try await rpcField("studio", Studio.Method.notes_keep, NoteRequests.keep(pageId, title: title), field: "note")
     }
 
     /// Deletes the note's page.
     public func discardNote(_ pageId: String) async throws {
-        struct Result: Decodable { var ok: Bool }
-        let _: Result = try await rpc("studio", Studio.Method.notes_discard, NoteRequests.discard(pageId))
+        try await rpcVoid("studio", Studio.Method.notes_discard, NoteRequests.discard(pageId))
     }
 }

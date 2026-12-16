@@ -30,32 +30,19 @@ struct CoreLayerContent: View {
         if let core = store.core.value {
             CoreBudgetRow(chars: core.chars, cap: core.cap)
             if let error = store.core.error {
-                errorRow(message: error)
+                MemoryInlineErrorRow(message: error, id: "memoryCoreRetry", inSection: inSection) { store.loadCore(force: true) }
             }
             CoreSections(store: store, core: core, editing: $editing)
             if !core.warnings.isEmpty { CoreWarnings(warnings: core.warnings, inSection: inSection) }
         } else if showInlineLoad {
-            if let error = store.core.error {
-                errorRow(message: error)
-            } else {
-                ProgressView()
-                    .frame(maxWidth: .infinity)
-                    .task(id: ObjectIdentifier(store)) { store.loadCore() }
-            }
-        }
-    }
-
-    @ViewBuilder private func errorRow(message: String) -> some View {
-        if inSection {
-            HStack(spacing: 12) {
-                Label(message, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
-                Spacer(minLength: 8)
-                Button("Retry") { store.loadCore(force: true) }
-                    .frame(minWidth: 44, minHeight: 44)
-                    .accessibilityIdentifier("memoryCoreRetry")
-            }
-        } else {
-            PageLoadErrorRow(message: message, id: "memoryCoreRetry") { store.loadCore(force: true) }
+            MemoryInlineLoadRow(
+                error: store.core.error,
+                retryId: "memoryCoreRetry",
+                inSection: inSection,
+                taskId: ObjectIdentifier(store),
+                load: { store.loadCore() },
+                retry: { store.loadCore(force: true) }
+            )
         }
     }
 }
@@ -320,6 +307,48 @@ struct MemoryLoadState<Value>: View {
             } else {
                 ProgressView().accessibilityIdentifier("memoryLoading")
             }
+        }
+    }
+}
+
+/// Shared inline error row for Memory layers (inside or outside a `Section`).
+struct MemoryInlineErrorRow: View {
+    let message: String
+    let id: String
+    var inSection = true
+    var retry: () -> Void
+
+    var body: some View {
+        if inSection {
+            HStack(spacing: 12) {
+                Label(message, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
+                Spacer(minLength: 8)
+                Button("Retry", action: retry)
+                    .frame(minWidth: 44, minHeight: 44)
+                    .accessibilityIdentifier(id)
+            }
+        } else {
+            PageLoadErrorRow(message: message, id: id, retry: retry)
+        }
+    }
+}
+
+/// Shared inline spinner or error+retry row when a Memory layer is embedded in an all-bots list.
+struct MemoryInlineLoadRow<TaskID: Equatable>: View {
+    let error: String?
+    let retryId: String
+    var inSection = true
+    let taskId: TaskID
+    var load: () -> Void
+    var retry: () -> Void
+
+    var body: some View {
+        if let error {
+            MemoryInlineErrorRow(message: error, id: retryId, inSection: inSection, retry: retry)
+        } else {
+            ProgressView()
+                .frame(maxWidth: .infinity)
+                .task(id: taskId) { load() }
         }
     }
 }

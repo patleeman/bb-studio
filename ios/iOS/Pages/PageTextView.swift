@@ -136,8 +136,8 @@ struct PageTextView: UIViewRepresentable {
     }
 }
 
-/// Reports the keyboard's dictation, as the composer's field does (`PastingTextView`).
-final class DictationTextView: UITextView {
+/// Reports the keyboard's dictation through `UITextInput`'s optional methods.
+class DictationTextView: UITextView {
     var onDictation: ((DictationState.Event) -> Void)?
 
     override func dictationRecordingDidEnd() { onDictation?(.transcribing(.keyboard)) }

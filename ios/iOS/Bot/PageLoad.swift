@@ -21,6 +21,10 @@ final class PageLoad<Value> {
         self.describe = describe
     }
 
+    deinit {
+        task?.cancel()
+    }
+
     var error: String? {
         if case .failed(let message) = phase { return message }
         return nil

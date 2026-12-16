@@ -76,7 +76,7 @@ private struct PageSheetView: View {
         case .related: RelatedView(pluginId: "pages", itemId: model.pageId)
         case .chats: PageChatsSheet(chats: chats)
         case .icon: PageIconPicker(current: model.meta?.emoji) { icon in act { try await $0.updatePage(model.pageId, icon: icon) } }
-        case .web: PageWebSheet(url: app.client.webURL(forPage: model.pageId))
+        case .web: WebSheet(url: app.client.webURL(forPage: model.pageId))
         case .export(let url): ActivitySheet(items: [url]).ignoresSafeArea()
         }
     }
@@ -143,19 +143,6 @@ private struct PageChatsSheet: View {
             .navigationTitle("Chats")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar { Button("Done") { dismiss() } }
-        }
-    }
-}
-
-private struct PageWebSheet: View {
-    let url: URL
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            WebView(url: url)
-                .ignoresSafeArea(edges: .bottom)
-                .toolbar { Button("Done") { dismiss() } }
         }
     }
 }

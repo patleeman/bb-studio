@@ -490,13 +490,20 @@ struct NextCard: View {
     let react: (String) -> Void
     @State private var taps = 0
 
-    private var hasBriefing: Bool { next.summary != nil || next.result != nil }
+    private var hasBriefing: Bool { next.summary != nil || !next.tldr.isEmpty }
     private var hasActions: Bool { !next.reply.isEmpty || !next.ask.isEmpty }
+
+    private func sectionHeader(_ title: String) -> some View {
+        Text(title.uppercased())
+            .font(.system(size: 10, weight: .semibold))
+            .tracking(0.5)
+            .foregroundStyle(.secondary)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if hasBriefing {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 6) {
                     if let summary = next.summary {
                         Text(summary)
                             .font(.caption)
@@ -504,12 +511,22 @@ struct NextCard: View {
                             .fixedSize(horizontal: false, vertical: true)
                             .accessibilityIdentifier("next-summary")
                     }
-                    if let result = next.result {
-                        Text(result)
-                            .font(.subheadline.weight(.medium))
-                            .foregroundStyle(.primary)
-                            .fixedSize(horizontal: false, vertical: true)
-                            .accessibilityIdentifier("next-result")
+                    if !next.tldr.isEmpty {
+                        VStack(alignment: .leading, spacing: 4) {
+                            ForEach(Array(next.tldr.enumerated()), id: \.offset) { idx, bullet in
+                                HStack(alignment: .top, spacing: 6) {
+                                    Text("•")
+                                        .font(.subheadline.weight(.medium))
+                                        .foregroundStyle(.secondary)
+                                    Text(bullet)
+                                        .font(.subheadline)
+                                        .foregroundStyle(.primary)
+                                        .fixedSize(horizontal: false, vertical: true)
+                                }
+                                .accessibilityIdentifier(idx == 0 ? "next-result" : "next-tldr-\(idx)")
+                            }
+                        }
+                        .accessibilityIdentifier("next-tldr")
                     }
                 }
                 .padding(.horizontal, 12)
@@ -525,12 +542,18 @@ struct NextCard: View {
 
             if hasActions {
                 if hasBriefing { Divider() }
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 10) {
                     if !next.reply.isEmpty {
-                        ReactionChips(items: next.reply, react: react)
+                        VStack(alignment: .leading, spacing: 5) {
+                            sectionHeader("Continue")
+                            ReactionChips(items: next.reply, react: react)
+                        }
                     }
                     if !next.ask.isEmpty {
-                        ReactionChips(items: next.ask, request: true, react: react)
+                        VStack(alignment: .leading, spacing: 5) {
+                            sectionHeader("Expand / Cut")
+                            ReactionChips(items: next.ask, request: true, react: react)
+                        }
                     }
                 }
                 .padding(.horizontal, 12)
@@ -540,6 +563,7 @@ struct NextCard: View {
             if !next.notes.isEmpty {
                 Divider()
                 VStack(alignment: .leading, spacing: 8) {
+                    sectionHeader("By the way")
                     ForEach(next.notes, id: \.self) { note in
                         VStack(alignment: .leading, spacing: 6) {
                             HStack(alignment: .top, spacing: 6) {

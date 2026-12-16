@@ -171,9 +171,8 @@ struct RecordingDetailView: View {
                 client: client, recordingId: id, title: detail.recording.title,
                 segments: detail.recording.audioRemoved == true ? [] : detail.segments)
             error = nil
-        } catch where BBClient.isCancellation(error) {
         } catch {
-            self.error = BBClient.describe(error, server: client.baseURL)
+            if let message = BBClient.userFacingError(error, server: client.baseURL) { self.error = message }
         }
         loaded = true
     }

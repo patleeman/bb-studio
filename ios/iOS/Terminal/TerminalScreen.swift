@@ -454,11 +454,7 @@ private struct TerminalBanner: View {
     }
 
     private func notice(_ text: String, symbol: String) -> some View {
-        Label(text, systemImage: symbol)
-            .font(.footnote)
-            .padding(.horizontal, 12)
-            .padding(.vertical, 6)
-            .background(.regularMaterial, in: .capsule)
+        NoticeCapsule(text: text, symbol: symbol, style: .compact)
             .padding(8)
     }
 }

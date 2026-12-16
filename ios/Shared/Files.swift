@@ -109,7 +109,7 @@ extension BBClient {
     /// the last segment as the file.
     public static func hostFilePath(threadId: String, path: String) -> String {
         let segments = path.drop(while: { $0 == "/" }).split(separator: "/", omittingEmptySubsequences: false)
-            .map { String($0).addingPercentEncoding(withAllowedCharacters: CharacterSet.urlPathAllowed.subtracting(CharacterSet(charactersIn: "/?#"))) ?? String($0) }
+            .map { String($0).urlPathSegmentEncoded }
         return "/api/v1/threads/\(threadId)/host-files/" + segments.joined(separator: "/")
     }
 

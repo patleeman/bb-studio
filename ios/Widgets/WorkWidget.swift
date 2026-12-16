@@ -159,7 +159,7 @@ struct WorkWidgetView: View {
         return VStack(alignment: .leading, spacing: 10) {
             header
             needsSection(limit: limits.pending)
-            runningSection(limit: limits.running)
+            WidgetRunningSection(running: entry.running, serverURL: entry.serverURL, date: entry.date, limit: limits.running)
             Spacer(minLength: 0)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -172,7 +172,7 @@ struct WorkWidgetView: View {
             header
             HStack(alignment: .top, spacing: 20) {
                 needsSection(limit: 7).frame(maxWidth: .infinity, alignment: .leading)
-                runningSection(limit: 10).frame(maxWidth: .infinity, alignment: .leading)
+                WidgetRunningSection(running: entry.running, serverURL: entry.serverURL, date: entry.date, limit: 10).frame(maxWidth: .infinity, alignment: .leading)
             }
             Spacer(minLength: 0)
         }
@@ -228,21 +228,6 @@ struct WorkWidgetView: View {
             WidgetMore(hidden: max(entry.approvals, entry.pending.count) - threads.count)
             if entry.needsCount == 0 {
                 Text("Nothing needs you.").font(.caption).foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    private func runningSection(limit: Int) -> some View {
-        let threads = Array(entry.running.prefix(max(0, limit)))
-        return VStack(alignment: .leading, spacing: 6) {
-            WidgetSectionTitle(title: "Running", count: entry.running.count)
-            ForEach(threads) { thread in
-                WidgetRow(url: WidgetText.thread(thread.id, serverURL: entry.serverURL), title: thread.displayTitle,
-                          note: thread.projectName, age: WidgetText.age(thread.latestAttentionAt ?? thread.updatedAt, now: entry.date))
-            }
-            WidgetMore(hidden: entry.running.count - threads.count)
-            if entry.running.isEmpty {
-                Text("Nothing running.").font(.caption).foregroundStyle(.secondary)
             }
         }
     }

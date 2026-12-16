@@ -20,15 +20,14 @@ extension BBClient {
 
     /// The `apns:` prefix tells the Studio Mobile relay to deliver through APNs.
     public func registerPush(apnsToken: String, label: String) async throws -> String {
-        struct Result: Decodable { let id: String }
-        let result: Result = try await rpc(
+        try await rpcField(
             "push-notifications", "pushSubscriptions.add",
-            ["expoPushToken": .string("apns:\(apnsToken)"), "platform": "ios", "deviceLabel": .string(label)])
-        return result.id
+            ["expoPushToken": .string("apns:\(apnsToken)"), "platform": "ios", "deviceLabel": .string(label)],
+            field: "id")
     }
 
     public func removePushSubscription(_ id: String) async throws {
-        let _: JSONValue = try await rpc("push-notifications", "pushSubscriptions.remove", ["id": .string(id)])
+        try await rpcVoid("push-notifications", "pushSubscriptions.remove", ["id": .string(id)])
     }
 
     /// Hands the relay a Live Activity token for one Bot: the app's push-to-start

@@ -48,17 +48,8 @@ enum PageSegment {
     /// ```` ```mermaid ````: a diagram.
     case mermaid(String)
 
-    private final class Box {
-        let segments: [PageSegment]
-        init(_ segments: [PageSegment]) { self.segments = segments }
-    }
-
     /// Pages re-render whenever the tree changes; parse each source once.
-    nonisolated(unsafe) private static let cache: NSCache<NSString, Box> = {
-        let cache = NSCache<NSString, Box>()
-        cache.countLimit = 100
-        return cache
-    }()
+    private static let cache = StringKeyedCache<[PageSegment]>(countLimit: 100)
     nonisolated(unsafe) private static let dataFenceRegex = /```(chart|stats|embed|html|mermaid)\s*/
     nonisolated(unsafe) private static let calloutStartRegex = /\s{0,3}>\s*\[!(\w+)\]\s*(.*)/
     nonisolated(unsafe) private static let summaryRegex = /<summary[^>]*>(.*?)<\/summary\s*>/
@@ -68,10 +59,7 @@ enum PageSegment {
     private static let jsonDecoder = JSONDecoder()
 
     static func parse(_ source: String) -> [PageSegment] {
-        if let hit = cache.object(forKey: source as NSString) { return hit.segments }
-        let segments = parseUncached(source)
-        cache.setObject(Box(segments), forKey: source as NSString)
-        return segments
+        cache.getOrInsert(source) { parseUncached(source) }
     }
 
     private static func parseUncached(_ source: String) -> [PageSegment] {

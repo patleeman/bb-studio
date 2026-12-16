@@ -64,7 +64,7 @@ struct DesignPlayer: View {
                     DesignPlayerBar(mode: $mode, step: $step, steps: screen?.steps ?? [], screens: round.compactMap(\.id), screenId: $screenId)
                 }
             }
-                .overlay(alignment: .top) { DesignNotice(notice: $notice) }
+                .noticeOverlay($notice, lineLimit: 3, horizontalPadding: true, identifier: "designNotice")
                 .navigationTitle(sketch.on ? "Sketch on \(screenId)" : title)
                 .navigationBarTitleDisplayMode(.inline)
                 .toolbar { toolbar }
@@ -668,24 +668,6 @@ private struct DesignCommentComposer: View {
         } else {
             done(send ? "Sent to the agent." : sketch ? "Sketch saved." : "Comment saved.")
             dismiss()
-        }
-    }
-}
-
-/// A short note over the player that goes by itself.
-struct DesignNotice: View {
-    @Binding var notice: String?
-
-    var body: some View {
-        if let notice {
-            Text(notice).font(.footnote).lineLimit(3).padding(.horizontal, 12).padding(.vertical, 6)
-                .background(.regularMaterial, in: .capsule).padding(.top, 4).padding(.horizontal)
-                .onTapGesture { self.notice = nil }
-                .task(id: notice) {
-                    try? await Task.sleep(for: .seconds(4))
-                    self.notice = nil
-                }
-                .accessibilityIdentifier("designNotice")
         }
     }
 }

@@ -8,31 +8,26 @@ extension BBClient {
     }
 
     func memorySkills(botId: String?) async throws -> [MemorySkill] {
-        struct Output: Decodable { var skills: [MemorySkill] }
-        let output: Output = try await rpc("studio", Studio.Method.bot_skills, Self.scoped(botId))
-        return output.skills
+        try await rpcField("studio", Studio.Method.bot_skills, Self.scoped(botId), field: "skills")
     }
 
     /// Writes a skill. `ifBody` makes it a compare-and-swap: written only while
     /// the skill's body is still that text; `.null` only while there is no such
     /// skill; nil writes whatever is there.
     func memoryWriteSkill(botId: String?, name: String, description: String, body: String, ifBody: JSONValue?) async throws {
-        struct Output: Decodable { var name: String }
-        let _: Output = try await rpc("studio", Studio.Method.bot_skill_write, Self.scoped(botId, [
+        try await rpcVoid("studio", Studio.Method.bot_skill_write, Self.scoped(botId, [
             "name": .string(name), "description": .string(description), "body": .string(body), "ifBody": ifBody,
         ]))
     }
 
     /// A skill's versions, newest first; the first with a body is its text now.
     func memorySkillHistory(botId: String?, name: String) async throws -> [SkillVersion] {
-        struct Output: Decodable { var versions: [SkillVersion] }
-        let output: Output = try await rpc("studio", Studio.Method.bot_skill_history, Self.scoped(botId, ["name": .string(name)]))
-        return output.versions.filter { $0.name == name }
+        let versions: [SkillVersion] = try await rpcField("studio", Studio.Method.bot_skill_history, Self.scoped(botId, ["name": .string(name)]), field: "versions")
+        return versions.filter { $0.name == name }
     }
 
     func memoryRevertSkill(botId: String?, versionId: Int) async throws {
-        struct Output: Decodable { var reverted: Bool }
-        let _: Output = try await rpc("studio", Studio.Method.bot_skill_revert, Self.scoped(botId, ["versionId": .number(Double(versionId))]))
+        try await rpcVoid("studio", Studio.Method.bot_skill_revert, Self.scoped(botId, ["versionId": .number(Double(versionId))]))
     }
 
     func memoryLearning(botId: String?) async throws -> SkillLearning {
@@ -45,9 +40,7 @@ extension BBClient {
 
     /// Starts a skill review now; false when one is running or the Bot is busy.
     func memoryRunLearning(botId: String?) async throws -> Bool {
-        struct Output: Decodable { var started: Bool }
-        let output: Output = try await rpc("studio", Studio.Method.bot_learning_review, Self.scoped(botId))
-        return output.started
+        try await rpcField("studio", Studio.Method.bot_learning_review, Self.scoped(botId), field: "started")
     }
 
     func memorySummaries(botId: String?) async throws -> [HistorySummary] {

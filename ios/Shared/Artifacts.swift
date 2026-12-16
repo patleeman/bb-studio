@@ -110,26 +110,20 @@ extension BBClient {
     }
 
     public func renameArtifact(_ id: String, title: String) async throws {
-        let input: JSONValue = ["id": .string(id), "title": .string(String(title.prefix(200)))]
-        let _: JSONValue = try await self.rpc("studio", Studio.Method.artifacts_update, input)
+        try await rpcVoid("studio", Studio.Method.artifacts_update, ["id": .string(id), "title": .string(String(title.prefix(200)))])
     }
 
     public func moveArtifact(_ id: String, projectId: String?) async throws {
-        let input: JSONValue = ["id": .string(id), "projectId": projectId.map { .string($0) } ?? .null]
-        let _: JSONValue = try await self.rpc("studio", Studio.Method.artifacts_move, input)
+        try await rpcVoid("studio", Studio.Method.artifacts_move, ["id": .string(id), "projectId": projectId.map { .string($0) } ?? .null])
     }
 
     public func deleteArtifact(_ id: String) async throws {
-        let input: JSONValue = ["id": .string(id)]
-        let _: JSONValue = try await self.rpc("studio", Studio.Method.artifacts_delete, input)
+        try await rpcVoid("studio", Studio.Method.artifacts_delete, ["id": .string(id)])
     }
 
     /// Copies a Markdown or text artifact into a new page; returns the page's app path.
     public func saveArtifactAsPage(_ id: String) async throws -> String {
-        struct Result: Decodable { var href: String }
-        let input: JSONValue = ["id": .string(id)]
-        let result: Result = try await self.rpc("studio", Studio.Method.artifacts_saveAsPage, input)
-        return result.href
+        try await rpcField("studio", Studio.Method.artifacts_saveAsPage, ["id": .string(id)], field: "href")
     }
 
     /// Artifacts saved from a thread.

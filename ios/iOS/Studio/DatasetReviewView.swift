@@ -138,8 +138,8 @@ final class DatasetReviewModel: ObservableObject {
         } catch {
             guard gen == loadGeneration else { return }
             loading = false
-            if !BBClient.isCancellation(error) {
-                loadError = BBClient.describe(error, plugin: "Studio", server: client.baseURL)
+            if let message = BBClient.userFacingError(error, server: client.baseURL, plugin: "Studio") {
+                loadError = message
             }
         }
     }

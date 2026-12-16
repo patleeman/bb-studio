@@ -122,13 +122,6 @@ enum ScrollLog {
         return id
     }
 
-    nonisolated static func describe(_ anchor: TranscriptResizeAnchor.Anchor) -> String {
-        switch anchor {
-        case .bottom: "bottom"
-        case .message(let row, let offset): String(format: "message %@ offset=%.1f", id(row), offset)
-        }
-    }
-
     nonisolated static func geometryLine(offset: CGFloat, content: CGFloat, container: CGFloat, insetTop: CGFloat,
                                          insetBottom: CGFloat, past: CGFloat, visible: [String]) -> String {
         let ids = (visible.count > 3 ? [visible.first!, "…", visible.last!] : visible).map { $0 == "…" ? $0 : id($0) }

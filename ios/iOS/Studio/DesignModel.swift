@@ -20,6 +20,12 @@ final class DesignModel: ObservableObject {
         self.client = client ?? ServerOperation().client
     }
 
+    deinit {
+        if let listener, let realtime {
+            Task { @MainActor in realtime.removeListener(listener) }
+        }
+    }
+
     var comments: [DesignComment] { design?.allComments ?? [] }
     var openComments: [DesignComment] { comments.filter { !$0.resolved } }
 

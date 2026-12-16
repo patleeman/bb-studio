@@ -32,6 +32,13 @@ extension BBClient {
         error is CancellationError || (error as? URLError)?.code == .cancelled
     }
 
+    /// Describes `error` for display, returning `nil` for cancelled requests that shouldn't be shown.
+    public static func userFacingError(_ error: Error, server: URL? = nil, plugin: String? = nil) -> String? {
+        guard !isCancellation(error) else { return nil }
+        if let plugin, let server { return describe(error, plugin: plugin, server: server) }
+        return describe(error, server: server)
+    }
+
     /// The plugin isn't installed or running, or has no such RPC method: BB answers
     /// 404 (`unknown plugin`, `unknown_method`) or 503 (not running). Handler
     /// failures are 400 or 500, and network errors aren't `BBError`s.
@@ -83,9 +90,13 @@ public final class BBClient: @unchecked Sendable {
 
     public typealias Transport = @Sendable (_ method: String, _ path: String, _ body: Data?) async throws -> (Int, Data)
 
-    public var baseURL: URL
+    public let baseURL: URL
+    private let transportLock = OSAllocatedUnfairLock<Transport?>(initialState: nil)
     /// Replaces the network for every request. The watch sets this to relay through the phone.
-    public var transport: Transport?
+    public var transport: Transport? {
+        get { transportLock.withLock { $0 } }
+        set { transportLock.withLock { $0 = newValue } }
+    }
     #if DEBUG
     /// Debug fixtures (`StateDemo`): answers for every client without its own `transport`.
     nonisolated(unsafe) public static var demoTransport: Transport?
@@ -93,8 +104,6 @@ public final class BBClient: @unchecked Sendable {
     nonisolated(unsafe) public static var requestProbe: (@Sendable (String) -> Void)?
     #endif
     fileprivate let session: URLSession
-    fileprivate let decoder = JSONDecoder()
-    private let encoder = JSONEncoder()
     /// Short-lived per-client cache of `/api/v1/system/execution-options` (static
     /// provider/model catalog), keyed by providerId, so opening or swiping between
     /// threads doesn't re-fetch it on every switch.
@@ -138,12 +147,12 @@ public final class BBClient: @unchecked Sendable {
     }
 
     private func request<T: Decodable>(_ method: String, _ path: String, body: JSONValue?) async throws -> T {
-        let data = try body.map { try encoder.encode($0) }
+        let data = try body.map { try JSONEncoder().encode($0) }
         let (status, responseData) = try await raw(method: method, path: path, body: data)
         guard (200..<300).contains(status) else {
             throw BBError(status: status, message: Self.errorMessage(responseData) ?? "HTTP \(status) for \(path)")
         }
-        return try decoder.decode(T.self, from: responseData)
+        return try JSONDecoder().decode(T.self, from: responseData)
     }
 
     public func get<T: Decodable>(_ path: String) async throws -> T {
@@ -207,13 +216,13 @@ public final class BBClient: @unchecked Sendable {
 
     /// Shared status boundary for ordered RPC results.
     public func rpcData(_ pluginId: String, _ method: String, _ input: JSONValue) async throws -> Data {
-        try await rpcData(pluginId, method, body: try encoder.encode(input))
+        try await rpcData(pluginId, method, body: try JSONEncoder().encode(input))
     }
 
     /// The same, for an input already encoded as JSON.
     public func rpcData(_ pluginId: String, _ method: String, body data: Data) async throws -> Data {
         let (status, responseData) = try await rawRPC(pluginId, method, body: data)
-        let envelope = try decoder.decode(RPCStatus.self, from: responseData)
+        let envelope = try JSONDecoder().decode(RPCStatus.self, from: responseData)
         guard envelope.ok else {
             throw BBError(status: status, message: Self.errorMessage(responseData) ?? "\(pluginId).\(method) failed (HTTP \(status))")
         }
@@ -223,8 +232,8 @@ public final class BBClient: @unchecked Sendable {
     /// Calls a plugin's `bb.rpc` method: `POST /api/v1/plugins/<id>/rpc/<method>` with the raw input as the body.
     /// Decodes `ok` and `result` in a single pass.
     public func rpc<T: Decodable>(_ pluginId: String, _ method: String, _ input: JSONValue = .null) async throws -> T {
-        let (status, data) = try await rawRPC(pluginId, method, body: try encoder.encode(input))
-        let envelope = try decoder.decode(RPCResponse<T>.self, from: data)
+        let (status, data) = try await rawRPC(pluginId, method, body: try JSONEncoder().encode(input))
+        let envelope = try JSONDecoder().decode(RPCResponse<T>.self, from: data)
         guard envelope.ok, let result = envelope.result else {
             throw BBError(status: status, message: Self.errorMessage(data) ?? "\(pluginId).\(method) failed (HTTP \(status))")
         }
@@ -233,12 +242,41 @@ public final class BBClient: @unchecked Sendable {
 
     /// For methods whose result can be `null`.
     public func rpcIfPresent<T: Decodable>(_ pluginId: String, _ method: String, _ input: JSONValue = .null) async throws -> T? {
-        let (status, data) = try await rawRPC(pluginId, method, body: try encoder.encode(input))
-        let envelope = try decoder.decode(RPCOptionalResponse<T>.self, from: data)
+        let (status, data) = try await rawRPC(pluginId, method, body: try JSONEncoder().encode(input))
+        let envelope = try JSONDecoder().decode(RPCOptionalResponse<T>.self, from: data)
         guard envelope.ok else {
             throw BBError(status: status, message: Self.errorMessage(data) ?? "\(pluginId).\(method) failed (HTTP \(status))")
         }
         return envelope.result
+    }
+
+    /// Calls a plugin RPC method whose result payload is discarded.
+    public func rpcVoid(_ pluginId: String, _ method: String, _ input: JSONValue = .null) async throws {
+        _ = try await rpcData(pluginId, method, input)
+    }
+
+    /// Calls a plugin RPC method whose result is an object with a single required field.
+    public func rpcField<T: Decodable>(_ pluginId: String, _ method: String, _ input: JSONValue = .null, field: String) async throws -> T {
+        let (status, data) = try await rawRPC(pluginId, method, body: try JSONEncoder().encode(input))
+        let decoder = JSONDecoder()
+        decoder.userInfo[RPCFieldKey.userInfoKey] = field
+        let envelope = try decoder.decode(RPCResponse<RPCFieldBox<T>>.self, from: data)
+        guard envelope.ok, let result = envelope.result else {
+            throw BBError(status: status, message: Self.errorMessage(data) ?? "\(pluginId).\(method) failed (HTTP \(status))")
+        }
+        return result.value
+    }
+
+    /// Calls a plugin RPC method whose result is an object with a single optional field (may be null or absent).
+    public func rpcOptionalField<T: Decodable>(_ pluginId: String, _ method: String, _ input: JSONValue = .null, field: String) async throws -> T? {
+        let (status, data) = try await rawRPC(pluginId, method, body: try JSONEncoder().encode(input))
+        let decoder = JSONDecoder()
+        decoder.userInfo[RPCFieldKey.userInfoKey] = field
+        let envelope = try decoder.decode(RPCResponse<RPCOptionalFieldBox<T>>.self, from: data)
+        guard envelope.ok, let result = envelope.result else {
+            throw BBError(status: status, message: Self.errorMessage(data) ?? "\(pluginId).\(method) failed (HTTP \(status))")
+        }
+        return result.value
     }
 
     static func errorMessage(_ data: Data) -> String? {
@@ -519,7 +557,7 @@ extension BBClient {
 
     /// Permanent. BB refuses when the thread has child threads, and the error says so.
     public func delete(_ threadId: String, withChildren: Bool = false) async throws {
-        let body = try encoder.encode(["childThreadsConfirmed": .bool(withChildren)] as JSONValue)
+        let body = try JSONEncoder().encode(["childThreadsConfirmed": .bool(withChildren)] as JSONValue)
         let (status, data) = try await raw(method: "DELETE", path: "/api/v1/threads/\(threadId)", body: body)
         guard (200..<300).contains(status) else {
             throw BBError(status: status, message: Self.errorMessage(data) ?? "HTTP \(status) deleting the thread")
@@ -528,14 +566,6 @@ extension BBClient {
 
     public func unarchive(_ threadId: String) async throws {
         let _: JSONValue = try await post("/api/v1/threads/\(threadId)/unarchive")
-    }
-
-    public func setPinned(_ threadId: String, _ pinned: Bool) async throws {
-        let _: JSONValue = try await post("/api/v1/threads/\(threadId)/\(pinned ? "pin" : "unpin")")
-    }
-
-    public func markUnread(_ threadId: String) async throws {
-        let _: JSONValue = try await post("/api/v1/threads/\(threadId)/unread")
     }
 
     public func rename(_ threadId: String, title: String?) async throws {
@@ -616,7 +646,7 @@ extension BBClient {
         guard (200..<300).contains(status) else {
             throw BBError(status: status, message: Self.errorMessage(responseData) ?? "Upload failed (HTTP \(status))")
         }
-        let uploaded = try decoder.decode(JSONValue.self, from: responseData)
+        let uploaded = try JSONDecoder().decode(JSONValue.self, from: responseData)
         guard let type = uploaded["type"]?.stringValue, let path = uploaded["path"]?.stringValue else {
             throw BBError(status: status, message: "Unexpected upload response")
         }
@@ -693,7 +723,7 @@ extension BBClient {
             "startedAt": .from(startedAt), "durationMs": .from(durationMs), "mimeType": .string(mimeType),
             "audioBase64": .string(audio.base64EncodedString()),
         ]
-        let _: JSONValue = try await self.rpc("studio", Studio.Method.recordings_segment_put, input)
+        try await rpcVoid("studio", Studio.Method.recordings_segment_put, input)
     }
 
     @discardableResult
@@ -703,8 +733,7 @@ extension BBClient {
     }
 
     public func heartbeat(_ id: String) async throws {
-        let input: JSONValue = ["id": .string(id)]
-        let _: JSONValue = try await self.rpc("studio", Studio.Method.recordings_recording_heartbeat, input)
+        try await rpcVoid("studio", Studio.Method.recordings_recording_heartbeat, ["id": .string(id)])
     }
 
     public func recording(_ id: String) async throws -> RecordingDetail {
@@ -726,10 +755,44 @@ extension BBClient {
     }
 
     public func recordings(limit: Int = 50) async throws -> [Recording] {
-        struct List: Decodable { var recordings: [Recording] }
-        let input: JSONValue = ["limit": .from(limit)]
-        let list: List = try await self.rpc("studio", Studio.Method.recordings_recordings_list, input)
-        return list.recordings
+        try await rpcField("studio", Studio.Method.recordings_recordings_list, ["limit": .from(limit)], field: "recordings")
+    }
+}
+
+private enum RPCFieldKey {
+    static let userInfoKey = CodingUserInfoKey(rawValue: "BBClient.rpcField")!
+
+    struct DynamicKey: CodingKey {
+        var stringValue: String
+        var intValue: Int? { nil }
+        init?(stringValue: String) { self.stringValue = stringValue }
+        init?(intValue: Int) { nil }
+    }
+}
+
+private struct RPCFieldBox<T: Decodable>: Decodable {
+    let value: T
+
+    init(from decoder: Decoder) throws {
+        guard let field = decoder.userInfo[RPCFieldKey.userInfoKey] as? String,
+              let key = RPCFieldKey.DynamicKey(stringValue: field) else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Missing RPC field key"))
+        }
+        let container = try decoder.container(keyedBy: RPCFieldKey.DynamicKey.self)
+        value = try container.decode(T.self, forKey: key)
+    }
+}
+
+private struct RPCOptionalFieldBox<T: Decodable>: Decodable {
+    let value: T?
+
+    init(from decoder: Decoder) throws {
+        guard let field = decoder.userInfo[RPCFieldKey.userInfoKey] as? String,
+              let key = RPCFieldKey.DynamicKey(stringValue: field) else {
+            throw DecodingError.dataCorrupted(.init(codingPath: decoder.codingPath, debugDescription: "Missing RPC field key"))
+        }
+        let container = try decoder.container(keyedBy: RPCFieldKey.DynamicKey.self)
+        value = try container.decodeIfPresent(T.self, forKey: key)
     }
 }
 

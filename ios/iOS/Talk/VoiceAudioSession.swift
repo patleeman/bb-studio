@@ -116,37 +116,6 @@ extension AVAudioSession: AudioSessionControl {
     var routeOutputName: String { currentRoute.outputs.map { "\($0.portType.rawValue) (\($0.portName))" }.joined(separator: ", ") }
 }
 
-/// Where the voice plays: the loudspeaker, unless AirPods, Bluetooth, a wired headset or
-/// the car is connected. `.voiceChat` alone plays on the earpiece; `.defaultToSpeaker`
-/// avoids that until something (WebRTC's own config, a category set without it) drops it,
-/// so the voice checks after every activation and route change.
-enum VoiceSpeakerRoute {
-    /// Outputs that aren't the phone's own.
-    static func isExternal(_ port: AVAudioSession.Port) -> Bool {
-        [.headphones, .bluetoothA2DP, .bluetoothHFP, .bluetoothLE, .carAudio, .usbAudio, .airPlay, .HDMI, .lineOut].contains(port)
-    }
-
-    /// Inputs that come with their own speaker or earpiece.
-    static func isExternalInput(_ port: AVAudioSession.Port) -> Bool {
-        [.bluetoothHFP, .carAudio, .headsetMic, .usbAudio].contains(port)
-    }
-
-    /// The override the route wants: the loudspeaker on the phone alone, none otherwise.
-    static func wanted(outputs: [AVAudioSession.Port], inputs: [AVAudioSession.Port]) -> AVAudioSession.PortOverride {
-        outputs.contains(where: isExternal) || inputs.contains(where: isExternalInput) ? .none : .speaker
-    }
-
-    /// The override to set now, or nil for none. Only when it changes something, since setting
-    /// one is a route change too: `.speaker` when the voice is on the earpiece, `.none` to clear
-    /// ours once a headset, Bluetooth or the car shows up.
-    static func change(outputs: [AVAudioSession.Port], inputs: [AVAudioSession.Port], overridden: Bool) -> AVAudioSession.PortOverride? {
-        switch wanted(outputs: outputs, inputs: inputs) {
-        case .speaker: outputs.contains(.builtInReceiver) ? .speaker : nil
-        default: overridden ? AVAudioSession.PortOverride.none : nil
-        }
-    }
-}
-
 /// What a route change means for a session that's talking.
 enum VoiceRouteAction: Equatable, Sendable {
     /// Nothing to do.

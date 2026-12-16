@@ -125,4 +125,27 @@ struct WidgetBotBadge: View {
         }
     }
 }
+
+/// Shared "Running" section for the large and extra-large status/work widgets.
+struct WidgetRunningSection: View {
+    let running: [ThreadEntry]
+    let serverURL: URL
+    let date: Date
+    let limit: Int
+
+    var body: some View {
+        let threads = Array(running.prefix(max(0, limit)))
+        VStack(alignment: .leading, spacing: 6) {
+            WidgetSectionTitle(title: "Running", count: running.count)
+            ForEach(threads) { thread in
+                WidgetRow(url: WidgetText.thread(thread.id, serverURL: serverURL), title: thread.displayTitle,
+                          note: thread.projectName, age: WidgetText.age(thread.latestAttentionAt ?? thread.updatedAt, now: date))
+            }
+            WidgetMore(hidden: running.count - threads.count)
+            if running.isEmpty {
+                Text("Nothing running.").font(.caption).foregroundStyle(.secondary)
+            }
+        }
+    }
+}
 #endif

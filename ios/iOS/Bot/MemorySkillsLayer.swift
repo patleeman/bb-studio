@@ -37,23 +37,14 @@ struct SkillsLayerContent: View {
         if let skills = store.skills.value {
             SkillRows(store: store, skills: skills.filter(\.listed), newSkillRow: newSkillRow)
         } else if showInlineLoad {
-            if let error = store.skills.error {
-                if inSection {
-                    HStack(spacing: 12) {
-                        Label(error, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
-                        Spacer(minLength: 8)
-                        Button("Retry") { store.loadSkills(force: true) }
-                            .frame(minWidth: 44, minHeight: 44)
-                            .accessibilityIdentifier("memorySkillsRetry")
-                    }
-                } else {
-                    PageLoadErrorRow(message: error, id: "memorySkillsRetry") { store.loadSkills(force: true) }
-                }
-            } else {
-                ProgressView()
-                    .frame(maxWidth: .infinity)
-                    .task(id: ObjectIdentifier(store)) { store.loadSkills() }
-            }
+            MemoryInlineLoadRow(
+                error: store.skills.error,
+                retryId: "memorySkillsRetry",
+                inSection: inSection,
+                taskId: ObjectIdentifier(store),
+                load: { store.loadSkills() },
+                retry: { store.loadSkills(force: true) }
+            )
         }
     }
 }

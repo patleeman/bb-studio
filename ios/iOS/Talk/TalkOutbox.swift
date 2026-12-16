@@ -178,8 +178,9 @@ final class TalkOutbox: ObservableObject {
                 metadata = directory.appendingPathComponent("\(entry.0).json")
             } else if file.lastPathComponent.hasSuffix(".audio.pending") {
                 let name = String(file.lastPathComponent.dropLast(".audio.pending".count))
-                metadata = directory.appendingPathComponent("\(name).metadata.pending")
-                if let data = try? Data(contentsOf: metadata!), let entry = try? JSONDecoder().decode(Entry.self, from: data), activeSessions.contains(entry.sessionId) { throw activeCaptureError }
+                let metaURL = directory.appendingPathComponent("\(name).metadata.pending")
+                metadata = metaURL
+                if let data = try? Data(contentsOf: metaURL), let entry = try? JSONDecoder().decode(Entry.self, from: data), activeSessions.contains(entry.sessionId) { throw activeCaptureError }
             } else {
                 metadata = file.deletingPathExtension().appendingPathExtension("json")
             }
@@ -404,7 +405,7 @@ final class TalkOutbox: ObservableObject {
 
     private func run() async {
         var backoff: Double = 2
-        while true {
+        while !Task.isCancelled {
             let client = currentClient()
             await deleteDiscarded(using: client)
             await upload(&backoff, using: client)

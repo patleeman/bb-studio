@@ -53,19 +53,14 @@ struct HistoryLayerContent: View {
             case .conversations: ConversationRows(store: store, query: query, words: words, open: open)
             }
         } else if showInlineLoad {
-            if let loadError {
-                HStack(spacing: 12) {
-                    Label(loadError, systemImage: "exclamationmark.triangle").foregroundStyle(.secondary)
-                    Spacer(minLength: 8)
-                    Button("Retry") { store.loadHistory(force: true) }
-                        .frame(minWidth: 44, minHeight: 44)
-                        .accessibilityIdentifier("memoryHistoryRetry")
-                }
-            } else {
-                ProgressView()
-                    .frame(maxWidth: .infinity)
-                    .task(id: ObjectIdentifier(store)) { store.loadHistory() }
-            }
+            MemoryInlineLoadRow(
+                error: loadError,
+                retryId: "memoryHistoryRetry",
+                inSection: true,
+                taskId: ObjectIdentifier(store),
+                load: { store.loadHistory() },
+                retry: { store.loadHistory(force: true) }
+            )
         }
     }
 }

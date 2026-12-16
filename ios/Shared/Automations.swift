@@ -124,7 +124,7 @@ extension BBClient {
     }
 
     public func runAutomation(_ automation: Automation) async throws {
-        let _: JSONValue = try await rpc(
+        try await rpcVoid(
             "automations", "automations_run",
             ["projectId": .string(automation.projectId), "automationId": .string(automation.id), "idempotencyKey": .string(UUID().uuidString)])
     }

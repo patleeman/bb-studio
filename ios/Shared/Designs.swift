@@ -279,12 +279,12 @@ extension BBClient {
     }
 
     public func renameDesign(_ id: String, name: String) async throws {
-        let _: JSONValue = try await rpc("studio", Studio.Method.designs_renameDesign, ["id": .string(id), "name": .string(name)])
+        try await rpcVoid("studio", Studio.Method.designs_renameDesign, ["id": .string(id), "name": .string(name)])
     }
 
     /// Resolving moves the comment to Resolved, as on desktop; `false` reopens it.
     public func resolveDesignComment(_ id: String, resolved: Bool = true) async throws {
-        let _: JSONValue = try await rpc("studio", Studio.Method.designs_resolveComment, ["id": .string(id), "resolved": .bool(resolved)])
+        try await rpcVoid("studio", Studio.Method.designs_resolveComment, ["id": .string(id), "resolved": .bool(resolved)])
     }
 
     /// A comment pinned to a spot: the element the screen found there (or the page,
@@ -293,7 +293,6 @@ extension BBClient {
     @discardableResult
     public func addDesignComment(_ designId: String, screenId: String, step: String, pick: DesignPick, body: String,
                                  marks: [DesignMark] = [], send: Bool) async throws -> Bool {
-        struct Result: Decodable { var sent: Bool }
         var input: [String: JSONValue] = [
             "designId": .string(designId), "screenId": .string(screenId), "step": .string(step),
             // Studio's limits count UTF-16, as JavaScript does.
@@ -303,17 +302,14 @@ extension BBClient {
         ]
         if let anchor = pick.anchor { input["anchor"] = anchor.json }
         if !marks.isEmpty { input["marks"] = .array(marks.prefix(DesignSketch.maxMarks).map(\.json)) }
-        let result: Result = try await rpc("studio", Studio.Method.designs_addComment, .object(input))
-        return result.sent
+        return try await rpcField("studio", Studio.Method.designs_addComment, .object(input), field: "sent")
     }
 
     /// Adds the user's reply to a comment's thread; Studio sends it on to the agent when the comment was sent.
     @discardableResult
     public func replyDesignComment(_ id: String, body: String) async throws -> Bool {
-        struct Result: Decodable { var sent: Bool }
-        let result: Result = try await rpc("studio", Studio.Method.designs_replyComment,
-                                           ["id": .string(id), "body": .string(body.utf16Prefix(4000))])
-        return result.sent
+        try await rpcField("studio", Studio.Method.designs_replyComment,
+                           ["id": .string(id), "body": .string(body.utf16Prefix(4000))], field: "sent")
     }
 
     /// A screen's versions, newest first (the newest is the screen as it is now).
@@ -353,7 +349,7 @@ extension BBClient {
     }
 
     public func deleteDesign(_ id: String) async throws {
-        let _: JSONValue = try await rpc("studio", Studio.Method.designs_deleteDesign, ["id": .string(id)])
+        try await rpcVoid("studio", Studio.Method.designs_deleteDesign, ["id": .string(id)])
     }
 
     /// The screen's raw HTML (`download=1`), or its steps as printable pages (`print`).
@@ -369,12 +365,12 @@ extension BBClient {
     }
 
     public func deleteDesignComment(_ id: String) async throws {
-        let _: JSONValue = try await rpc("studio", Studio.Method.designs_deleteComment, ["id": .string(id)])
+        try await rpcVoid("studio", Studio.Method.designs_deleteComment, ["id": .string(id)])
     }
 
     /// Sends the comment to the design's conversation for the agent to act on.
     public func sendDesignComment(_ id: String) async throws {
-        let _: JSONValue = try await rpc("studio", Studio.Method.designs_sendComment, ["id": .string(id)])
+        try await rpcVoid("studio", Studio.Method.designs_sendComment, ["id": .string(id)])
     }
 
     public static func isDesignId(_ value: String) -> Bool {

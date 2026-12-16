@@ -42,6 +42,7 @@ final class TalkRecorder: ObservableObject {
     private let capture: SegmentCapture
     private let permission: () async -> Bool
     private var heartbeatTask: Task<Void, Never>?
+    private var watchTask: Task<Void, Never>?
     private var handoff: TalkHandoff?
     private var stoppedSegments: Int?
     private var completing = false
@@ -81,6 +82,8 @@ final class TalkRecorder: ObservableObject {
     /// A recorder dropped mid-capture (its view went away) releases the
     /// microphone, the audio session, and any idle-timer hold; what it captured stays in the journal.
     deinit {
+        heartbeatTask?.cancel()
+        watchTask?.cancel()
         if keepingAwake {
             Task { @MainActor in
                 TalkRecorder.activeKeepAwakeCount = max(0, TalkRecorder.activeKeepAwakeCount - 1)
@@ -294,7 +297,7 @@ final class TalkRecorder: ObservableObject {
         // Late segments from the capture's last cut go nowhere.
         handoff = nil
         if phase == .recording || phase == .finishing { _ = stopCapture() }
-        else { heartbeatTask?.cancel(); setKeepAwake(false) }
+        else { heartbeatTask?.cancel(); watchTask?.cancel(); setKeepAwake(false) }
         needsRecovery = false
         phase = .idle
         startedAt = nil
@@ -314,6 +317,9 @@ final class TalkRecorder: ObservableObject {
         let segments = capture.stop()
         stoppedSegments = segments
         heartbeatTask?.cancel()
+        heartbeatTask = nil
+        watchTask?.cancel()
+        watchTask = nil
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
         if let recordingId { LiveItems.recordingEnded(recordingId) }
         return segments
@@ -346,10 +352,11 @@ final class TalkRecorder: ObservableObject {
     /// Flags a microphone that sends only silence, and restarts a capture whose
     /// audio stopped arriving (an interruption or a route change it missed).
     private func watchInput() {
-        Task { [weak self] in
-            while let self, self.phase == .recording {
+        watchTask?.cancel()
+        watchTask = Task { [weak self] in
+            while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(1))
-                guard self.phase == .recording, let startedAt = self.startedAt else { return }
+                guard !Task.isCancelled, let self, self.phase == .recording, let startedAt = self.startedAt else { return }
                 let stats = self.capture.stats()
                 if stats.stalled, Date().timeIntervalSince(startedAt) > 2 {
                     log.error("capture: no audio for 2s, restarting")
@@ -438,7 +445,7 @@ final class SegmentCapture: @unchecked Sendable {
     static let noMicrophone = "No microphone is available."
 
     private let makeEngine: () -> CaptureEngine
-    private var engine: CaptureEngine!
+    private var engine: CaptureEngine?
     private let audioSession: AudioSessionControl
     /// The recorder's session config, set again when the input reads 0 Hz.
     var sessionConfig: VoiceAudioConfig?
@@ -461,7 +468,11 @@ final class SegmentCapture: @unchecked Sendable {
     private var tracker = LevelTracker()
     private var onSegment: ((CapturedSegment) -> Void)?
     private var onLevel: ((Float) -> Void)?
-    private var capturing = false
+    private let capturingLock = OSAllocatedUnfairLock(initialState: false)
+    private var capturing: Bool {
+        get { capturingLock.withLock { $0 } }
+        set { capturingLock.withLock { $0 = newValue } }
+    }
     var isCapturing: Bool { capturing }
     private var observers: [NSObjectProtocol] = []
     private var restartTask: Task<Void, Never>?
@@ -474,6 +485,14 @@ final class SegmentCapture: @unchecked Sendable {
     init(makeEngine: @escaping () -> CaptureEngine = { SystemCaptureEngine() }, audioSession: AudioSessionControl = AVAudioSession.sharedInstance()) {
         self.makeEngine = makeEngine
         self.audioSession = audioSession
+    }
+
+    deinit {
+        restartTask?.cancel()
+        observers.forEach(NotificationCenter.default.removeObserver)
+        engineObserver.map(NotificationCenter.default.removeObserver)
+        engine?.removeTap()
+        engine?.stop()
     }
 
     @MainActor
@@ -507,7 +526,9 @@ final class SegmentCapture: @unchecked Sendable {
                 let type = (note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt)
                     .flatMap(AVAudioSession.InterruptionType.init(rawValue:))
                 log.info("capture: interruption \(type == .began ? "began" : "ended", privacy: .public)")
-                if type == .ended { self?.restart() }
+                if type == .ended {
+                    Task { @MainActor [weak self] in self?.restart() }
+                }
             },
             // A headset or the car connecting: record from its mic. The engine's configuration change
             // above restarts capture on it.
@@ -528,22 +549,23 @@ final class SegmentCapture: @unchecked Sendable {
     /// and can change the input format; pick up where it left off.
     private func observeEngine() {
         engineObserver.map(NotificationCenter.default.removeObserver)
-        engineObserver = engine.notificationObject.map {
+        engineObserver = engine?.notificationObject.map {
             NotificationCenter.default.addObserver(forName: .AVAudioEngineConfigurationChange, object: $0, queue: .main) { [weak self] _ in
                 log.info("capture: audio configuration changed")
-                self?.restart()
+                Task { @MainActor [weak self] in self?.restart() }
             }
         }
     }
 
     /// Starts the engine again after it stopped, retrying while a new route settles.
+    @MainActor
     func restart() {
         guard capturing else { return }
         restartTask?.cancel()
         restartTask = Task { @MainActor [weak self] in
             guard let self, self.capturing, !Task.isCancelled else { return }
-            self.engine.stop()
-            self.engine.removeTap()
+            self.engine?.stop()
+            self.engine?.removeTap()
             self.queue.sync { self.lastAudioAt = Date() }
             try? self.audioSession.setActive(true, options: [])
             try? VoiceAudioConfig.preferBluetoothInput(self.audioSession)
@@ -564,7 +586,7 @@ final class SegmentCapture: @unchecked Sendable {
         for (attempt, delay) in retryDelays.enumerated() {
             if delay > 0 { try? await Task.sleep(for: .milliseconds(delay)) }
             guard capturing, !Task.isCancelled else { return }
-            if engine.isRunning { return }
+            if engine?.isRunning == true { return }
             do {
                 try startEngine()
                 trace?("try \(attempt + 1): started")
@@ -572,7 +594,7 @@ final class SegmentCapture: @unchecked Sendable {
                 return
             } catch {
                 lastError = error
-                engine.removeTap()
+                engine?.removeTap()
                 trace?("try \(attempt + 1): \(error.localizedDescription)")
                 log.error("capture start, try \(attempt + 1): \(error.localizedDescription, privacy: .public)")
                 guard Self.isNoMicrophone(error) else { continue }
@@ -580,7 +602,7 @@ final class SegmentCapture: @unchecked Sendable {
                     try? sessionConfig.apply(to: audioSession)
                     try? audioSession.setActive(true, options: [])
                 }
-                engine.stop()
+                engine?.stop()
                 engine = makeEngine()
                 observeEngine()
             }
@@ -594,7 +616,7 @@ final class SegmentCapture: @unchecked Sendable {
     }
 
     private func startEngine() throws {
-        guard let inputFormat = engine.inputFormat() else {
+        guard let engine, let inputFormat = engine.inputFormat() else {
             throw NSError(domain: "Talk", code: 1, userInfo: [NSLocalizedDescriptionKey: Self.noMicrophone])
         }
         let converter = AVAudioConverter(from: inputFormat, to: format)
@@ -636,10 +658,11 @@ final class SegmentCapture: @unchecked Sendable {
         observers = []
         engineObserver.map(NotificationCenter.default.removeObserver)
         engineObserver = nil
-        log.info("capture stop: engine running \(self.engine.isRunning), frames \(self.segmentFrames)")
-        engine.removeTap()
-        engine.stop()
+        let wasRunning = engine?.isRunning ?? false
+        engine?.removeTap()
+        engine?.stop()
         return queue.sync {
+            log.info("capture stop: engine running \(wasRunning), frames \(self.segmentFrames)")
             closeSegment()
             return index
         }

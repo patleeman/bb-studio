@@ -1,6 +1,7 @@
 #if DEBUG
 import SwiftUI
 import UIKit
+@testable import BBStudio
 
 /// A deterministic, offline replay of what a chat does to its transcript:
 /// streaming, bursts, a long history paged in from the top, images and

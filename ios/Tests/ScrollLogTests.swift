@@ -42,12 +42,6 @@ final class ScrollLogTests: XCTestCase {
         }
     }
 
-    func testARestoreAnchorLogsItsRowIdOnly() {
-        XCTAssertEqual(ScrollLog.describe(.bottom), "bottom")
-        XCTAssertEqual(ScrollLog.describe(.message("a149", offset: 82)), "message a149 offset=82.0")
-        XCTAssertEqual(ScrollLog.describe(.message("Call me tonight", offset: 0)), "message ?15 offset=0.0")
-    }
-
     func testAGeometryLineHoldsNumbersAndIdsOnly() {
         let secret = "Wire the deposit to account 4471 before Friday"
         let line = ScrollLog.geometryLine(offset: 2353, content: 2997, container: 378, insetTop: 82, insetBottom: 218,

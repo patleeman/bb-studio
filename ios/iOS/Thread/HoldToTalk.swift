@@ -27,7 +27,8 @@ final class HoldToTalk: ObservableObject {
     /// Where this talk's words go when it finishes.
     private var delivery: (String) -> Void = { _ in }
 
-    private let recorder = TalkRecorder(client: AppModel.shared.client)
+    private var recorder = TalkRecorder(client: AppModel.shared.client)
+    private var recorderServerURL = AppModel.shared.client.baseURL
     private var starting: Task<Void, Never>?
     private var watching: UUID?
     private var interruptions: AnyCancellable?
@@ -49,6 +50,13 @@ final class HoldToTalk: ObservableObject {
             }
     }
 
+    deinit {
+        starting?.cancel()
+        if let token = watching {
+            Task { @MainActor in VoiceClock.shared.unsubscribe(token) }
+        }
+    }
+
     var isActive: Bool { state != .idle && state != .sending }
 
     /// A tap on the mic: dictate inline, into the draft.
@@ -62,6 +70,11 @@ final class HoldToTalk: ObservableObject {
 
     private func start(_ mode: State) {
         guard state == .idle else { return }
+        let client = AppModel.shared.client
+        if recorderServerURL != client.baseURL {
+            recorder = TalkRecorder(client: client)
+            recorderServerURL = client.baseURL
+        }
         state = mode
         error = nil
         cancelled = false
@@ -152,18 +165,19 @@ final class HoldToTalk: ObservableObject {
         if state == .cancelling { return cancel() }
         state = .sending
         let started = starting
-        Task {
+        Task { [weak self] in
             await started?.value
-            defer { stop() }
-            guard recorder.phase == .recording else {
-                if case .failed(let message) = recorder.phase { error = message }
-                await recorder.discard()
+            guard let self else { return }
+            defer { self.stop() }
+            guard self.recorder.phase == .recording else {
+                if case .failed(let message) = self.recorder.phase { self.error = message }
+                await self.recorder.discard()
                 return
             }
-            let spoken = (await recorder.finish() ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            if case .failed(let message) = recorder.phase { error = message; return }
+            let spoken = (await self.recorder.finish() ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            if case .failed(let message) = self.recorder.phase { self.error = message; return }
             guard !spoken.isEmpty else { return }
-            delivery(spoken)
+            self.delivery(spoken)
             UINotificationFeedbackGenerator().notificationOccurred(.success)
         }
     }
@@ -175,12 +189,13 @@ final class HoldToTalk: ObservableObject {
         cancelled = true
         state = .sending
         let started = starting
-        Task {
+        Task { [weak self] in
+            guard let self else { return }
             // A start still in flight sees the discard and throws away what it made.
-            if started != nil { await recorder.discard() }
+            if started != nil { await self.recorder.discard() }
             await started?.value
-            await recorder.discard()
-            stop()
+            await self.recorder.discard()
+            self.stop()
         }
     }
 

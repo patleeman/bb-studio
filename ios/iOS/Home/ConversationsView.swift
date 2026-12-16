@@ -1111,61 +1111,6 @@ private extension BotInfo {
     var archivedListKey: String { id ?? "\(name)-\(archivedAt ?? 0)" }
 }
 
-/// BB's threads that belong to no Bot, by project: closed until opened, each project too.
-private struct HomeProjectsSection: View {
-    @ObservedObject var projects: HomeProjects
-    @Binding var open: Bool
-    let openThread: (String) -> Void
-    @State private var openProjects: Set<String> = []
-
-    var body: some View {
-        Section {
-            Button { withAnimation(.snappy) { open.toggle() } } label: {
-                HStack(spacing: 8) {
-                    Label("Projects", systemImage: "folder")
-                    Spacer(minLength: 4)
-                    if projects.loading { ProgressView().controlSize(.small) }
-                    Image(systemName: open ? "chevron.down" : "chevron.right").font(.footnote.weight(.semibold)).foregroundStyle(.secondary)
-                }
-                .contentShape(.rect)
-            }
-            .tint(.primary)
-            .accessibilityLabel(open ? "Projects, open" : "Projects")
-            .accessibilityIdentifier("homeProjects")
-            if open {
-                let groups = projects.groups(query: "")
-                if let error = projects.error {
-                    Text(error).font(.footnote).foregroundStyle(.secondary)
-                } else if projects.loaded && groups.isEmpty {
-                    Text("No threads outside the Bots").font(.footnote).foregroundStyle(.secondary)
-                }
-                ForEach(groups) { group in
-                    Button {
-                        withAnimation(.snappy) {
-                            if openProjects.contains(group.id) { openProjects.remove(group.id) } else { openProjects.insert(group.id) }
-                        }
-                    } label: {
-                        HStack(spacing: 6) {
-                            Image(systemName: openProjects.contains(group.id) ? "chevron.down" : "chevron.right")
-                                .font(.caption2.weight(.semibold)).foregroundStyle(.secondary).frame(width: 14)
-                            Text(group.name).font(.subheadline.weight(.semibold)).lineLimit(1)
-                            Spacer(minLength: 4)
-                            Text("\(group.count)").font(.footnote).monospacedDigit().foregroundStyle(.secondary)
-                        }
-                        .padding(.leading, 8)
-                        .contentShape(.rect)
-                    }
-                    .tint(.primary)
-                    .accessibilityIdentifier("homeProject-\(group.id)")
-                    if openProjects.contains(group.id) {
-                        ForEach(group.lines) { line in HomeProjectThread(line: line, project: nil) { openThread(line.thread.id) } }
-                    }
-                }
-            }
-        }
-    }
-}
-
 struct HomeProjectThread: View {
     let line: ProjectThreads.Line
     let project: String?

@@ -44,7 +44,12 @@ final class RecordingPlayer: ObservableObject {
     private var generation = 0
     private var ticker: Timer?
     private var observers: [NSObjectProtocol] = []
-    private var remoteTargets: [(MPRemoteCommand, Any)] = []
+    private struct RemoteTarget: @unchecked Sendable {
+        let command: MPRemoteCommand
+        let target: Any
+    }
+
+    private var remoteTargets: [RemoteTarget] = []
 
     init() {
         engine.attach(node)
@@ -72,10 +77,18 @@ final class RecordingPlayer: ObservableObject {
     deinit {
         observers.forEach(NotificationCenter.default.removeObserver)
         ticker?.invalidate()
+        loads.values.forEach { $0.cancel() }
+        let targets = remoteTargets
+        if !targets.isEmpty {
+            Task { @MainActor in
+                targets.forEach { $0.command.removeTarget($0.target) }
+            }
+        }
     }
 
     func configure(client: BBClient, recordingId: String, title: String, segments: [Segment]) {
         if self.recordingId != recordingId {
+            loads.values.forEach { $0.cancel() }
             buffers = [:]
             loads = [:]
         }
@@ -121,24 +134,25 @@ final class RecordingPlayer: ObservableObject {
         error = nil
         loading = true
         let generation = generation
-        Task {
+        Task { [weak self] in
+            guard let self else { return }
             do {
                 guard generation == self.generation else { return }
-                try activate()
-                let buffer = try await buffer(first)
+                try self.activate()
+                let buffer = try await self.buffer(first)
                 guard generation == self.generation else { return }
-                schedule(first, buffer: buffer, fromMs: ms - start(segments[first]))
-                node.play()
-                loading = false
-                playing = true
-                startTicker()
-                updateNowPlaying()
-                queueAfter(first)
+                self.schedule(first, buffer: buffer, fromMs: ms - self.start(self.segments[first]))
+                self.node.play()
+                self.loading = false
+                self.playing = true
+                self.startTicker()
+                self.updateNowPlaying()
+                self.queueAfter(first)
             } catch {
                 guard generation == self.generation else { return }
-                loading = false
-                engine.pause()
-                self.error = "Couldn't play this recording: \(client.map { BBClient.describe(error, server: $0.baseURL) } ?? error.localizedDescription)"
+                self.loading = false
+                self.engine.pause()
+                self.error = "Couldn't play this recording: \(self.client.map { BBClient.describe(error, server: $0.baseURL) } ?? error.localizedDescription)"
             }
         }
     }
@@ -155,7 +169,7 @@ final class RecordingPlayer: ObservableObject {
     func stop() {
         reset()
         engine.stop()
-        remoteTargets.forEach { $0.0.removeTarget($0.1) }
+        remoteTargets.forEach { $0.command.removeTarget($0.target) }
         remoteTargets = []
         MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
@@ -194,15 +208,15 @@ final class RecordingPlayer: ObservableObject {
         let next = index + 1
         guard next < segments.count else { return }
         let generation = generation
-        Task {
+        Task { [weak self] in
+            guard let self, generation == self.generation else { return }
+            let buffer = try? await self.buffer(next)
             guard generation == self.generation else { return }
-            let buffer = try? await buffer(next)
-            guard generation == self.generation else { return }
-            guard let buffer else { return queueAfter(next) }
-            if drained {
-                play(from: start(segments[next]))
+            guard let buffer else { return self.queueAfter(next) }
+            if self.drained {
+                self.play(from: self.start(self.segments[next]))
             } else {
-                schedule(next, buffer: buffer, fromMs: 0)
+                self.schedule(next, buffer: buffer, fromMs: 0)
             }
         }
     }
@@ -353,7 +367,7 @@ final class RecordingPlayer: ObservableObject {
                 MainActor.assumeIsolated { action(event) }
                 return .success
             }
-            remoteTargets.append((command, target))
+            remoteTargets.append(RemoteTarget(command: command, target: target))
         }
         on(center.playCommand) { [weak self] _ in if self?.playing == false { self?.toggle() } }
         on(center.pauseCommand) { [weak self] _ in if self?.playing == true { self?.pause() } }

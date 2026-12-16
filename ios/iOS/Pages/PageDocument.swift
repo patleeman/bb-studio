@@ -21,16 +21,7 @@ struct PageBlock: Identifiable, Equatable {
 }
 
 enum PageDocument {
-    private final class Box {
-        let blocks: [PageBlock]
-        init(_ blocks: [PageBlock]) { self.blocks = blocks }
-    }
-
-    nonisolated(unsafe) private static let cache: NSCache<NSString, Box> = {
-        let cache = NSCache<NSString, Box>()
-        cache.countLimit = 50
-        return cache
-    }()
+    private static let cache = StringKeyedCache<[PageBlock]>(countLimit: 50)
     nonisolated(unsafe) private static let listRegex = /\s{0,3}(?:[-*+]|\d+[.)])\s.*/
 
     /// Studio's short block id (markdown.ts `shortId`): the id without dashes, its first 8 characters.
@@ -39,10 +30,7 @@ enum PageDocument {
     }
 
     static func parse(_ source: String) -> [PageBlock] {
-        if let hit = cache.object(forKey: source as NSString) { return hit.blocks }
-        let blocks = parseUncached(source)
-        cache.setObject(Box(blocks), forKey: source as NSString)
-        return blocks
+        cache.getOrInsert(source) { parseUncached(source) }
     }
 
     /// Splits at id lines outside code fences and toggles, at no indent; ids

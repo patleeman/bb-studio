@@ -265,25 +265,42 @@ extension BBClient {
 final class CouncilsStore: ObservableObject {
     @Published private(set) var councils: [CouncilSummary] = []
     @Published private(set) var loaded = false
+    @Published private(set) var error: String?
 
     func load(client: BBClient) async {
         do {
             councils = try await client.councilsList(archived: false)
+            error = nil
             loaded = true
         } catch {
+            self.error = error.localizedDescription
             loaded = true
         }
     }
 
     func archive(_ councilId: String, client: BBClient) async {
+        let previous = councils
         councils.removeAll { $0.id == councilId }
-        try? await client.councilArchive(councilId, archived: true)
-        await load(client: client)
+        error = nil
+        do {
+            try await client.councilArchive(councilId, archived: true)
+            await load(client: client)
+        } catch {
+            councils = previous
+            self.error = error.localizedDescription
+        }
     }
 
     func delete(_ councilId: String, client: BBClient) async {
+        let previous = councils
         councils.removeAll { $0.id == councilId }
-        try? await client.councilDelete(councilId)
-        await load(client: client)
+        error = nil
+        do {
+            try await client.councilDelete(councilId)
+            await load(client: client)
+        } catch {
+            councils = previous
+            self.error = error.localizedDescription
+        }
     }
 }

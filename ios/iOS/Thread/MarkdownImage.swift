@@ -125,9 +125,7 @@ extension BBClient {
 
     /// Studio's route for a local image path in a page (plugins/…/pages/local-images.ts).
     static func pageLocalImagePath(pageId: String, path: String) -> String {
-        let allowed = CharacterSet.alphanumerics.union(CharacterSet(charactersIn: "-._~"))
-        let encode = { (value: String) in value.addingPercentEncoding(withAllowedCharacters: allowed) ?? value }
-        return "/api/v1/plugins/studio/http/pages/local-image?page=\(encode(pageId))&path=\(encode(path))"
+        "/api/v1/plugins/studio/http/pages/local-image?page=\(pageId.urlQueryValueEncoded)&path=\(path.urlQueryValueEncoded)"
     }
 
     /// Any file on the thread's host, as BB web loads a reply's images.

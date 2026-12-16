@@ -44,6 +44,7 @@ struct ArtifactView: View {
         page
         .task(id: "\(version?.id ?? ""):\(textAttempt)") { await loadText() }
         .task {
+            if let existing = listener { app.realtime.removeListener(existing) }
             listener = app.realtime.listen { event in
                 // Studio sends it on its `artifacts` channel.
                 guard case .pluginSignal("studio", "artifacts", let payload) = event else { return }
@@ -52,7 +53,12 @@ struct ArtifactView: View {
             }
             await load()
         }
-        .onDisappear { if let listener { app.realtime.removeListener(listener) } }
+        .onDisappear {
+            if let listener {
+                app.realtime.removeListener(listener)
+                self.listener = nil
+            }
+        }
         .alert("Rename", isPresented: $renaming) {
             TextField("Title", text: $newTitle)
             Button("Cancel", role: .cancel) {}
@@ -91,18 +97,7 @@ struct ArtifactView: View {
                 ProgressView()
             }
         }
-        .overlay(alignment: .bottom) {
-            if let notice {
-                Text(notice)
-                    .font(.subheadline.weight(.medium))
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .background(.regularMaterial, in: .capsule)
-                    .padding(.bottom, 12)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-        }
-        .animation(.snappy, value: notice)
+        .noticeOverlay(notice)
         .screenToolbar(artifact?.displayTitle ?? "App", actions: artifact.map(actions) ?? [])
         .sheet(isPresented: $showingRelated) { RelatedView(pluginId: "artifacts", itemId: id) }
     }

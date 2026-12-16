@@ -36,23 +36,7 @@ struct ThreadView: View {
     @State var findQuery = ""
     @State var findIndex = 0
     @State var composerFocused = false
-    /// Follow new output only while the reader is at the bottom.
-    @State private var atBottom = true
-    @State private var atTop = false
-    /// Where the timeline's end is, and whether it follows it. Not state: it
-    /// changes with every scroll frame, and nothing draws from it.
-    @State private var end = TranscriptEnd()
-    /// Rebuilds the timeline so it opens at the bottom of the server's rows.
-    @State private var timelineKey = 0
-    @State private var scrollPhase = ScrollPhase.idle
-    /// Ends `keepAtEnd`'s hold once an animated scroll has stopped moving.
-    @State private var animationWatch: Task<Void, Never>?
     @State var reactionSettings = ReactionSettings.defaults
-    /// The scroll position, outside this view's state: as state, each
-    /// scroll request (ten a second while a fold restores) redrew all of this.
-    @State private var scroller = TranscriptScroller()
-    @State private var resizeAnchor = TranscriptResizeAnchor()
-    @State private var resizeRestore: Task<Void, Never>?
     @State var pickingSendTime = false
     @State var showingFiles = false
     @State var showingHistory = false
@@ -255,8 +239,6 @@ struct ThreadView: View {
         }
         .onDisappear {
             saveDraftLocally()
-            resizeRestore?.cancel()
-            resizeAnchor.cancel()
         }
     }
 
@@ -303,21 +285,6 @@ struct ThreadView: View {
         }
     }
 
-    @ViewBuilder private var jumpButton: some View {
-        if !atBottom {
-            Button { scrollToBottom() } label: {
-                Image(systemName: "arrow.down")
-                    .font(.body.weight(.semibold))
-                    .frame(width: 40, height: 40)
-            }
-            .buttonStyle(.glass)
-            .clipShape(.circle)
-            .padding(12)
-            .transition(.scale.combined(with: .opacity))
-            .accessibilityLabel("Jump to latest")
-        }
-    }
-
     /// For the Thread menu and its shortcuts.
     private var actions: ThreadActions {
         let stop: (() -> Void)? = model.thread?.isRunning == true && !isWorker ? { Task { await model.stop() } } : nil
@@ -337,123 +304,19 @@ struct ThreadView: View {
         return !["inProgress", "running", "pending"].contains(last.status ?? "")
     }
 
-    /// The page goes in above the reader, so bring back what was the first
-    /// item. By id rather than offset: rows above are only estimated heights.
-    private func loadOlder() async -> OlderPage {
-        let first = model.shownItems.first?.id
-        guard let first else { return .nothing }
-        let result = await model.loadOlder()
-        ScrollLog.request("loadOlder \(result) keep \(ScrollLog.id(first))")
-        if result == .added { read(first, anchor: .top) }
-        return result
-    }
-
-    /// Past this, the timeline is past its last row rather than bouncing.
-    private static let pastEndSlack: CGFloat = 40
-    private static let bottomId = "timeline-bottom"
-
-    /// Keeps the timeline at its end, by point: the last valid offset of the
-    /// measured content. While the reader follows the end, any change that
-    /// moves it (a reply streaming in, the keyboard opening or closing,
-    /// quick replies going) brings the newest row back to the bottom; and
-    /// a timeline resting past its end, following or not, comes back to it.
-    ///
-    /// By point, because the alternatives miss: pinned to the marker's id,
-    /// SwiftUI kept the offset when the bottom inset changed, a keyboard of
-    /// black under the last row once it closed; pinned to the bottom edge,
-    /// it landed one bottom inset past the end (428 pt with the Duo's
-    /// keyboard up, where only 168 pt of chat shows: a black screen) on
-    /// every streamed update.
-    private func keepAtEnd() {
-        guard scrollPhase == .idle || end.animationOver, !resizeAnchor.restoring else {
-            if end.pastEnd > 0.5 || end.following { ScrollLog.request("keepAtEnd held phase=\(scrollPhase) restoring=\(resizeAnchor.restoring) past=\(end.pastEnd)") }
-            return
-        }
-        guard end.following || end.pastEnd > 0.5 else { return }
-        let target = end.geometry.lastPoint
-        guard abs(end.geometry.point - target) > 0.5 else { return }
-        ScrollLog.request("keepAtEnd following=\(end.following) from \(end.geometry.point) to \(target)")
-        #if DEBUG
-        RenderCount.bump("keepAtEnd.scroll")
-        #endif
-        scroller.scrollTo(y: target)
-    }
-
-    /// SwiftUI's animated scroll can end without the phase going back to idle.
-    /// Aimed at the end of a new row's estimated height, its target is gone
-    /// once the row measures shorter: the offset snaps back to where it
-    /// started and the phase stays "animating". `keepAtEnd` then held for
-    /// good, the newest row under the composer, and under the keyboard once
-    /// it came back. So while the phase says animating, an offset that hasn't
-    /// moved for `animationStill` is an animation that is over, and the end
-    /// is `keepAtEnd`'s again. A phase change starts over.
-    private func watchAnimation() {
-        animationWatch?.cancel()
-        animationWatch = Task { @MainActor in
-            while !Task.isCancelled, scrollPhase == .animating, !end.animationOver {
-                try? await Task.sleep(for: .milliseconds(100))
-                guard !Task.isCancelled, scrollPhase == .animating else { return }
-                let still = Date.now.timeIntervalSince(end.moved)
-                if still >= Self.animationStill {
-                    end.animationOver = true
-                    // A reader's scroll that ended here, without the phase
-                    // reaching idle, still decides following from where it
-                    // rested; otherwise a fling up from the end kept
-                    // "following" and keepAtEnd took the reader back down.
-                    if end.readerScrolling {
-                        end.following = end.geometry.nearEnd
-                        end.readerScrolling = false
-                    }
-                    ScrollLog.request(String(format: "animation over: still %.2fs, phase=animating", still))
-                    keepAtEnd()
-                }
-            }
-        }
-    }
-
-    /// An animated scroll moves every frame; this long without, it's over.
-    private static let animationStill: TimeInterval = 0.3
-
-    /// Takes the reader to a row (unread, a find match, where they were):
-    /// not following the end, or the next change would carry them off it.
+    /// Takes the reader to a row (unread, a find match, where they were).
     private func read(_ id: String, anchor: UnitPoint) {
         #if DEBUG
         RenderCount.bump("read")
         #endif
-        if transcriptV2.controller != nil { return transcriptV2.scrollTo(id, position: anchor == .center ? .center : .top) }
-        end.following = false
-        scroller.scrollTo(id: id, anchor: anchor)
+        transcriptV2.scrollTo(id, position: anchor == .center ? .center : .top)
     }
 
-    /// Follows the end from now on. Near it, a short animated scroll; from
-    /// far up, a jump to the marker's id, which lays the end out at once in
-    /// the lazy stack (a point there is only an estimate), and `keepAtEnd`
-    /// then settles on the measured end. An animated scroll to an id in a
-    /// lazy stack re-aims as unmeasured rows above measure in: after a send
-    /// in a long chat of uneven rows, the whole transcript visibly scrolled
-    /// past.
     private func scrollToBottom(animated: Bool = true) {
         #if DEBUG
         RenderCount.bump("scrollToBottom")
         #endif
-        if transcriptV2.controller != nil { return transcriptV2.jumpToLatest(animated: animated) }
-        ScrollLog.request("scrollToBottom animated=\(animated) atBottom=\(atBottom) pastEnd=\(end.pastEnd)")
-        end.following = true
-        if end.markerVisible || atBottom {
-            if animated {
-                withAnimation(.snappy) { scroller.scrollTo(y: end.geometry.lastPoint) }
-                // Still "animating" from one that never reported its end, the
-                // phase won't change for this one: watch it from here.
-                if scrollPhase == .animating {
-                    end.animationOver = false
-                    watchAnimation()
-                }
-            } else {
-                scroller.scrollTo(y: end.geometry.lastPoint)
-            }
-        } else {
-            scroller.scrollTo(id: Self.bottomId, anchor: .bottom)
-        }
+        transcriptV2.jumpToLatest(animated: animated)
     }
 
     /// Messages containing the find text, newest first.
@@ -555,35 +418,6 @@ private struct ThreadFeedback: ViewModifier {
 
     /// For the haptics on a count: it went up.
     private static func grew(_ old: Int, _ new: Int) -> Bool { new > old }
-}
-
-/// The timeline's end as measured: how far the view runs past the last
-/// row, the `ScrollPosition` point that puts the last row at the bottom,
-/// the point it's at now, and whether that's near the end.
-private struct EndGeometry: Equatable {
-    var distance: CGFloat = 0
-    var lastPoint: CGFloat = 0
-    var point: CGFloat = 0
-    var nearEnd = true
-    var bottomInset: CGFloat = 0
-}
-
-private final class TranscriptEnd {
-    var geometry = EndGeometry()
-    /// How far the timeline is scrolled past its last row (0 when it isn't).
-    var pastEnd: CGFloat { geometry.distance }
-    var markerVisible = false
-    /// The newest row stays at the bottom. Opens true (the chat opens at its
-    /// end); set where the reader's scroll comes to rest, by `scrollToBottom`,
-    /// and when the bottom inset changes while the reader is at the end.
-    var following = true
-    /// The reader's finger is on the transcript, or its fling is still going.
-    var readerScrolling = false
-    /// When the offset last moved.
-    var moved = Date.distantPast
-    /// The phase still says "animating", but the offset has stopped
-    /// (`watchAnimation`): `keepAtEnd` no longer holds for it.
-    var animationOver = false
 }
 
 extension ScrollGeometry {

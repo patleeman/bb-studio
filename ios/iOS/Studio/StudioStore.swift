@@ -225,7 +225,7 @@ final class StudioStore: ObservableObject {
             switch item.pluginId {
             case "talk": try await client.deleteRecording(item.itemId)
             case "excalidraw": try await client.deleteDrawing(item.itemId)
-            case "pages": try await client.deletePage(item.itemId)
+            case "pages": try await client.removePage(item.itemId)
             default: return
             }
         }

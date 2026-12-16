@@ -48,9 +48,8 @@ struct PluginStatusView: View {
         do {
             plugins = try await app.client.installedPlugins()
             error = nil
-        } catch where BBClient.isCancellation(error) {
         } catch {
-            self.error = BBClient.describe(error, server: app.client.baseURL)
+            if let message = BBClient.userFacingError(error, server: app.client.baseURL) { self.error = message }
         }
         loaded = true
     }

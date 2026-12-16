@@ -49,18 +49,7 @@ struct StudioView: View {
         .overlay {
             if !store.loaded { ProgressView() }
         }
-        .overlay(alignment: .bottom) {
-            if let notice {
-                Text(notice)
-                    .font(.subheadline.weight(.medium))
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 8)
-                    .background(.regularMaterial, in: .capsule)
-                    .padding(.bottom, 12)
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
-        }
-        .animation(.snappy, value: notice)
+        .noticeOverlay(notice)
         .safeAreaInset(edge: .bottom) {
             if selecting { selectionBar }
         }

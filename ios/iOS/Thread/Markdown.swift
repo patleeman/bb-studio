@@ -111,23 +111,10 @@ struct MarkdownText: View {
         // its rows often. Text with thread mentions is parsed each time: its
         // titles can arrive later, and reading them keeps it observing them.
         if text.contains("@thread:") { return parseInline(text) }
-        let key = text as NSString
-        if let cached = inlineCache.object(forKey: key) { return cached.value }
-        let parsed = parseInline(text)
-        inlineCache.setObject(InlineBox(parsed), forKey: key)
-        return parsed
+        return inlineCache.getOrInsert(text) { parseInline(text) }
     }
 
-    private final class InlineBox {
-        let value: AttributedString
-        init(_ value: AttributedString) { self.value = value }
-    }
-
-    nonisolated(unsafe) private static let inlineCache: NSCache<NSString, InlineBox> = {
-        let cache = NSCache<NSString, InlineBox>()
-        cache.countLimit = 2_000
-        return cache
-    }()
+    private static let inlineCache = StringKeyedCache<AttributedString>(countLimit: 2_000)
 
     private static func parseInline(_ text: String) -> AttributedString {
         guard hasInlineSyntax(text) else { return AttributedString(text) }
@@ -259,23 +246,11 @@ enum MarkdownBlock {
     /// `![alt](src)`, shown below the text of its paragraph.
     case image(alt: String, src: String)
 
-    private final class Box {
-        let blocks: [MarkdownBlock]
-        init(_ blocks: [MarkdownBlock]) { self.blocks = blocks }
-    }
-
     /// Messages re-render on every timeline refresh; parse each text once.
-    nonisolated(unsafe) private static let cache: NSCache<NSString, Box> = {
-        let cache = NSCache<NSString, Box>()
-        cache.countLimit = 500
-        return cache
-    }()
+    private static let cache = StringKeyedCache<[MarkdownBlock]>(countLimit: 500)
 
     static func parse(_ source: String) -> [MarkdownBlock] {
-        if let hit = cache.object(forKey: source as NSString) { return hit.blocks }
-        let blocks = parseUncached(source)
-        cache.setObject(Box(blocks), forKey: source as NSString)
-        return blocks
+        cache.getOrInsert(source) { parseUncached(source) }
     }
 
     static func appCard(_ directive: Directive) -> MarkdownBlock? {
@@ -465,11 +440,12 @@ struct Directive {
     /// `explore="🐛 Label — why"`) show as written with quick-select action buttons.
     struct Next: Equatable {
         var summary: String? = nil
+        var tldr: [String] = []
         var result: String? = nil
         var reply: [String]
         var ask: [String]
         var notes: [Note] = []
-        var isEmpty: Bool { summary == nil && result == nil && reply.isEmpty && ask.isEmpty && notes.isEmpty }
+        var isEmpty: Bool { summary == nil && tldr.isEmpty && result == nil && reply.isEmpty && ask.isEmpty && notes.isEmpty }
     }
 
     /// A note back to the user: one or two sentences, with their emoji and optional quick-select actions.
@@ -494,13 +470,33 @@ struct Directive {
         let notes = parseNotes(directive.attributes["btw"], max: 3)
         let summary = parseBriefingText(directive.attributes["summary"], max: 160)
         let result = parseBriefingText(directive.attributes["result"], max: 240)
+        let parsedTldr = parseTldrBullets(directive.attributes["tldr"], max: 4)
+        let tldr = parsedTldr.isEmpty ? parseTldrBullets(directive.attributes["result"], max: 4) : parsedTldr
         return Next(
             summary: summary,
+            tldr: tldr,
             result: result,
             reply: parseNextItems(directive.attributes["reply"], max: 5),
             ask: parseNextItems(directive.attributes["do"], max: 3),
             notes: notes.isEmpty ? parseNotes(directive.attributes["explore"], max: 4) : notes
         )
+    }
+
+    private static func parseTldrBullets(_ raw: String?, max: Int) -> [String] {
+        guard let raw else { return [] }
+        var seen = Set<String>()
+        var bullets: [String] = []
+        for part in String(raw.prefix(4_000)).components(separatedBy: "|") {
+            var cleaned = clean(part)
+            if let first = cleaned.first, first == "•" || first == "-" || first == "*" {
+                cleaned = cleaned.dropFirst().trimmingCharacters(in: .whitespaces)
+            }
+            let text = cutLabel(cleaned, max: 160)
+            guard !text.isEmpty, seen.insert(text.lowercased()).inserted else { continue }
+            bullets.append(text)
+            if bullets.count >= max { break }
+        }
+        return bullets
     }
 
     private static func parseBriefingText(_ raw: String?, max: Int) -> String? {
@@ -540,11 +536,15 @@ struct Directive {
         guard let sep else { return (part, []) }
         let notePart = String(part[..<sep.lowerBound])
         let actionsPart = String(part[sep.upperBound...])
-        let actions = actionsPart
-            .components(separatedBy: ";")
-            .map { cutLabel(clean($0), max: 60) }
-            .filter { !$0.isEmpty }
-        return (notePart, Array(actions.prefix(2)))
+        var seen = Set<String>()
+        var actions: [String] = []
+        for rawAction in actionsPart.components(separatedBy: ";") {
+            let label = cutLabel(clean(rawAction), max: 60)
+            guard !label.isEmpty, seen.insert(label).inserted else { continue }
+            actions.append(label)
+            if actions.count == 2 { break }
+        }
+        return (notePart, actions)
     }
 
     /// Control characters, quotes and braces become spaces; runs of space collapse.

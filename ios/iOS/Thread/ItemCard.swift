@@ -207,16 +207,7 @@ struct ReviewDirectiveCard: View {
         var badge: String
     }
 
-    private final class InfoBox {
-        let value: Info
-        init(_ value: Info) { self.value = value }
-    }
-
-    @MainActor private static let cache: NSCache<NSString, InfoBox> = {
-        let cache = NSCache<NSString, InfoBox>()
-        cache.countLimit = 100
-        return cache
-    }()
+    private static let cache = StringKeyedCache<Info>(countLimit: 100)
 
     var body: some View {
         let kind = StudioKind.of("review")
@@ -244,17 +235,17 @@ struct ReviewDirectiveCard: View {
             EmptyView()
         }
         .task(id: reviewId) {
-            let key = ServerScope.key("review:\(reviewId)", serverURL: client.baseURL) as NSString
-            if let cached = Self.cache.object(forKey: key) { info = cached.value }
+            let key = ServerScope.key("review:\(reviewId)", serverURL: client.baseURL)
+            if let cached = Self.cache[key] { info = cached }
             do {
                 if let review = try await client.datasetReview(reviewId) {
                     let stats = computeReviewStats(rows: review.rows, verdicts: review.verdicts, mode: review.gradingMode)
                     let badge = stageModeBadge(stage: review.stage, mode: review.gradingMode, rows: review.rows)
                     let loaded = Info(title: review.displayTitle, reviewed: stats.reviewed, total: stats.total, badge: badge)
-                    Self.cache.setObject(InfoBox(loaded), forKey: key)
+                    Self.cache[key] = loaded
                     info = loaded
                 } else {
-                    Self.cache.removeObject(forKey: key)
+                    Self.cache[key] = nil
                     missing = true
                 }
             } catch {
@@ -279,18 +270,9 @@ private struct ReplyItemSummaryCard: View {
         var preview: ReplyPreview?
     }
 
-    private final class SummaryBox {
-        let value: Summary
-        init(_ value: Summary) { self.value = value }
-    }
-
     /// Replies re-render often; a card starts from what the last one showed,
     /// then checks for changes. Bounded so long sessions don't retain every preview.
-    @MainActor private static let cache: NSCache<NSString, SummaryBox> = {
-        let cache = NSCache<NSString, SummaryBox>()
-        cache.countLimit = 150
-        return cache
-    }()
+    private static let cache = StringKeyedCache<Summary>(countLimit: 150)
 
     var body: some View {
         StudioCardChrome(
@@ -314,14 +296,14 @@ private struct ReplyItemSummaryCard: View {
             if let preview = summary?.preview { ReplyPreviewView(preview: preview, route: item.route) }
         }
         .task(id: item) {
-            let key = ServerScope.key("\(item.kind.id):\(item.id)", serverURL: client.baseURL) as NSString
-            if let cached = Self.cache.object(forKey: key) { summary = cached.value }
+            let key = ServerScope.key("\(item.kind.id):\(item.id)", serverURL: client.baseURL)
+            if let cached = Self.cache[key] { summary = cached }
             do {
                 if let found = try await load() {
-                    Self.cache.setObject(SummaryBox(found), forKey: key)
+                    Self.cache[key] = found
                     summary = found
                 } else {
-                    Self.cache.removeObject(forKey: key)
+                    Self.cache[key] = nil
                     missing = true
                 }
             } catch {

@@ -220,12 +220,10 @@ extension BBClient {
     }
 
     public func deleteBotAutomation(id: String, botId: String? = nil) async throws {
-        let _: JSONValue = try await rpc("studio", Studio.Method.bot_automation_delete, Self.scoped(botId, ["id": .string(id)]))
+        try await rpcVoid("studio", Studio.Method.bot_automation_delete, Self.scoped(botId, ["id": .string(id)]))
     }
 
     public func botAutomationRuns(id: String, botId: String? = nil, limit: Int = 8) async throws -> [BotAutomationRun] {
-        struct Output: Decodable { var runs: [BotAutomationRun] }
-        let output: Output = try await rpc("studio", Studio.Method.bot_automation_runs, Self.scoped(botId, ["id": .string(id), "limit": .number(Double(limit))]))
-        return output.runs
+        try await rpcField("studio", Studio.Method.bot_automation_runs, Self.scoped(botId, ["id": .string(id), "limit": .number(Double(limit))]), field: "runs")
     }
 }

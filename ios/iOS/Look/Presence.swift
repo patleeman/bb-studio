@@ -110,33 +110,19 @@ final class PresenceCatalog: ObservableObject {
 final class PresenceStills {
     static let shared = PresenceStills()
 
-    private let memory: NSCache<NSString, UIImage> = {
-        let cache = NSCache<NSString, UIImage>()
-        cache.totalCostLimit = 16 << 20
-        return cache
-    }()
+    private let cache: LookStillCache
     private var host: LookWebView?
     private var queue: Task<Void, Never>?
     private(set) var renders = 0
     private(set) var failures: [String: String] = [:]
-    let directory: URL
+    var directory: URL { cache.directory }
 
-    init(directory: URL = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appending(path: "PresenceStills", directoryHint: .isDirectory)) {
-        self.directory = directory
-        try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-    }
-
-    private static func imageCost(_ image: UIImage) -> Int {
-        Int(image.size.width * image.size.height * image.scale * image.scale * 4)
+    init(directory: URL = LookStillCache.defaultDirectory(named: "PresenceStills")) {
+        self.cache = LookStillCache(directory: directory, format: .png, totalCostLimit: 16 << 20)
     }
 
     func cached(_ spec: PresenceSpec) -> UIImage? {
-        let key = spec.stillKey
-        let cacheKey = key as NSString
-        if let image = memory.object(forKey: cacheKey) { return image }
-        guard let data = try? Data(contentsOf: directory.appending(path: key + ".png")), let image = UIImage(data: data, scale: spec.scale) else { return nil }
-        memory.setObject(image, forKey: cacheKey, cost: Self.imageCost(image))
-        return image
+        cache.cached(spec.stillKey, scale: spec.scale)
     }
 
     /// Renders one at a time; a failing agent-made form falls back to the tesseract, as on desktop.
@@ -161,14 +147,10 @@ final class PresenceStills {
         }()
         do {
             guard let url = try await host.call("return await BBLook.presence.still(spec)", ["spec": spec.arguments]) as? String,
-                  let image = SceneStills.decode(url).flatMap({ $0.cgImage }).map({ UIImage(cgImage: $0, scale: spec.scale, orientation: .up) })
+                  let image = LookStillCache.decode(url, scale: spec.scale)
             else { return nil }
             renders += 1
-            memory.setObject(image, forKey: spec.stillKey as NSString, cost: Self.imageCost(image))
-            let target = directory.appending(path: spec.stillKey + ".png")
-            await Task.detached(priority: .utility) {
-                if let data = image.pngData() { try? data.write(to: target, options: .atomic) }
-            }.value
+            await cache.store(image, forKey: spec.stillKey)
             return image
         } catch {
             failures[spec.form] = error.localizedDescription

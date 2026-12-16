@@ -166,7 +166,7 @@ extension BBClient {
 
     /// Tells Studio which conversations this phone shows, so agents' `workbench_open` reaches it (forgotten after 12 s).
     public func workbenchShown(threadIds: [String], origin: String) async throws {
-        let _: JSONValue = try await rpc("studio", Studio.Method.threadWorkbenchShown,
-                                         .object(["threadIds": .array(threadIds.prefix(50).map(JSONValue.string)), "origin": .string(origin)]))
+        try await rpcVoid("studio", Studio.Method.threadWorkbenchShown,
+                          .object(["threadIds": .array(threadIds.prefix(50).map(JSONValue.string)), "origin": .string(origin)]))
     }
 }

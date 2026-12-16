@@ -157,10 +157,10 @@ extension BBClient {
     }
 
     public func renameDrawing(_ id: String, name: String) async throws {
-        let _: JSONValue = try await self.rpc("studio", Studio.Method.drawings_renameDrawing, ["id": .string(id), "name": .string(String(name.prefix(200)))])
+        try await rpcVoid("studio", Studio.Method.drawings_renameDrawing, ["id": .string(id), "name": .string(String(name.prefix(200)))])
     }
 
     public func deleteDrawing(_ id: String) async throws {
-        let _: JSONValue = try await self.rpc("studio", Studio.Method.drawings_deleteDrawing, ["id": .string(id)])
+        try await rpcVoid("studio", Studio.Method.drawings_deleteDrawing, ["id": .string(id)])
     }
 }

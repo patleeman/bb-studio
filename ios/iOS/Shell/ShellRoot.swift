@@ -864,24 +864,6 @@ extension View {
     func shellSurface() -> some View {
         containerBackground(.clear, for: .navigation)
     }
-
-    /// A tab's root title, large, on its own page; none as the open Duo's column (its `PaneBar` has it).
-    func shellTitle(_ title: String) -> some View {
-        modifier(ShellTitle(title: title))
-    }
-}
-
-private struct ShellTitle: ViewModifier {
-    let title: String
-    @Environment(\.shellColumn) private var column
-
-    func body(content: Content) -> some View {
-        if column {
-            content
-        } else {
-            content.navigationTitle(title).navigationBarTitleDisplayMode(.large)
-        }
-    }
 }
 
 /// Behind the whole shell, once: the Bot's theme as the desktop shows it.

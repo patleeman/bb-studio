@@ -343,37 +343,32 @@ extension BBClient {
 
     /// Makes a tag, or returns the one with this name.
     public func createStudioTag(_ name: String) async throws -> StudioTag {
-        struct Result: Decodable { var tag: StudioTag }
-        let result: Result = try await rpc("studio", "createTag", ["name": .string(String(name.prefix(40)))])
-        return result.tag
+        try await rpcField("studio", "createTag", ["name": .string(String(name.prefix(40)))], field: "tag")
     }
 
     public func renameStudioTag(_ id: String, name: String) async throws -> StudioTag {
-        struct Result: Decodable { var tag: StudioTag }
-        let result: Result = try await rpc("studio", "renameTag", ["id": .string(id), "name": .string(String(name.prefix(40)))])
-        return result.tag
+        try await rpcField("studio", "renameTag", ["id": .string(id), "name": .string(String(name.prefix(40)))], field: "tag")
     }
 
     public func deleteStudioTag(_ id: String) async throws {
-        let _: JSONValue = try await rpc("studio", "deleteTag", ["id": .string(id)])
+        try await rpcVoid("studio", "deleteTag", ["id": .string(id)])
     }
 
     /// Starred items, newest-starred first: each one's id, title, icon, kind and href.
     public func studioStarred() async throws -> [StudioItem] {
-        struct Result: Decodable { var items: LossyArray<StudioItem> }
-        let result: Result = try await rpc("studio", Studio.Method.starred)
-        return StudioStars.sorted(result.items.elements)
+        let items: LossyArray<StudioItem> = try await rpcField("studio", Studio.Method.starred, field: "items")
+        return StudioStars.sorted(items.elements)
     }
 
     /// Stars or unstars items; starring a starred one keeps its time.
     public func starStudioItems(_ items: [StudioItem], starred: Bool) async throws {
         let refs: [JSONValue] = items.map { ["pluginId": .string($0.pluginId), "id": .string($0.itemId)] }
-        let _: JSONValue = try await rpc("studio", Studio.Method.starItems, ["items": .array(refs), "starred": .bool(starred)])
+        try await rpcVoid("studio", Studio.Method.starItems, ["items": .array(refs), "starred": .bool(starred)])
     }
 
     public func tagStudioItems(_ items: [StudioItem], add: [String], remove: [String]) async throws {
         let refs: [JSONValue] = items.map { ["pluginId": .string($0.pluginId), "id": .string($0.itemId)] }
-        let _: JSONValue = try await rpc(
+        try await rpcVoid(
             "studio", "tagItems",
             ["items": .array(refs), "add": .array(add.map { .string($0) }), "remove": .array(remove.map { .string($0) })])
     }
@@ -432,32 +427,15 @@ extension BBClient {
 
     public func renameRecording(_ id: String, title: String) async throws {
         let input: JSONValue = ["id": .string(id), "title": .string(String(title.prefix(160)))]
-        let _: JSONValue = try await self.rpc("studio", Studio.Method.recordings_recording_rename, input)
+        try await rpcVoid("studio", Studio.Method.recordings_recording_rename, input)
     }
 
     /// Transcribes a recording's failed segments again.
     public func retryRecording(_ id: String) async throws {
-        let input: JSONValue = ["id": .string(id)]
-        let _: JSONValue = try await self.rpc("studio", Studio.Method.recordings_recording_retry, input)
+        try await rpcVoid("studio", Studio.Method.recordings_recording_retry, ["id": .string(id)])
     }
 
     public func deleteRecording(_ id: String) async throws {
-        let input: JSONValue = ["id": .string(id)]
-        let _: JSONValue = try await self.rpc("studio", Studio.Method.recordings_recording_delete, input)
-    }
-
-    public func deletePage(_ id: String) async throws {
-        let _: JSONValue = try await self.rpc("studio", Studio.Method.pages_remove, ["id": .string(id)])
-    }
-
-    /// A new global page with this Markdown as its body.
-    public func createPage(title: String, markdown: String) async throws -> PageMeta {
-        struct Envelope: Decodable { var page: PageMeta }
-        let input: JSONValue = [
-            "projectId": .null, "parentId": .null, "title": .string(String(title.prefix(200))),
-            "markdown": .string(String(markdown.prefix(200_000))),
-        ]
-        let envelope: Envelope = try await self.rpc("studio", Studio.Method.pages_create, input)
-        return envelope.page
+        try await rpcVoid("studio", Studio.Method.recordings_recording_delete, ["id": .string(id)])
     }
 }

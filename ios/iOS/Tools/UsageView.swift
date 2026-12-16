@@ -56,9 +56,8 @@ struct UsageView: View {
         do {
             accounts = try await app.client.poolAccounts()
             error = nil
-        } catch where BBClient.isCancellation(error) {
         } catch {
-            self.error = BBClient.describe(error, server: app.client.baseURL)
+            if let message = BBClient.userFacingError(error, server: app.client.baseURL) { self.error = message }
         }
         loaded = true
     }

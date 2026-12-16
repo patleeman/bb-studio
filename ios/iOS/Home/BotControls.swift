@@ -8,17 +8,17 @@ extension BBClient {
         case .resume: Studio.Method.bot_resume
         case .stop: Studio.Method.bot_stop
         }
-        let _: JSONValue = try await rpc("studio", method, ["botId": .string(botId)])
+        try await rpcVoid("studio", method, ["botId": .string(botId)])
     }
 
     /// Make this the Main: a conversation of the Bot becomes its Main; the old Main stays an ordinary conversation.
     public func makeMain(botId: String, threadId: String) async throws {
-        let _: JSONValue = try await rpc("studio", Studio.Method.bot_make_main, ["botId": .string(botId), "threadId": .string(threadId)])
+        try await rpcVoid("studio", Studio.Method.bot_make_main, ["botId": .string(botId), "threadId": .string(threadId)])
     }
 
     /// Start a new Main: a fresh conversation becomes the Main; the old one stays an ordinary conversation.
     public func newMain(botId: String) async throws {
-        let _: JSONValue = try await rpc("studio", Studio.Method.bot_new_main, ["botId": .string(botId)])
+        try await rpcVoid("studio", Studio.Method.bot_new_main, ["botId": .string(botId)])
     }
 }
 
@@ -198,44 +198,5 @@ struct BotControlsMenu: View {
                 app.flash(failure + ": " + BBClient.describe(error, server: app.client.baseURL))
             }
         }
-    }
-}
-
-/// A line above the composer while the Bot is paused or stopped, with Resume.
-struct BotPausedBanner: View {
-    let botId: String
-    let botName: String
-    let stopped: Bool
-    var refresh: () async -> Void
-    @EnvironmentObject private var app: AppModel
-    @State private var resuming = false
-    @Environment(\.look) private var look
-
-    var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: stopped ? "stop.circle" : "pause.circle").foregroundStyle(.secondary)
-            Text(stopped ? "\(botName) is stopped" : "\(botName) is paused").font(.footnote).lineLimit(1)
-            Spacer(minLength: 4)
-            Button("Resume") {
-                resuming = true
-                Task {
-                    do {
-                        try await app.client.setBotSpaceState(.resume, botId: botId)
-                        await refresh()
-                    } catch {
-                        app.flash("It didn't resume: " + BBClient.describe(error, server: app.client.baseURL))
-                    }
-                    resuming = false
-                }
-            }
-            .font(.footnote.weight(.semibold))
-            .disabled(resuming)
-            .accessibilityIdentifier("botPausedResume")
-        }
-        .padding(.horizontal, 12)
-        .frame(minHeight: 40)
-        .background(look.stackFill, in: .rect(cornerRadius: 12, style: .continuous))
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("botPausedBanner")
     }
 }

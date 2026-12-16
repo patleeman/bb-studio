@@ -198,7 +198,7 @@ struct StatusWidgetView: View {
             VStack(alignment: .leading, spacing: 10) {
                 bar
                 needsSection(limit: 5)
-                runningSection(limit: 10 - min(needRows, 5))
+                WidgetRunningSection(running: entry.running, serverURL: entry.serverURL, date: entry.date, limit: 10 - min(needRows, 5))
                 Spacer(minLength: 0)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -208,7 +208,7 @@ struct StatusWidgetView: View {
                 bar
                 HStack(alignment: .top, spacing: 20) {
                     needsSection(limit: 10).frame(maxWidth: .infinity, alignment: .leading)
-                    runningSection(limit: 10).frame(maxWidth: .infinity, alignment: .leading)
+                    WidgetRunningSection(running: entry.running, serverURL: entry.serverURL, date: entry.date, limit: 10).frame(maxWidth: .infinity, alignment: .leading)
                 }
                 Spacer(minLength: 0)
             }
@@ -266,21 +266,6 @@ struct StatusWidgetView: View {
             WidgetMore(hidden: entry.waiting.count - threads.count)
             if needRows == 0 {
                 Text("Nothing needs you.").font(.caption).foregroundStyle(.secondary)
-            }
-        }
-    }
-
-    private func runningSection(limit: Int) -> some View {
-        let threads = Array(entry.running.prefix(max(0, limit)))
-        return VStack(alignment: .leading, spacing: 6) {
-            WidgetSectionTitle(title: "Running", count: entry.running.count)
-            ForEach(threads) { thread in
-                WidgetRow(url: WidgetText.thread(thread.id, serverURL: entry.serverURL), title: thread.displayTitle,
-                          note: thread.projectName, age: WidgetText.age(thread.latestAttentionAt ?? thread.updatedAt, now: entry.date))
-            }
-            WidgetMore(hidden: entry.running.count - threads.count)
-            if entry.running.isEmpty {
-                Text("Nothing running.").font(.caption).foregroundStyle(.secondary)
             }
         }
     }

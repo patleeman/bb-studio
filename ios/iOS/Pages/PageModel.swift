@@ -39,6 +39,13 @@ final class PageModel: ObservableObject {
         if demo { meta = PageDemo.meta }
     }
 
+    deinit {
+        reloadTask?.cancel()
+        if let listener, let realtime {
+            Task { @MainActor in realtime.removeListener(listener) }
+        }
+    }
+
     private var cacheKey: String { "page-blocks-\(pageId)" }
 
     var blocks: [PageBlock] { PageDocument.parse(markdown ?? "") }
@@ -97,10 +104,10 @@ final class PageModel: ObservableObject {
 
     private func scheduleReload(_ client: BBClient) {
         reloadTask?.cancel()
-        reloadTask = Task {
+        reloadTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(600))
-            guard !Task.isCancelled else { return }
-            await load(client)
+            guard !Task.isCancelled, let self else { return }
+            await self.load(client)
         }
     }
 

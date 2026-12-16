@@ -46,11 +46,11 @@ struct DesignView: View {
                     // A comment on the first step opens on the still with its bubble open; one on a later step, live at that step's pins.
                     DesignCommentsSheet(model: model) { playing = DesignPlayerStart(screenId: $0.screenId, mode: $0.step.isEmpty ? .view : .comment, comment: $0.id) }
                 case .related: RelatedView(pluginId: "design", itemId: model.id)
-                case .web: DesignWebSheet(url: app.client.baseURL.appending(path: "plugins/studio/studio/designs/\(model.id)"))
+                case .web: WebSheet(url: app.client.baseURL.appending(path: "plugins/studio/studio/designs/\(model.id)"))
                 }
             }
             .fullScreenCover(item: $playing) { DesignPlayer(model: model, start: $0) }
-            .overlay(alignment: .top) { DesignNotice(notice: $notice) }
+            .noticeOverlay($notice, lineLimit: 3, horizontalPadding: true, identifier: "designNotice")
             .task(id: model.id) {
                 model.attach(app.realtime)
                 await model.load()
@@ -248,19 +248,6 @@ private struct DesignReviewBanner: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .background(tint.opacity(0.1), in: .rect(cornerRadius: 12))
         .padding(.horizontal)
-    }
-}
-
-private struct DesignWebSheet: View {
-    let url: URL
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        NavigationStack {
-            WebView(url: url)
-                .ignoresSafeArea(edges: .bottom)
-                .toolbar { Button("Done") { dismiss() } }
-        }
     }
 }
 

@@ -57,10 +57,6 @@ extension EnvironmentValues {
     }
 }
 
-struct ReplyThreadSheet: Identifiable {
-    let id: String
-}
-
 struct ConversationReplyRow: View {
     let messageId: String
     let thread: BotSideThread?
