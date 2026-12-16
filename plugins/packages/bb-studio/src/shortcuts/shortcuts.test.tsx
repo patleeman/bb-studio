@@ -801,3 +801,53 @@ it("auto-opens Workbench on Ctrl+l, auto-closes when empty on leave, and scrolls
     window.removeEventListener("keydown", onHostToggle);
   }
 });
+
+it("treats a 0px-wide collapsed Workbench (with non-null offsetParent) as closed so Ctrl+l opens it", async () => {
+  const origBodyRect = document.body.getBoundingClientRect.bind(document.body);
+  document.body.getBoundingClientRect = () => new DOMRect(0, 0, 1280, 800);
+
+  const chat = document.createElement("div");
+  chat.setAttribute("data-thread-window", "");
+  chat.getBoundingClientRect = () => new DOMRect(0, 0, 1000, 800);
+
+  const wb = document.createElement("div");
+  const headerWrap = document.createElement("div");
+  const topChrome = document.createElement("div");
+  topChrome.setAttribute("data-testid", "thread-secondary-panel-top-chrome");
+  headerWrap.appendChild(topChrome);
+  wb.appendChild(headerWrap);
+  // Simulate react-resizable-panels collapsedSize=0: still in DOM with non-null offsetParent, but 0px wide!
+  Object.defineProperty(wb, "offsetParent", { value: document.body, configurable: true });
+  let wbWidth = 0;
+  wb.getBoundingClientRect = () => new DOMRect(1280 - wbWidth, 0, wbWidth, 800);
+  host.append(chat, wb);
+
+  let toggled = 0;
+  const onHostToggle = (e: KeyboardEvent) => {
+    if ((e.metaKey || e.ctrlKey) && e.key === "j") {
+      toggled++;
+      wbWidth = wbWidth === 0 ? 480 : 0;
+    }
+  };
+  window.addEventListener("keydown", onHostToggle);
+
+  const dispose = installVimMode();
+  try {
+    expect(getVimState().pane).toBe("chat");
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "l", ctrlKey: true, bubbles: true }));
+    expect(toggled).toBe(1);
+    expect(wbWidth).toBe(480);
+    await new Promise((r) => setTimeout(r, 40));
+    expect(getVimState().pane).toBe("workbench");
+
+    // Empty workbench auto-closes back to 0px when leaving via Ctrl+h
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "h", ctrlKey: true, bubbles: true }));
+    expect(getVimState().pane).toBe("chat");
+    expect(toggled).toBe(2);
+    expect(wbWidth).toBe(0);
+  } finally {
+    dispose();
+    window.removeEventListener("keydown", onHostToggle);
+    document.body.getBoundingClientRect = origBodyRect;
+  }
+});

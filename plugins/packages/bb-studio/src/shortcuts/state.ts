@@ -70,15 +70,20 @@ export function focusComposerElement(): boolean {
 }
 
 function isElementVisible(el: HTMLElement): boolean {
-  if (el.hasAttribute("hidden") || el.getAttribute("aria-hidden") === "true" || el.getAttribute("data-state") === "closed") {
+  if (el.closest('[hidden], [aria-hidden="true"], [inert], [data-state="closed"]')) {
     return false;
   }
   const style = typeof window !== "undefined" ? window.getComputedStyle(el) : null;
-  if (style && (style.display === "none" || style.visibility === "hidden")) return false;
-  if (el.offsetParent !== null) return true;
-  if (el.getBoundingClientRect().width > 0) return true;
+  if (style && (style.display === "none" || style.visibility === "hidden" || style.opacity === "0")) return false;
+  // In a real laid-out browser, a collapsed panel (e.g. react-resizable-panels collapsedSize=0)
+  // still has offsetParent !== null, so check actual rendered box dimensions!
+  const hasLayout = typeof document !== "undefined" && document.body.getBoundingClientRect().width > 0;
+  if (hasLayout) {
+    const rect = el.getBoundingClientRect();
+    return rect.width >= 2 && rect.height >= 2;
+  }
   // In layoutless test environments (happy-dom/jsdom), all rects are 0x0 — fall back to DOM/CSS visibility.
-  return typeof document !== "undefined" && document.body.getBoundingClientRect().width === 0;
+  return true;
 }
 
 /** Finds all visible Workbench panel containers (works in BOTH single-pane and multi-split desktop layouts). */
