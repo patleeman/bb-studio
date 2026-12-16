@@ -1,4 +1,12 @@
 import {
+  emptyForkSlots,
+  forkFileOpenerFields,
+  forkSlotMethods,
+  forkTabFields,
+  withForkThreadListFields,
+  type ForkSlotRegistrations,
+} from "./fork-slots.js";
+import {
   collectAppSlots,
   type CollectedAppSlot,
   type CreateAppOutlet,
@@ -617,7 +625,7 @@ function collectThreadContextItemCard(
       };
 }
 
-export interface CollectedPluginAppRegistrations {
+export interface CollectedPluginAppRegistrations extends ForkSlotRegistrations {
   appSlots: CollectedAppSlot[];
   homepageSections: PluginHomepageSectionRegistration[];
   settingsSections: PluginSettingsSectionRegistration[];
@@ -787,6 +795,7 @@ export function collectPluginAppRegistrations(
   const commandShortcutSchema = createCommandShortcutSchema();
   const sidebarFooterItems: CollectedSidebarFooterItem[] = [];
   const collected: CollectedPluginAppRegistrations = {
+    ...emptyForkSlots(),
     appSlots: [],
     homepageSections: [],
     settingsSections: [],
@@ -958,6 +967,7 @@ export function collectPluginAppRegistrations(
       ...(availability === "action" && registration.params !== undefined
         ? { params: z.json().parse(registration.params) }
         : {}),
+      ...(availability === "action" ? forkTabFields(registration) : {}),
     };
     collected.tabs.push(validated as ExperimentalTabRegistration);
   }
@@ -1104,6 +1114,7 @@ export function collectPluginAppRegistrations(
   const builder: PluginAppBuilder = {
     commands: { register: registerCommand },
     slots: {
+      ...forkSlotMethods(collected),
       ...legacySlotAliases,
       homepageSection(registration) {
         const kind = "slots.homepageSection";
@@ -1329,11 +1340,11 @@ export function collectPluginAppRegistrations(
       },
       experimental_threadList(registration) {
         collected.threadLists.push(
-          collectTitledComponent(
+          withForkThreadListFields(registration, collectTitledComponent(
             "slots.experimental_threadList",
             seenIds.threadList,
             registration,
-          ),
+          )),
         );
       },
       experimental_sidebarNavigation(registration) {
@@ -1645,6 +1656,7 @@ export function collectPluginAppRegistrations(
           return filename.toLowerCase();
         });
         collected.fileOpeners.push({
+          ...forkFileOpenerFields(kind, registration),
           id,
           title: requireNonEmptyString(kind, "title", registration.title),
           extensions,
@@ -1730,9 +1742,13 @@ export function collectPluginAppRegistrations(
         const id = requireSlotId(kind, registration?.id);
         requireUniqueId(kind, seenIds.messageMetadata, id);
         const placement = registration.placement ?? "above";
-        if (placement !== "above" && placement !== "actionRow") {
+        if (
+          placement !== "above" &&
+          placement !== "below" &&
+          placement !== "actionRow"
+        ) {
           throw new Error(
-            `${kind}: "placement" must be "above" or "actionRow"`,
+            `${kind}: "placement" must be "above", "below", or "actionRow"`,
           );
         }
         collected.messageMetadata.push({

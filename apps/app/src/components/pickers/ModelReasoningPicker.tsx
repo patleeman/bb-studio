@@ -1,3 +1,8 @@
+import { useRememberedProviderModel } from "./rememberedProviderModel.fork";
+import { SignedOutTabMark, signedInFirst, useBrowseSignedInOnOpen, useSignedOutProviderIds } from "./signedOutProviders.fork";
+import { previewPick, type ProviderModelPickHandler } from "./previewPick.fork";
+import { forkModelPickerGate } from "@/components/fork/ForkModelPickerGate";
+import { formatUnknownModelLabel, triggerReasoningLabel as forkTriggerReasoningLabel } from "./unknownModelLabel.fork";
 import {
   useCallback,
   useEffect,
@@ -191,6 +196,7 @@ interface ModelReasoningPickerProps {
   selectedProviderId: string;
   onSelectedProviderChange?: (value: string) => void;
   onProviderPreviewResolved?: (value: ResolvedProviderPreview) => void;
+  onProviderModelChange?: ProviderModelPickHandler;
   requireVerifiedProviderPreview?: boolean;
   hasMultipleProviders: boolean;
   modelValue: string;
@@ -227,6 +233,7 @@ export function ModelReasoningPicker({
   selectedProviderId,
   onSelectedProviderChange,
   onProviderPreviewResolved,
+  onProviderModelChange,
   requireVerifiedProviderPreview = false,
   hasMultipleProviders,
   modelValue,
@@ -319,7 +326,7 @@ export function ModelReasoningPicker({
     selectedModelOption?.label ??
     (modelIsLoading
       ? (formatModelLabel ?? formatFallbackModelLabel)(modelValue)
-      : modelValue);
+      : formatUnknownModelLabel(modelValue));
   const hasSelectedModel = selectedModelLabel.trim().length > 0;
   const showLoadingTrigger = modelIsLoading && !hasSelectedModel;
   const selectedProviderLabel = selectedProvider?.label ?? selectedProviderId;
@@ -377,13 +384,7 @@ export function ModelReasoningPicker({
   const selectedReasoningOption = reasoningOptions.find(
     (r) => r.value === reasoningValue,
   );
-  const triggerReasoningLabel =
-    !hasSelectedModel || mixed
-      ? null
-      : (selectedReasoningOption?.label ??
-        (modelIsLoading
-          ? reasoningLevelLabel(reasoningValue, undefined)
-          : null));
+  const triggerReasoningLabel = forkTriggerReasoningLabel({ hasSelectedModel: hasSelectedModel && !mixed, modelKnown: selectedModelOption !== undefined, optionLabel: selectedReasoningOption?.label, storedLabel: reasoningLevelLabel(reasoningValue, undefined) });
 
   const isPreviewing =
     previewProviderId !== null && previewProviderId !== selectedProviderId;
@@ -414,6 +415,7 @@ export function ModelReasoningPicker({
     (previewProvider === undefined ||
       (requireVerifiedProviderPreview && !previewCatalogIsVerified));
 
+  const rememberedPreviewModel = useRememberedProviderModel(previewProviderId, selectedProviderId, modelValue);
   const previewSelection = useMemo(
     () =>
       isPreviewing
@@ -422,7 +424,7 @@ export function ModelReasoningPicker({
             selectedOnlyModels: previewProvider
               ? (previewQuery.data?.selectedOnlyModels ?? [])
               : [],
-            selectedModel: "",
+            selectedModel: previewCatalogIsVerified ? rememberedPreviewModel : "",
             preferredReasoningLevel: reasoningValue,
             provider: previewProvider,
             catalogIsVerified: previewCatalogIsVerified,
@@ -437,6 +439,7 @@ export function ModelReasoningPicker({
       previewQuery.data?.models,
       previewQuery.data?.selectedOnlyModels,
       reasoningValue,
+      rememberedPreviewModel,
     ],
   );
   const previewModelOptions = previewSelection?.modelOptions ?? modelOptions;
@@ -494,6 +497,7 @@ export function ModelReasoningPicker({
     (handoffMode || canSwitchProviders) &&
     providerOptions.length > 1 &&
     (!isShowingModelError || activeModelErrorIsProviderSpecific);
+  const signedOutProviders = useSignedOutProviderIds(providerRouting, showProviderTabs && open);
 
   const activeBrandPrefix = activeProvider?.brandPrefix;
   const showRouteProvider =
@@ -656,13 +660,20 @@ export function ModelReasoningPicker({
             reasoningValue,
         });
         setMoreModelsOpenedBy(null);
+        setOpen(false);
         return;
       }
-      onModelChange(model);
+      if (isPreviewing && onProviderModelChange) onProviderModelChange(previewPick({ providerId: activeProviderId, model, preferredReasoningLevel: reasoningValue, catalog: previewQuery.data }));
+      else if (isPreviewing) onSelectedProviderChange?.(activeProviderId);
+      if (!isPreviewing || !onProviderModelChange) onModelChange(model);
       setMoreModelsOpenedBy(null);
       setPreviewProviderId(null);
+      setOpen(false);
     },
     [
+      onProviderModelChange,
+      previewQuery.data,
+      onSelectedProviderChange,
       activeProviderId,
       handoff,
       handoffMode,
@@ -690,7 +701,7 @@ export function ModelReasoningPicker({
     [selectedProviderId],
   );
   const handleProviderSelect = useCallback(
-    (providerId: string) => {
+    (providerId: string, commit = true) => {
       if (
         open &&
         handoff !== undefined &&
@@ -699,7 +710,7 @@ export function ModelReasoningPicker({
         handleHandoffProviderSelect(providerId);
         return;
       }
-      onSelectedProviderChange?.(providerId);
+      if (commit) onSelectedProviderChange?.(providerId);
       const nextPreviewProviderId =
         open && providerId !== selectedProviderId ? providerId : null;
       setPreviewProviderId(nextPreviewProviderId);
@@ -715,6 +726,7 @@ export function ModelReasoningPicker({
       selectedProviderId,
     ],
   );
+  useBrowseSignedInOnOpen({ open, signedOut: signedOutProviders, selectedProviderId, options: providerOptions, browsing: isPreviewing || browsingHandoff, browse: (providerId) => handleProviderSelect(providerId, false) });
   const startHandoffMode = useCallback(() => {
     handoff?.onStart();
     handleHandoffProviderSelect(selectedProviderId);
@@ -752,10 +764,13 @@ export function ModelReasoningPicker({
         }
         return;
       }
-      if (isPreviewing && previewSelection?.selectedModel) {
+      if (isPreviewing && previewSelection?.selectedModel && onProviderModelChange) {
+        onProviderModelChange(previewPick({ providerId: activeProviderId, model: previewSelection.selectedModel, reasoningLevel: level, preferredReasoningLevel: reasoningValue, catalog: previewQuery.data }));
+      } else if (isPreviewing && previewSelection?.selectedModel) {
+        onSelectedProviderChange?.(activeProviderId);
         onModelChange(previewSelection.selectedModel);
       }
-      onReasoningChange(level);
+      if (!isPreviewing || !onProviderModelChange) onReasoningChange(level);
       setPreviewProviderId(null);
       setMoreModelsOpenedBy(null);
     },
@@ -764,6 +779,10 @@ export function ModelReasoningPicker({
       activeProviderId,
       activeModelId,
       activeReasoningValue,
+      onProviderModelChange,
+      onSelectedProviderChange,
+      previewQuery.data,
+      reasoningValue,
       handoffMode,
       isPreviewing,
       previewSelection,
@@ -1138,7 +1157,7 @@ export function ModelReasoningPicker({
       activeModelOptions.length + activeMoreModelOptions.length >
         MODEL_SEARCH_MIN_OPTIONS);
 
-  return (
+  return forkModelPickerGate(
     <Popover open={open} onOpenChange={handleOpenChange} modal={modal}>
       <PopoverTrigger asChild>{trigger}</PopoverTrigger>
       <PopoverContent
@@ -1187,7 +1206,7 @@ export function ModelReasoningPicker({
             aria-label="Providers"
             className="flex shrink-0 items-center gap-0.5 border-b border-border bg-background px-2.5 pt-1"
           >
-            {providerOptions.map((provider) => {
+            {signedInFirst(providerOptions, signedOutProviders).map((provider) => {
               const TabIcon = provider.icon;
               const isActive = provider.value === activeProviderId;
               const isHandoffSource =
@@ -1211,7 +1230,7 @@ export function ModelReasoningPicker({
                     if (provider.value === activeProviderId) {
                       return;
                     }
-                    handleProviderSelect(provider.value);
+                    handleProviderSelect(provider.value, false);
                   }}
                   className={cn(
                     "flex items-center justify-center border-b-2 focus-visible:outline-none",
@@ -1234,6 +1253,7 @@ export function ModelReasoningPicker({
                       {provider.label.charAt(0)}
                     </span>
                   )}
+                  <SignedOutTabMark signedOut={signedOutProviders.has(provider.value)} />
                 </button>
               );
             })}
@@ -1292,7 +1312,7 @@ export function ModelReasoningPicker({
           showReasoningPlaceholder={showReasoningPlaceholder}
           reasoningValue={activeReasoningValue}
           reasoningOptions={activeReasoningOptions}
-          onReasoningSelect={handleReasoningSelect}
+          onReasoningSelect={(level) => { handleReasoningSelect(level); if (!handoffMode && !previewSelectionBlocked) setOpen(false); }}
           serviceTierOptions={
             mixed && !isPreviewing
               ? NO_SERVICE_TIER_OPTIONS
@@ -1309,7 +1329,7 @@ export function ModelReasoningPicker({
           }
         />
       </PopoverContent>
-    </Popover>
+    </Popover>, { hasSelectedModel },
   );
 }
 

@@ -1,3 +1,7 @@
+import {
+  TIMELINE_TRANSITION_CLASSNAME,
+  useRetainedTimelineRows,
+} from "./timeline-transition.fork";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import type {
   ActiveThinking,
@@ -245,9 +249,26 @@ export function ThreadTimelineSurface({
     !isThreadTimelinePending &&
     !timelineError;
 
+  const retained = useRetainedTimelineRows({
+    hasCustomLoading: loadingContent !== undefined,
+    isPending: isThreadTimelinePending,
+    rows: timelineRowsWithPendingStop,
+    threadId,
+  });
+  const holding = isThreadTimelinePending && retained.showRetained;
+  const rowsToRender = holding
+    ? retained.retainedRows
+    : timelineRowsWithPendingStop;
+
+  const displayedThreadId = holding
+    ? (retained.retainedThreadId ?? threadId)
+    : threadId;
+
   return (
-    <TimelineReasoningExpansionProvider key={threadId}>
-      <ConversationTimeline className="flex-1">
+    <TimelineReasoningExpansionProvider threadId={displayedThreadId}>
+      <ConversationTimeline
+        className={holding ? TIMELINE_TRANSITION_CLASSNAME : "flex-1"}
+      >
         {leadingContent}
         {showLoadOlderRows ? (
           <LoadOlderMessages
@@ -257,14 +278,19 @@ export function ThreadTimelineSurface({
             onLoadOlderRows={onLoadOlderRows}
           />
         ) : null}
-        {isThreadTimelinePending ? (
-          (loadingContent ?? <DelayedThreadLoadingIndicator />)
+        {isThreadTimelinePending && !holding ? (
+          (loadingContent ??
+            (retained.didHoldExpire ? (
+              <ThreadTimelineLoadingSkeleton />
+            ) : (
+              <DelayedThreadLoadingIndicator />
+            )))
         ) : timelineError ? (
           <TimelineStatusIndicator
             label="Failed to load timeline"
             className={timelineErrorClassName}
           />
-        ) : timelineRowsWithPendingStop.length > 0 ? (
+        ) : rowsToRender.length > 0 ? (
           <ThreadTimelineRows
             activeTurnDisplay={activeTurnDisplay}
             onEditMessage={onEditMessage}
@@ -274,19 +300,23 @@ export function ThreadTimelineSurface({
             projectId={projectId}
             resolveMentionLink={resolveMentionLink}
             resolveUserAttachmentImageSrc={toUserAttachmentImageSrc}
-            hasOlderTimelineRows={hasOlderTimelineRows}
-            isCatchingUpTimeline={isCatchingUpTimeline}
-            isLoadingOlderTimelineRows={isLoadingOlderTimelineRows}
-            onLoadOlderRows={onLoadOlderRows}
+            hasOlderTimelineRows={holding ? false : hasOlderTimelineRows}
+            isCatchingUpTimeline={holding ? false : isCatchingUpTimeline}
+            isLoadingOlderTimelineRows={
+              holding ? false : isLoadingOlderTimelineRows
+            }
+            onLoadOlderRows={holding ? undefined : onLoadOlderRows}
             onPinnedToLatestRows={onPinnedToLatestRows}
             rollUpIdleLabel={
               showOngoingIndicator ? ongoingIndicatorText : undefined
             }
-            timelineRows={timelineRowsWithPendingStop}
-            threadId={threadId}
-            threadRuntimeDisplayStatus={threadRuntimeDisplayStatus}
-            unreadDividerAutoScroll={unreadDividerAutoScroll}
-            unreadDividerPlacement={unreadDividerPlacement}
+            timelineRows={rowsToRender}
+            threadId={holding ? (retained.retainedThreadId ?? threadId) : threadId}
+            threadRuntimeDisplayStatus={
+              holding ? "idle" : threadRuntimeDisplayStatus
+            }
+            unreadDividerAutoScroll={holding ? false : unreadDividerAutoScroll}
+            unreadDividerPlacement={holding ? null : unreadDividerPlacement}
           />
         ) : null}
         {hostConnectionNotice ? (

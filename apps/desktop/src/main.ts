@@ -1,4 +1,10 @@
+import { studioAboutVersion } from "./studio-desktop.fork.js";
 import { resolveBbAppRuntimeState } from "../../../packages/bb-app/src/launcher.js";
+import { registerForkApprovalIpc } from "./fork-approvals.js";
+import { registerForkWindowIpc } from "./fork-windows.js";
+import { registerForkFinderIpc } from "./fork-finder.js";
+import { registerForkActivityIpc } from "./fork-activity.js";
+import { forkUiTokenEnv, registerForkUiTokenIpc } from "./fork-ui-token.js";
 import { pathToFileURL } from "node:url";
 import { spawnHostProcess as spawn, hostToolchain } from "@bb/process-utils";
 import { openApplicationUrl } from "./application-url.js";
@@ -541,7 +547,7 @@ function readDesktopAboutFacts(applicationName: string): DesktopAboutFacts {
     osType: osType(),
     platform: process.platform,
     pluginSdkVersion: process.env.BB_DESKTOP_PLUGIN_SDK_VERSION ?? "",
-    version: getDesktopVersion(process.env.BB_DESKTOP_VERSION),
+    version: studioAboutVersion(getDesktopVersion(process.env.BB_DESKTOP_VERSION)),
   };
 }
 
@@ -2675,6 +2681,11 @@ function registerDesktopUpdateIpc(): void {
       );
     }
   });
+  registerForkApprovalIpc(ipcMain, dialog);
+  registerForkWindowIpc(ipcMain);
+  registerForkFinderIpc(ipcMain, applicationWindowWebContentsIds);
+  registerForkActivityIpc(ipcMain, applicationWindowWebContentsIds);
+  registerForkUiTokenIpc(ipcMain, applicationWindowWebContentsIds);
   ipcMain.handle(BB_DESKTOP_GET_INFO_CHANNEL, () => {
     return getCurrentDesktopInfo();
   });
@@ -2827,6 +2838,7 @@ async function spawnOwnedRuntime(
     env: {
       ...process.env,
       [APP_SURFACE_ENV_NAME]: APP_SURFACE_DESKTOP,
+      ...forkUiTokenEnv(),
     },
     logLineLimit: PROCESS_LOG_LINE_LIMIT,
     runtime: resolveBbAppProcessRuntime({
