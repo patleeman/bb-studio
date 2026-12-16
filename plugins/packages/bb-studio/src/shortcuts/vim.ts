@@ -464,7 +464,11 @@ function highlightRow(row: HTMLElement | null): void {
   }
   focusedRowId = row.dataset.timelineRowId ?? null;
   row.setAttribute(ROW_ATTR, "true");
-  row.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+  const scroller = findChatScrollContainer();
+  if (scroller && typeof WheelEvent === "function") {
+    scroller.dispatchEvent(new WheelEvent("wheel", { deltaY: -120, bubbles: true }));
+  }
+  row.scrollIntoView?.({ block: "nearest", behavior: "auto" });
 }
 
 function currentFocusedRow(): HTMLElement | null {
@@ -1491,20 +1495,15 @@ export function installVimMode(): () => void {
       }
     }
 
-    // Vertical navigation: j / k
+    // Vertical navigation: j / k (in Sidebar steps items; in Chat & Workbench scrolls smoothly)
     if (key === "j" || key === "k") {
       if (state.pane === "sidebar") {
         if (moveSidebarItem(key === "j" ? 1 : -1)) event.preventDefault();
         return;
       }
-      if (state.pane === "chat") {
-        // Step through transcript messages if timeline rows exist, else scroll smoothly
-        if (stepTimelineRow(key === "j" ? 1 : -1)) {
-          event.preventDefault();
-          return;
-        }
+      if (scrollPane(state.pane, key === "j" ? 120 : -120)) {
+        event.preventDefault();
       }
-      if (scrollPane(state.pane, key === "j" ? 140 : -140)) event.preventDefault();
       return;
     }
 

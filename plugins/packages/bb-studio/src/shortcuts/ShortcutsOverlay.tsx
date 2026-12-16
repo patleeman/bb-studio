@@ -490,12 +490,20 @@ function VimStatusPill() {
       : vim.mode === "visual" ? "VISUAL"
         : vim.mode === "visual-line" ? "V-LINE"
           : "NORMAL";
-  const modeTone =
-    vim.mode === "insert" ? "text-emerald-400"
-      : vim.mode === "visual" || vim.mode === "visual-line" ? "text-amber-400"
-        : "text-foreground";
+  const modeBadgeClass =
+    vim.mode === "insert"
+      ? "bg-emerald-500 text-zinc-950"
+      : vim.mode === "visual" || vim.mode === "visual-line"
+        ? "bg-amber-400 text-zinc-950"
+        : "bg-foreground text-background";
+  const pillRingClass =
+    vim.mode === "insert"
+      ? "border-emerald-500/70 shadow-[0_2px_12px_rgba(16,185,129,0.25)]"
+      : vim.mode === "visual" || vim.mode === "visual-line"
+        ? "border-amber-400/70 shadow-[0_2px_12px_rgba(251,191,36,0.22)]"
+        : "border-border shadow-md";
   return (
-    <div className="fixed bottom-2.5 right-3 z-40 flex flex-col items-end gap-1.5">
+    <div className="fixed bottom-3 right-3.5 z-40 flex flex-col items-end gap-1.5">
       {vim.emojiPickerOpen ? (
         <div
           data-testid="vim-emoji-bar"
@@ -523,27 +531,26 @@ function VimStatusPill() {
       ) : null}
       <div
         data-testid="vim-status-pill"
+        data-vim-mode={vim.mode}
         aria-live="polite"
-        className="pointer-events-none flex items-center gap-1.5 rounded-full border border-border/80 bg-popover/90 px-2.5 py-0.5 font-mono text-[10px] font-semibold tracking-wider shadow-sm backdrop-blur-md"
+        className={`pointer-events-none flex items-center overflow-hidden rounded-md border bg-popover/95 font-mono text-[11px] font-semibold tracking-wider backdrop-blur-md ${pillRingClass}`}
       >
-        <span className={modeTone}>{modeLabel}</span>
-        <span className="text-muted-foreground/60">·</span>
-        <span className="uppercase text-muted-foreground">
+        <span className={`px-2 py-0.5 font-bold ${modeBadgeClass}`}>{modeLabel}</span>
+        <span className="px-2 py-0.5 uppercase text-foreground/85">
           {vim.inComposer ? (vim.pane === "workbench" ? "WB EDITOR" : "COMPOSER") : vim.pane}
         </span>
         {vim.pendingCmd ? (
-          <>
-            <span className="text-muted-foreground/60">·</span>
-            <span data-testid="vim-showcmd" className="normal-case text-amber-400">
-              {vim.pendingCmd}
-            </span>
-          </>
+          <span
+            data-testid="vim-showcmd"
+            className="border-l border-border/70 px-2 py-0.5 normal-case text-amber-400"
+          >
+            {vim.pendingCmd}
+          </span>
         ) : null}
         {vim.statusMessage ? (
-          <>
-            <span className="text-muted-foreground/60">·</span>
-            <span className="normal-case font-normal text-foreground/90">{vim.statusMessage}</span>
-          </>
+          <span className="border-l border-border/70 px-2 py-0.5 normal-case font-normal text-foreground/90">
+            {vim.statusMessage}
+          </span>
         ) : null}
       </div>
     </div>
