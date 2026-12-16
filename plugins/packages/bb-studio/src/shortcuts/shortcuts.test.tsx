@@ -161,16 +161,20 @@ it("toggles Vim Normal/Insert mode, hops panes with h/l, enters insert with i, a
     expect(getVimState()).toMatchObject({ enabled: true, mode: "normal", pane: "chat" });
     expect(chat.getAttribute("data-studio-vim-active")).toBe("true");
 
-    // h -> sidebar
+    // Bare h / l stay pinned in the current pane (LazyVim: must hold Ctrl+h / Ctrl+l!)
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "h", bubbles: true }));
+    expect(getVimState().pane).toBe("chat");
+
+    // Ctrl+h -> sidebar
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "h", ctrlKey: true, bubbles: true }));
     expect(getVimState()).toMatchObject({ enabled: true, mode: "normal", pane: "sidebar" });
     expect(focusSidebar).toHaveBeenCalledTimes(1);
     expect(sidebar.getAttribute("data-studio-vim-active")).toBe("true");
 
-    // l -> chat -> l -> workbench
-    window.dispatchEvent(new KeyboardEvent("keydown", { key: "l", bubbles: true }));
+    // Ctrl+l -> chat -> Ctrl+l -> workbench
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "l", ctrlKey: true, bubbles: true }));
     expect(getVimState().pane).toBe("chat");
-    window.dispatchEvent(new KeyboardEvent("keydown", { key: "l", bubbles: true }));
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "l", ctrlKey: true, bubbles: true }));
     expect(getVimState().pane).toBe("workbench");
     expect(workbench.getAttribute("data-studio-vim-active")).toBe("true");
 
@@ -317,8 +321,10 @@ it("supports :b thread switching, wildmenu completions, Workbench Esc/independen
     expect(getVimState()).toMatchObject({ mode: "normal", pane: "workbench" });
     expect(document.activeElement).not.toBe(wbInput);
 
-    // Second Esc from Workbench Normal -> returns to Chat pane
+    // Second Esc from Workbench Normal stays pinned in Workbench; Ctrl+h returns to Chat
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(getVimState()).toMatchObject({ mode: "normal", pane: "workbench" });
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "h", ctrlKey: true, bubbles: true }));
     expect(getVimState()).toMatchObject({ mode: "normal", pane: "chat" });
 
     // Opening `:` command mode and focusing elsewhere dismisses command mode automatically
@@ -574,7 +580,7 @@ it("supports jump list (Ctrl+o/i, Ctrl+^), thread marks (m/'), block caret, , re
     expect(enterBtnEv.defaultPrevented).toBe(false);
 
     // Clicking non-focusable chat text while Sidebar is active switches pane back to Chat
-    window.dispatchEvent(new KeyboardEvent("keydown", { key: "h", bubbles: true }));
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "h", ctrlKey: true, bubbles: true }));
     expect(getVimState().pane).toBe("sidebar");
     row.dispatchEvent(new MouseEvent("mousedown", { bubbles: true }));
     expect(getVimState().pane).toBe("chat");
@@ -601,7 +607,7 @@ it("supports jump list (Ctrl+o/i, Ctrl+^), thread marks (m/'), block caret, , re
     pill.append(pillBtn, closeBtn);
     wb.appendChild(pill);
     host.appendChild(wb);
-    window.dispatchEvent(new KeyboardEvent("keydown", { key: "l", bubbles: true }));
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "l", ctrlKey: true, bubbles: true }));
     expect(getVimState().pane).toBe("workbench");
     executeVimCommand("q");
     expect(closeSpy).toHaveBeenCalledTimes(1);
@@ -617,7 +623,7 @@ it("supports jump list (Ctrl+o/i, Ctrl+^), thread marks (m/'), block caret, , re
     tooltipPopper.setAttribute("data-radix-popper-content-wrapper", "");
     tooltipPopper.innerHTML = '<div role="tooltip">Helpful tooltip</div>';
     host.appendChild(tooltipPopper);
-    window.dispatchEvent(new KeyboardEvent("keydown", { key: "h", bubbles: true }));
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "h", ctrlKey: true, bubbles: true }));
     expect(getVimState().pane).toBe("chat");
     tooltipPopper.remove();
 

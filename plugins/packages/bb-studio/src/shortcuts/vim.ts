@@ -1183,13 +1183,16 @@ export function installVimMode(): () => void {
             return;
           }
         }
-        // Pane hopping: Ctrl+ArrowLeft/Right works from any mode; Ctrl+h/l only outside Insert (so Ctrl+h stays macOS Backspace!)
-        if (event.key === "ArrowLeft" || (event.key === "h" && state.mode !== "insert")) {
+        // Universal LazyVim pane hopping from ANY mode (Normal, Insert, Visual): Ctrl+h / Ctrl+l (and Ctrl+← / Ctrl+→).
+        // You stay pinned to your current pane unless you hold Ctrl!
+        if (event.key === "ArrowLeft" || event.key === "h") {
           if (state.pane === "workbench") { activatePane("chat"); event.preventDefault(); event.stopPropagation(); return; }
           if (state.pane === "chat") { activatePane("sidebar"); event.preventDefault(); event.stopPropagation(); return; }
+          event.preventDefault();
+          event.stopPropagation();
           return;
         }
-        if (event.key === "ArrowRight" || (event.key === "l" && state.mode !== "insert")) {
+        if (event.key === "ArrowRight" || event.key === "l") {
           if (state.pane === "sidebar") { activatePane("chat"); event.preventDefault(); event.stopPropagation(); return; }
           if (state.pane === "chat") {
             event.preventDefault();
@@ -1203,6 +1206,8 @@ export function installVimMode(): () => void {
             }
             return;
           }
+          event.preventDefault();
+          event.stopPropagation();
           return;
         }
       }
@@ -1253,11 +1258,7 @@ export function installVimMode(): () => void {
         highlightRow(null);
         return;
       }
-      if (state.pane !== "chat") {
-        event.preventDefault();
-        event.stopPropagation();
-        activatePane("chat");
-      }
+      // Stay pinned in the current pane on Esc (never teleport across panes without Ctrl+h / Ctrl+l)
       return;
     }
 
@@ -1353,15 +1354,16 @@ export function installVimMode(): () => void {
 
     const key = event.key;
 
-    // Horizontal pane movement in Normal mode: h / l
-    if (key === "h" && !event.shiftKey) {
-      if (state.pane === "workbench") { activatePane("chat"); event.preventDefault(); return; }
-      if (state.pane === "chat") { activatePane("sidebar"); event.preventDefault(); return; }
-      return;
-    }
-    if (key === "l" && !event.shiftKey) {
-      if (state.pane === "sidebar") { activatePane("chat"); event.preventDefault(); return; }
-      if (state.pane === "chat" && findWorkbenchContainer()) { activatePane("workbench"); event.preventDefault(); return; }
+    // Bare h / l stay pinned in the current pane (pane hopping requires Ctrl+h / Ctrl+l like LazyVim).
+    // In Sidebar, h / l collapse / expand the focused Bot group (like neo-tree).
+    if ((key === "h" || key === "l") && !event.shiftKey) {
+      if (state.pane === "sidebar") {
+        const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+        if (active?.dataset.testid === "bot-group-open") {
+          active.dispatchEvent(new KeyboardEvent("keydown", { key: key === "h" ? "ArrowLeft" : "ArrowRight", bubbles: true, cancelable: true }));
+          event.preventDefault();
+        }
+      }
       return;
     }
 
