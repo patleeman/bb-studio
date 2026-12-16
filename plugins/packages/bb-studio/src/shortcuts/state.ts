@@ -271,6 +271,30 @@ export function findChatScrollContainer(): HTMLElement | null {
   );
 }
 
+/** Finds the active scrollable container inside the visible Workbench pane. */
+export function findWorkbenchScrollContainer(): HTMLElement | null {
+  const panel = findWorkbenchContainer();
+  if (!panel) return null;
+  const preferred = Array.from(
+    panel.querySelectorAll<HTMLElement>('[data-page-scroll-viewport], [data-radix-scroll-area-viewport], [data-scroll-area]'),
+  ).filter((el) => isElementVisible(el));
+  const scrollablePref = preferred.find((el) => isScrollableY(el));
+  if (scrollablePref) return scrollablePref;
+
+  let best: HTMLElement | null = null;
+  let bestArea = 0;
+  for (const el of panel.querySelectorAll<HTMLElement>("div, section, pre, main")) {
+    if (!isElementVisible(el) || !isScrollableY(el)) continue;
+    const area = el.clientWidth * el.clientHeight;
+    if (area > bestArea) {
+      best = el;
+      bestArea = area;
+    }
+  }
+  if (best) return best;
+  return preferred[0] ?? panel.querySelector<HTMLElement>(".overflow-y-auto, .overflow-auto") ?? panel;
+}
+
 /** Blurs the composer and puts focus into Chat browse mode (1–9 triggers ::next, ↑/↓/j/k scrolls, i/Enter types). */
 export function focusChatBrowseElement(): boolean {
   if (typeof document === "undefined") return false;

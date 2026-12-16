@@ -16,6 +16,7 @@ import {
   findChatScrollContainer,
   findComposerElement,
   findWorkbenchContainer,
+  findWorkbenchScrollContainer,
   focusChatBrowseElement,
   focusComposerElement,
   focusWorkbenchElement,
@@ -870,9 +871,7 @@ function closeActiveWorkbenchTab(preferEl?: EventTarget | null): boolean {
 }
 
 function scrollPane(pane: VimPane, amount: number | "top" | "bottom" | "half-up" | "half-down"): boolean {
-  const scroller = pane === "workbench"
-    ? (findWorkbenchContainer()?.querySelector<HTMLElement>('[data-radix-scroll-area-viewport], [data-scroll-area], .overflow-y-auto, .overflow-auto') ?? findWorkbenchContainer())
-    : findChatScrollContainer();
+  const scroller = pane === "workbench" ? findWorkbenchScrollContainer() : findChatScrollContainer();
   if (!scroller) return false;
   const scrollingUp = amount === "top" || amount === "half-up" || (typeof amount === "number" && amount < 0);
   if (typeof WheelEvent === "function") {
@@ -970,12 +969,11 @@ function activatePane(pane: VimPane): void {
   pendingMarkSet = false;
   pendingMarkJump = false;
   // Auto-close an empty Workbench (nothing open) when leaving it for another pane.
-  if (state.pane === "workbench" && pane !== "workbench") {
-    const wb = findWorkbenchContainer();
-    if (wb && isWorkbenchEmpty(wb)) {
-      dispatchHostChord("j", "KeyJ");
-    }
-  }
+  const shouldCloseEmptyWorkbench =
+    state.pane === "workbench" && pane !== "workbench" && (() => {
+      const wb = findWorkbenchContainer();
+      return Boolean(wb && isWorkbenchEmpty(wb));
+    })();
   if (pane === "sidebar") {
     setState({ mode: "normal", pane: "sidebar", inComposer: false, emojiPickerOpen: false, pendingCmd: "" });
     getSidebarShortcutActions()?.focusSidebar();
@@ -986,6 +984,9 @@ function activatePane(pane: VimPane): void {
   } else {
     setState({ mode: "normal", pane: "chat", inComposer: false, emojiPickerOpen: false, pendingCmd: "" });
     focusChatBrowseElement();
+  }
+  if (shouldCloseEmptyWorkbench) {
+    dispatchHostChord("j", "KeyJ");
   }
 }
 
@@ -1459,6 +1460,7 @@ export function installVimMode(): () => void {
         if (active?.hasAttribute("data-sidebar-nav-item")) {
           active.click();
           setState({ mode: "normal", pane: "chat", inComposer: false });
+          focusChatBrowseElement();
           event.preventDefault();
         }
         return;
