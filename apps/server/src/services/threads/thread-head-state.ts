@@ -1,3 +1,4 @@
+import { getLatestProviderMoveSequence } from "./provider-move-state.fork.js";
 import {
   getLatestCompletedThreadContextClearSequence,
   getLatestModelFallbackRowSinceTurnRequest,
@@ -125,11 +126,16 @@ export function readThreadContextWindowUsage(
     threadId: string;
   },
 ): ThreadContextWindowUsage | null {
-  const sequenceStart =
+  const sequenceStart = Math.max(
     getLatestCompletedThreadContextClearSequence(db, {
       atOrBeforeSequence: args.atOrBeforeSequence,
       threadId: args.threadId,
-    }) ?? 0;
+    }) ?? 0,
+    getLatestProviderMoveSequence(db, {
+      atOrBeforeSequence: args.atOrBeforeSequence,
+      threadId: args.threadId,
+    }) ?? 0,
+  );
   const usage = extractThreadContextWindowUsage(
     decodeRows(
       db,

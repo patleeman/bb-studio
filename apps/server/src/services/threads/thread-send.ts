@@ -1,3 +1,5 @@
+import { escalationInitiator, systemAuthored } from "./automation-notice.fork.js";
+import { throwArchivedThread } from "./thread-successor.fork.js";
 import { getEnvironment, getThread } from "@bb/db";
 import type { DbConnection, DbTransaction, EnvironmentRow } from "@bb/db";
 import type {
@@ -196,7 +198,7 @@ export function ensureThreadIsWritable(
   allowStopping = false,
 ): void {
   if (thread.archivedAt) {
-    throwThreadNotWritable(thread, "archived", "Thread is archived");
+    throwArchivedThread(thread);
   }
   if (thread.status === "stopping" && !allowStopping) {
     throwThreadNotWritable(thread, "stopping", "Thread is stopping");
@@ -292,7 +294,7 @@ export function resolveMessageSenderThreadId(
   deps: Pick<AppDeps, "db">,
   args: ResolveMessageSenderArgs,
 ): string | null {
-  if (!args.senderThreadId || args.senderThreadId === args.targetThread.id) {
+  if (!args.senderThreadId) {
     return null;
   }
 
@@ -543,7 +545,7 @@ async function sendThreadMessageWithoutContextClear(
   });
   let inputGroups = payload.inputGroups
     ? payload.inputGroups.map((inputGroup) =>
-        senderThreadId
+        senderThreadId && senderThreadId !== thread.id
           ? formatAgentThreadInput({
               input: inputGroup,
               senderThreadId,
@@ -554,7 +556,7 @@ async function sendThreadMessageWithoutContextClear(
   let input =
     inputGroups !== undefined
       ? flattenPromptInputGroups(inputGroups)
-      : senderThreadId
+      : senderThreadId && senderThreadId !== thread.id
         ? formatAgentThreadInput({
             input: payload.input,
             senderThreadId,
@@ -600,7 +602,7 @@ async function sendThreadMessageWithoutContextClear(
 
   const { initiator } = resolveDispatchAuthor({
     retrying: args.retryOf !== undefined,
-    systemNotice: args.systemNotice !== undefined,
+    systemNotice: systemAuthored(args.systemNotice, senderThreadId),
     senderThreadId,
     startedOnBehalfOf: null,
   });
@@ -636,7 +638,7 @@ async function sendThreadMessageWithoutContextClear(
   });
 
   const permissionEscalation = resolvePermissionEscalation({
-    initiator,
+    initiator: escalationInitiator(initiator, args.systemNotice, senderThreadId === thread.id),
   });
 
   const countUserMessageSent = () => {

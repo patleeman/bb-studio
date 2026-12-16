@@ -1,3 +1,5 @@
+import { spawnedOnBehalfOf } from "./agent-sender.fork.js";
+import { createsIdleThread, startsIdleThread } from "./idle-thread.fork.js";
 import { requestThreadStorageDeletion } from "./thread-lifecycle.js";
 import { seedThreadSessionOptionSelections } from "./thread-session-options.js";
 import {
@@ -573,6 +575,7 @@ async function createPendingThreadAndAttemptFirstDispatch(
         : { historyCopy: FORK_HISTORY_COPY_MARK }),
     }),
   });
+  if (startsIdleThread(deps, args.request, thread)) return getThreadSafe(deps, thread.id);
   let execution: Awaited<ReturnType<typeof buildExecutionOptions>>;
   try {
     seedThreadSessionOptionSelections(deps, {
@@ -621,7 +624,7 @@ async function createPendingThreadAndAttemptFirstDispatch(
       origin: args.request.origin,
       originPluginId: args.request.originPluginId ?? null,
       senderUserId: thread.createdByUserId,
-      startedOnBehalfOf: args.request.startedOnBehalfOf,
+      startedOnBehalfOf: spawnedOnBehalfOf(deps.db, args.request),
       trigger: "user",
     });
   } catch (error) {
@@ -897,7 +900,7 @@ export async function createThreadFromRequest(
             requestedEnvironment.machine.hostId,
           )
         : undefined;
-  const catalogDefault = await resolveCatalogDefaultModel(deps, {
+  const catalogDefault = createsIdleThread(request) ? null : await resolveCatalogDefaultModel(deps, {
     ...(modelCatalogCwd !== undefined ? { cwd: modelCatalogCwd } : {}),
     defaultModel: inheritedDefaultModel,
     hostId: childHostId,

@@ -1,3 +1,7 @@
+import { forkPlaceholderState } from "@/components/promptbox/follow-up-placeholder.fork";
+import { signInRecovery } from "./signInRecovery.fork";
+import { forkComposerArea } from "@/components/fork/ForkComposerReplace";
+import { forkThreadBanner } from "@/components/fork/ForkThreadBanners";
 import {
   useCallback,
   useEffect,
@@ -694,7 +698,7 @@ export function ThreadScreen({
   );
 
   const chrome = composer?.environmentChrome;
-  const promptArea = composer ? (
+  const bbPromptArea = composer ? (
     <ThreadDetailPromptArea
       composerId={
         presentation.kind === "page"
@@ -745,8 +749,11 @@ export function ThreadScreen({
       childThreadsSection={childThreadsSection}
       contextEnvironmentId={composer.contextEnvironmentId}
       thread={thread}
+      forkPlaceholderState={isThreadTimelinePending ? null : forkPlaceholderState(timelineRows, timeline.hasOlderTimelineRows)}
+      forkSignInRecovery={isThreadTimelinePending ? null : signInRecovery(timelineRows, timeline.hasOlderTimelineRows)}
     />
   ) : null;
+  const promptArea = forkComposerArea(thread.id, bbPromptArea);
 
   switch (presentation.kind) {
     case "page":
@@ -755,8 +762,8 @@ export function ThreadScreen({
           data-thread-window=""
           className="flex h-full min-h-0 min-w-0 flex-col overflow-clip"
         >
+          {forkThreadBanner(thread.id)}
           <TimelineViewportProvider
-            key={thread.id}
             messageIds={messageRowIds}
             threadId={thread.id}
           >
