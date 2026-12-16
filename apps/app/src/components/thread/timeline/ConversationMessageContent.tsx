@@ -1,3 +1,6 @@
+import { relayedGeneratedSource } from "./relayedFold.fork";
+import { usePluginMessageClassification } from "@/lib/fork-reply-classifiers";
+import { ASSISTANT_MARKDOWN_THREAD_MENTIONS } from "@/components/ui/markdown-short-line-breaks.fork";
 import {
   useLayoutEffect,
   useMemo,
@@ -15,7 +18,6 @@ import type { PromptTextMention } from "@bb/domain";
 import { fileNameFromPath } from "@bb/thread-view";
 import { cn } from "@bb/shared-ui/lib/utils";
 import {
-  AUTHORED_MARKDOWN_THREAD_MENTIONS,
   MarkdownPreview,
   StreamingMarkdownContext,
   type MarkdownThreadMentions,
@@ -82,6 +84,7 @@ import { markStreamTrace } from "@/lib/stream-trace";
 
 interface ConversationMessageContentBaseProps {
   actionMetadata?: ReactNode;
+  belowMetadata?: ReactNode;
   attachments: TimelineConversationAttachments | null;
   actions?: MessageActions;
   projectId?: string;
@@ -134,6 +137,7 @@ type ConversationMessageContentProps =
 
 interface UserConversationMessageProps {
   actionMetadata?: ReactNode;
+  belowMetadata?: ReactNode;
   attachmentItems: ConversationAttachmentItems;
   actions: MessageActions;
   initiator: TimelineUserConversationRow["initiator"];
@@ -156,6 +160,7 @@ interface UserConversationMessageProps {
 
 interface AssistantConversationMessageProps extends AssistantMessageRowIdentity {
   actionMetadata?: ReactNode;
+  belowMetadata?: ReactNode;
   attachmentItems: ConversationAttachmentItems;
   actions: MessageActions;
   onSelectProse?: (selection: MessageProseSelection | null) => void;
@@ -307,6 +312,7 @@ export function buildAddToChatAttachments(
 
 function UserConversationMessage({
   actionMetadata,
+  belowMetadata,
   attachmentItems,
   actions,
   initiator,
@@ -327,6 +333,7 @@ function UserConversationMessage({
   turnRequest,
 }: UserConversationMessageProps) {
   const linkRouting = useMessageLinkRouting(threadId);
+  const relayed = usePluginMessageClassification(text, { part: "message", initiator });
   const automationDue =
     initiator === "user" ? parseAutomationDueMessage(text) : null;
   const generatedSource =
@@ -335,7 +342,7 @@ function UserConversationMessage({
           sourceKind: "agent" as const,
           sourceName: senderIsPluginSideChat
             ? "side chat"
-            : (senderThreadTitle ?? "Agent"),
+            : (relayed?.sender ?? senderThreadTitle ?? "Agent"),
           sourceProjectId: senderThreadProjectId,
           sourceThreadId: senderThreadId,
           sourceIsPluginSideChat: senderIsPluginSideChat,
@@ -356,7 +363,7 @@ function UserConversationMessage({
               sourceThreadId: null,
               sourceIsPluginSideChat: false,
             }
-          : null;
+          : relayedGeneratedSource(relayed);
   if (generatedSource !== null) {
     const body =
       automationDue === null
@@ -429,6 +436,7 @@ function UserConversationMessage({
               projectId={projectId}
             />
           </div>
+          {belowMetadata}
           <MessageActionBar
             timestamp={timestamp}
             alignment="end"
@@ -444,6 +452,7 @@ function UserConversationMessage({
 
 function AssistantConversationMessage({
   actionMetadata,
+  belowMetadata,
   attachmentItems,
   actions,
   id,
@@ -513,7 +522,7 @@ function AssistantConversationMessage({
       incrementalBlocks
       linkRouting={linkRouting}
       messageDirectives={messageDirectives}
-      threadMentions={AUTHORED_MARKDOWN_THREAD_MENTIONS}
+      threadMentions={ASSISTANT_MARKDOWN_THREAD_MENTIONS}
     />
   );
 
@@ -538,6 +547,7 @@ function AssistantConversationMessage({
         imageItems={attachmentItems.imageItems}
         projectId={projectId}
       />
+      {belowMetadata}
       {showActions ? (
         <MessageActionBar
           timestamp={timestamp}
@@ -568,6 +578,7 @@ export function ConversationMessageContent(
     return (
       <UserConversationMessage
         actionMetadata={props.actionMetadata}
+        belowMetadata={props.belowMetadata}
         attachmentItems={attachmentItems}
         actions={props.actions ?? NO_MESSAGE_ACTIONS}
         initiator={props.initiator}
@@ -593,6 +604,7 @@ export function ConversationMessageContent(
   return (
     <AssistantConversationMessage
       actionMetadata={props.actionMetadata}
+      belowMetadata={props.belowMetadata}
       attachmentItems={attachmentItems}
       actions={props.actions ?? NO_MESSAGE_ACTIONS}
       id={props.id}

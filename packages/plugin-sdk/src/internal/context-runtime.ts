@@ -1,3 +1,4 @@
+import { FORK_PLUGIN_EVENT_KEYS } from "../backend-contract.fork.js";
 import {
   isDecision,
   listenDecision,
@@ -26,6 +27,7 @@ import { checkGroup, readTags } from "./read-tags.js";
 import { eventChannel } from "./channels.js";
 type EventKey<K> = K extends `experimental_${infer Name}` ? Name : K;
 const events: { [K in PluginThreadEventName as EventKey<K>]: K } = {
+  ...FORK_PLUGIN_EVENT_KEYS,
   "environment.removed": "experimental_environment.removed",
   "thread.events": "experimental_thread.events",
   "thread.parentChanged": "experimental_thread.parentChanged",

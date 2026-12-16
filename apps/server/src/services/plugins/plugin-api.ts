@@ -3,6 +3,8 @@ import {
   rpcInvalidationTags,
   type ContractTagDeclarations,
 } from "@get-bb/plugin-sdk/internal/rpc-tags";
+import { forkEventHandlerLists } from "./fork-plugin-events.js";
+import { forkPluginHooks } from "../threads/turn-classifiers.fork.js";
 import {
   createThreadEventGate,
   type ThreadEventGate,
@@ -690,6 +692,7 @@ export function createPluginApi(options: {
     "experimental_thread.parentChanged": [],
     "experimental_thread.read": [],
     "experimental_terminal.input": [],
+    ...forkEventHandlerLists(),
     "experimental_host.deleted": [],
     "experimental_environment.removed": [],
     "thread.created": [],
@@ -1258,6 +1261,7 @@ export function createPluginApi(options: {
   const hooks = createPluginHooks(assertLive, (hook) => {
     if (hook === "message.dispatch") requestQueueDrain();
   });
+  Object.assign(hooks.api, forkPluginHooks({ pluginId, assertLive, disposeHooks, db: options.db }));
   const providers: PluginProviders = {
     register: providerRegistrations.register,
     ...registry.providers,

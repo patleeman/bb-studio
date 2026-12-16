@@ -1,3 +1,4 @@
+import { useForkVisibleContextCardEntries } from "@/components/fork/ForkHiddenHostEntries";
 import {
   useId,
   useLayoutEffect,
@@ -138,7 +139,7 @@ const ORDERED_CARD_ENTRIES = {
 
 export function ThreadContextCardProvider({
   enabled,
-  coreItems,
+  coreItems: rawCoreItems,
   threadId,
   projectId,
   environment,
@@ -148,6 +149,7 @@ export function ThreadContextCardProvider({
   coreItems: readonly PluginThreadContextItemSlot[];
   children: ReactNode;
 }) {
+  const coreItems = useForkVisibleContextCardEntries(rawCoreItems);
   const pluginItems = usePluginSlotKind("threadContextItems");
   const [layout, setLayout] = useState<ThreadContextCardLayout>("banner");
   const [popoverOpen, setPopoverOpen] = useState(false);

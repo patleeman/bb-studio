@@ -2519,7 +2519,7 @@ export function createPluginHooks(
     "message.dispatch": null,
     "thread.delete_finalize": null,
   };
-  const api: PluginHooks = {
+  const api: Omit<PluginHooks, keyof import("../backend-contract.fork.js").ForkPluginHooks> = {
     on(hook, handler) {
       assertLive();
       if (records[hook] !== null)
@@ -2531,7 +2531,7 @@ export function createPluginHooks(
       requestRecheck(hook);
     },
   };
-  return { records, api };
+  return { records, api: api as PluginHooks };
 }
 
 export const ENVIRONMENT_PROVIDER_ID_PATTERN = /^[a-z0-9][a-z0-9-]{1,63}$/;
