@@ -151,6 +151,34 @@ export function getWorkbenchTabButtons(panel: HTMLElement | null = findWorkbench
   }));
 }
 
+/**
+ * True when the Workbench panel has nothing open (no closable tabs, or only a blank New Tab page).
+ * Pinned utility tabs like Info (`[data-testid="thread-info-tab"]`) do not count as an open tab.
+ */
+export function isWorkbenchEmpty(panel: HTMLElement | null = findWorkbenchContainer()): boolean {
+  if (!panel) return true;
+  const hasNewTabPage = Array.from(panel.querySelectorAll<HTMLElement>("[data-panel-new-tab-page]")).some((el) =>
+    isElementVisible(el),
+  );
+  const pills = Array.from(panel.querySelectorAll<HTMLElement>("[data-tab-pill]")).filter((el) => isElementVisible(el));
+  if (pills.length > 0) {
+    const closablePills = pills.filter(
+      (pill) =>
+        !pill.closest('[data-testid="thread-info-tab"]') &&
+        Boolean(pill.querySelector('[data-tab-pill-close], button[aria-label*="Close" i], [data-testid*="close"]')),
+    );
+    if (closablePills.length === 0) return true;
+    if (closablePills.length === 1 && hasNewTabPage) return true;
+    return false;
+  }
+  const fallbackTabs = Array.from(
+    panel.querySelectorAll<HTMLElement>('[data-testid="secondary-panel-tab-strip"] [role="tab"], [role="tab"], [data-workbench-tab]'),
+  ).filter((el) => isElementVisible(el));
+  if (fallbackTabs.length === 0) return true;
+  if (fallbackTabs.length === 1 && hasNewTabPage) return true;
+  return false;
+}
+
 /** Moves keyboard focus into the Workbench panel container (non-editable, so Normal mode / Esc never traps focus in an input). */
 export function focusWorkbenchElement(): boolean {
   const panel = findWorkbenchContainer();
@@ -175,12 +203,36 @@ function isScrollableY(el: HTMLElement): boolean {
   return oy === "auto" || oy === "scroll" || oy === "overlay";
 }
 
+function findVisibleThreadWindow(): HTMLElement | null {
+  if (typeof document === "undefined") return null;
+  const windows = Array.from(document.querySelectorAll<HTMLElement>("[data-thread-window]")).filter((el) =>
+    isElementVisible(el),
+  );
+  if (!windows.length) return null;
+  const active = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+  if (active) {
+    const containing = windows.find((w) => w === active || w.contains(active));
+    if (containing) return containing;
+  }
+  return windows[0] ?? null;
+}
+
 /** Finds the active Chat timeline scroll container so keyboard browse / Vim u/d/gg/G can scroll it reliably. */
 export function findChatScrollContainer(): HTMLElement | null {
   if (typeof document === "undefined") return null;
-  const threadWin = document.querySelector<HTMLElement>('[data-thread-window]');
+  const threadWin = findVisibleThreadWindow();
   const root = threadWin ?? document.querySelector<HTMLElement>("main");
   if (!root) return null;
+
+  const workbench = findWorkbenchContainer();
+
+  // 0. Exact BB BottomAnchoredScrollBody viewport (`[data-page-scroll-viewport]`), skipping Workbench.
+  const viewports = Array.from(root.querySelectorAll<HTMLElement>("[data-page-scroll-viewport]")).filter(
+    (el) => (!workbench || (el !== workbench && !workbench.contains(el))) && isElementVisible(el),
+  );
+  const scrollableViewport = viewports.find((el) => isScrollableY(el));
+  if (scrollableViewport) return scrollableViewport;
+  if (viewports[0]) return viewports[0];
 
   // 1. Walk up from the timeline row list (exact element ScrollPositionKeeper attaches to) or any timeline row.
   const row = root.querySelector<HTMLElement>("[data-timeline-row-list], [data-timeline-row-id]");
@@ -194,7 +246,6 @@ export function findChatScrollContainer(): HTMLElement | null {
   }
 
   // 2. Scan descendants of root (skipping workbench and composer) for the largest scrollable container.
-  const workbench = findWorkbenchContainer();
   let best: HTMLElement | null = null;
   let bestArea = 0;
   const candidates = [root, ...Array.from(root.querySelectorAll<HTMLElement>("div, section, ul"))];

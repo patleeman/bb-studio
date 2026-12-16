@@ -22,6 +22,7 @@ import {
   getSidebarShortcutActions,
   getWorkbenchTabButtons,
   hasOpenOverlay,
+  isWorkbenchEmpty,
   toggleShortcutsModal,
 } from "./state";
 import { runExtendedVimCommand } from "./vim-commands";
@@ -874,9 +875,9 @@ function scrollPane(pane: VimPane, amount: number | "top" | "bottom" | "half-up"
     : findChatScrollContainer();
   if (!scroller) return false;
   const scrollingUp = amount === "top" || amount === "half-up" || (typeof amount === "number" && amount < 0);
-  if (scrollingUp && typeof WheelEvent === "function") {
-    // Disengage BB's ScrollPositionKeeper sticky-bottom while an agent is streaming!
-    scroller.dispatchEvent(new WheelEvent("wheel", { deltaY: -120, bubbles: true }));
+  if (typeof WheelEvent === "function") {
+    // Disengage BB's ScrollPositionKeeper sticky-bottom while an agent is streaming and register an active input session.
+    scroller.dispatchEvent(new WheelEvent("wheel", { deltaY: scrollingUp ? -120 : 120, bubbles: true }));
   }
   if (amount === "top") {
     scroller.scrollTo({ top: 0, behavior: "auto" });
@@ -920,11 +921,52 @@ function isMultiLineEditorTarget(target: EventTarget | null): boolean {
   return false;
 }
 
+function isEditorEmpty(el: HTMLElement): boolean {
+  if (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) {
+    return el.value.length === 0;
+  }
+  return (el.textContent ?? "").replace(/\u200B/g, "").trim().length === 0;
+}
+
+let pendingWorkbenchOpenTimers: Array<ReturnType<typeof setTimeout>> = [];
+
+function cancelPendingWorkbenchOpen(): void {
+  for (const t of pendingWorkbenchOpenTimers) clearTimeout(t);
+  pendingWorkbenchOpenTimers = [];
+}
+
+function openAndFocusWorkbench(): void {
+  if (findWorkbenchContainer()) {
+    activatePane("workbench");
+    return;
+  }
+  cancelPendingWorkbenchOpen();
+  dispatchHostChord("j", "KeyJ");
+  for (const delay of [25, 75, 160, 300]) {
+    const t = setTimeout(() => {
+      if (!state.enabled) return;
+      if (findWorkbenchContainer()) {
+        cancelPendingWorkbenchOpen();
+        activatePane("workbench");
+      }
+    }, delay);
+    pendingWorkbenchOpenTimers.push(t);
+  }
+}
+
 function activatePane(pane: VimPane): void {
+  cancelPendingWorkbenchOpen();
   resetEditorVimPending();
   pendingWindowCmd = false;
   pendingMarkSet = false;
   pendingMarkJump = false;
+  // Auto-close an empty Workbench (nothing open) when leaving it for another pane.
+  if (state.pane === "workbench" && pane !== "workbench") {
+    const wb = findWorkbenchContainer();
+    if (wb && isWorkbenchEmpty(wb)) {
+      dispatchHostChord("j", "KeyJ");
+    }
+  }
   if (pane === "sidebar") {
     setState({ mode: "normal", pane: "sidebar", inComposer: false, emojiPickerOpen: false, pendingCmd: "" });
     getSidebarShortcutActions()?.focusSidebar();
@@ -1076,7 +1118,7 @@ export function installVimMode(): () => void {
         }
         if (wk === "l" || wk === "ArrowRight") {
           if (state.pane === "sidebar") activatePane("chat");
-          else if (state.pane === "chat" && findWorkbenchContainer()) activatePane("workbench");
+          else if (state.pane === "chat") openAndFocusWorkbench();
           return;
         }
         if (wk === "w") {
@@ -1176,8 +1218,8 @@ export function installVimMode(): () => void {
           event.stopPropagation();
           return;
         }
-        if ((event.key === "u" || event.key === "d") && state.pane !== "sidebar" && state.mode !== "insert") {
-          if (scrollPane(state.pane, event.key === "d" ? "half-down" : "half-up")) {
+        if ((event.key === "u" || event.key === "d" || event.key === "U" || event.key === "D") && state.pane !== "sidebar" && state.mode !== "insert") {
+          if (scrollPane(state.pane, event.key.toLowerCase() === "d" ? "half-down" : "half-up")) {
             event.preventDefault();
             event.stopPropagation();
             return;
@@ -1197,13 +1239,7 @@ export function installVimMode(): () => void {
           if (state.pane === "chat") {
             event.preventDefault();
             event.stopPropagation();
-            if (findWorkbenchContainer()) {
-              activatePane("workbench");
-            } else {
-              // Open Workbench if closed, then focus it cleanly as its own pane
-              dispatchHostChord("j", "KeyJ");
-              setTimeout(() => { if (findWorkbenchContainer()) activatePane("workbench"); }, 60);
-            }
+            openAndFocusWorkbench();
             return;
           }
           event.preventDefault();
@@ -1233,8 +1269,14 @@ export function installVimMode(): () => void {
       if (state.mode === "insert" && inEd) {
         event.preventDefault();
         event.stopPropagation();
-        if (event.target instanceof HTMLElement) collapseBlockCaret(event.target);
         const zone = detectFocusZone(event.target);
+        // When the Chat composer is empty, one Esc goes straight to Chat Normal browse mode
+        // so u/d/j/k/gg/G scroll & navigate immediately without getting stuck in an empty box.
+        if (zone !== "workbench" && event.target instanceof HTMLElement && isEditorEmpty(event.target)) {
+          activatePane("chat");
+          return;
+        }
+        if (event.target instanceof HTMLElement) collapseBlockCaret(event.target);
         setState({ mode: "normal", pane: zone === "workbench" ? "workbench" : "chat", inComposer: true, pendingCmd: "" });
         return;
       }
@@ -1444,9 +1486,9 @@ export function installVimMode(): () => void {
       return;
     }
 
-    // Half-page scroll u / d, bottom G, top gg (works in Sidebar too!)
-    if ((key === "d" || key === "u") && state.pane !== "sidebar") {
-      if (scrollPane(state.pane, key === "d" ? "half-down" : "half-up")) event.preventDefault();
+    // Half-page scroll u / d (and U / D), bottom G, top gg (works in Sidebar too!)
+    if ((key === "d" || key === "u" || key === "D" || key === "U") && state.pane !== "sidebar") {
+      if (scrollPane(state.pane, key.toLowerCase() === "d" ? "half-down" : "half-up")) event.preventDefault();
       return;
     }
     if (key === "G") {
@@ -1643,6 +1685,7 @@ export function installVimMode(): () => void {
     window.removeEventListener("input", onInput, true);
     window.removeEventListener("keydown", onKeyDown, true);
     window.removeEventListener("click", onWindowClick, true);
+    cancelPendingWorkbenchOpen();
     clearAllPending();
     setPendingJumpTarget(null);
     previousPromptFocusEl = null;

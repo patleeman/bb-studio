@@ -676,3 +676,101 @@ it("supports jump list (Ctrl+o/i, Ctrl+^), thread marks (m/'), block caret, , re
     setSidebarShortcutActions(null);
   }
 });
+
+it("auto-opens Workbench on Ctrl+l, auto-closes when empty on leave, and scrolls on u/d/U/D after one Esc in an empty composer", async () => {
+  const chat = document.createElement("div");
+  chat.setAttribute("data-thread-window", "");
+  const viewport = document.createElement("div");
+  viewport.setAttribute("data-page-scroll-viewport", "");
+  viewport.style.overflowY = "auto";
+  Object.defineProperty(viewport, "scrollHeight", { value: 2400, configurable: true });
+  Object.defineProperty(viewport, "clientHeight", { value: 600, configurable: true });
+  const scrollBySpy = vi.fn();
+  viewport.scrollBy = scrollBySpy;
+  const wheelSpy = vi.fn();
+  viewport.addEventListener("wheel", wheelSpy);
+
+  const composer = document.createElement("div");
+  composer.setAttribute("data-testid", "composer-field");
+  composer.setAttribute("contenteditable", "true");
+  composer.setAttribute("role", "textbox");
+  composer.textContent = "";
+  chat.append(viewport, composer);
+  host.appendChild(chat);
+
+  // Track panel.toggle (Cmd+J / Ctrl+J)
+  let wbEl: HTMLDivElement | null = null;
+  let toggleCount = 0;
+  const onHostToggle = (e: KeyboardEvent) => {
+    if ((e.metaKey || e.ctrlKey) && e.key === "j") {
+      toggleCount++;
+      if (wbEl) {
+        wbEl.remove();
+        wbEl = null;
+      } else {
+        wbEl = document.createElement("div");
+        const headerWrap = document.createElement("div");
+        const topChrome = document.createElement("div");
+        topChrome.setAttribute("data-testid", "thread-secondary-panel-top-chrome");
+        // Only a pinned Info tab (no closable tabs) + blank NewTabPage -> empty!
+        topChrome.innerHTML = '<div data-testid="thread-info-tab"><div data-tab-pill=""><button aria-pressed="false">Info</button></div></div>';
+        headerWrap.appendChild(topChrome);
+        const body = document.createElement("div");
+        body.setAttribute("data-panel-new-tab-page", "");
+        wbEl.append(headerWrap, body);
+        host.appendChild(wbEl);
+      }
+    }
+  };
+  window.addEventListener("keydown", onHostToggle);
+
+  const dispose = installVimMode();
+  try {
+    // Focus empty composer -> Insert mode -> ONE Esc goes straight to Chat browse Normal mode
+    composer.focus();
+    expect(getVimState()).toMatchObject({ mode: "insert", pane: "chat", inComposer: true });
+    composer.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    expect(getVimState()).toMatchObject({ mode: "normal", pane: "chat", inComposer: false });
+
+    // u / d / U / D immediately scroll [data-page-scroll-viewport] and dispatch wheel events
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "U", bubbles: true }));
+    expect(scrollBySpy).toHaveBeenCalledTimes(1);
+    expect(scrollBySpy.mock.calls[0]?.[0]?.top).toBeLessThan(0);
+    expect(wheelSpy).toHaveBeenCalledTimes(1);
+
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "D", bubbles: true }));
+    expect(scrollBySpy).toHaveBeenCalledTimes(2);
+    expect(scrollBySpy.mock.calls[1]?.[0]?.top).toBeGreaterThan(0);
+
+    // Ctrl+l from Chat when Workbench is closed opens it and focuses Workbench
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "l", ctrlKey: true, bubbles: true }));
+    expect(toggleCount).toBe(1);
+    await new Promise((r) => setTimeout(r, 40));
+    expect(getVimState().pane).toBe("workbench");
+
+    // Leaving an EMPTY Workbench via Ctrl+h auto-closes it!
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "h", ctrlKey: true, bubbles: true }));
+    expect(getVimState().pane).toBe("chat");
+    expect(toggleCount).toBe(2);
+    expect(wbEl).toBeNull();
+
+    // Re-open via Ctrl+l, add a real open tab, and leave -> Workbench stays OPEN!
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "l", ctrlKey: true, bubbles: true }));
+    expect(toggleCount).toBe(3);
+    await new Promise((r) => setTimeout(r, 40));
+    expect(getVimState().pane).toBe("workbench");
+    wbEl!.querySelector("[data-panel-new-tab-page]")?.remove();
+    const realTab = document.createElement("div");
+    realTab.setAttribute("data-tab-pill", "");
+    realTab.innerHTML = '<button aria-pressed="true">README.md</button><button data-tab-pill-close="">x</button>';
+    wbEl!.querySelector('[data-testid="thread-secondary-panel-top-chrome"]')!.appendChild(realTab);
+
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "h", ctrlKey: true, bubbles: true }));
+    expect(getVimState().pane).toBe("chat");
+    expect(toggleCount).toBe(3);
+    expect(wbEl).not.toBeNull();
+  } finally {
+    dispose();
+    window.removeEventListener("keydown", onHostToggle);
+  }
+});
