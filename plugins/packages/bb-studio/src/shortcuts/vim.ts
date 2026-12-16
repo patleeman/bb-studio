@@ -344,9 +344,13 @@ function findPaneElement(pane: VimPane): HTMLElement | null {
   const threadWin = document.querySelector<HTMLElement>("[data-thread-window]");
   const scrollFooter = threadWin?.querySelector<HTMLElement>("[data-scroll-footer]") ?? null;
   if (pane === "composer") {
-    if (scrollFooter) return scrollFooter;
     const comp = findComposerElement();
-    return comp?.closest<HTMLElement>('[data-promptbox-shell], [data-slot="composer"]') ?? comp;
+    const shell =
+      comp?.closest<HTMLElement>('[data-promptbox-shell], [data-slot="composer"]') ??
+      threadWin?.querySelector<HTMLElement>('[data-promptbox-shell], [data-slot="composer"]');
+    if (shell) return shell;
+    if (scrollFooter) return scrollFooter;
+    return comp;
   }
   // Transcript pane ("chat"): if BB's BottomAnchoredScrollBody has a sibling [data-scroll-footer],
   // target the transcript sibling so dimming Chat never dims the Composer (and vice versa)!
@@ -370,7 +374,7 @@ function ensureSearchHighlightStyles(): void {
   style.textContent = `
     ::highlight(studio-vim-search) { background-color: rgba(250, 204, 21, 0.32); color: inherit; }
     ::highlight(studio-vim-search-current) { background-color: rgba(245, 158, 11, 0.72); color: #111; }
-    [data-studio-vim-caret="normal"] { caret-color: #f59e0b !important; box-shadow: inset 0 0 0 1px rgba(245, 158, 11, 0.45); }
+    [data-studio-vim-caret="normal"] { caret-color: #f59e0b !important; }
   `;
   document.head.appendChild(style);
 }
