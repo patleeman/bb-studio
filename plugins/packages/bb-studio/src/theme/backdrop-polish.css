@@ -1,0 +1,200 @@
+/* Backdrop and cards polish rules ported from desktop fork.css. */
+
+/* Scrollbar auto-hide under cards mode */
+html[data-fork-cards] [data-sidebar="content"]:not(:hover) {
+  scrollbar-color: transparent transparent;
+}
+
+@media (pointer: fine) {
+  html[data-fork-cards]
+    [data-sidebar="content"]:not(:hover)::-webkit-scrollbar-thumb {
+    background-color: transparent;
+  }
+}
+
+html[data-fork-cards] [data-sidebar="inset"] :not(:hover, .thread-scrollbar) {
+  scrollbar-color: transparent transparent;
+}
+
+@media (pointer: fine) {
+  html[data-fork-cards]
+    [data-sidebar="inset"]
+    :not(:hover, .thread-scrollbar)::-webkit-scrollbar-thumb {
+    background-color: transparent;
+  }
+}
+
+/* Form controls under backdrop and cards */
+html[data-fork-backdrop]
+  :where([data-sidebar="inset"], aside[data-surface-tone="sidebar"])
+  [role="switch"][data-state="checked"]
+  > span,
+html[data-fork-backdrop]
+  :where([data-sidebar="inset"], aside[data-surface-tone="sidebar"])
+  [role="slider"] {
+  background-color: var(--background);
+}
+
+html[data-fork-backdrop]
+  :where([data-sidebar="inset"], aside[data-surface-tone="sidebar"])
+  [role="switch"][data-state="unchecked"]
+  > span {
+  background-color: var(--foreground);
+}
+
+html[data-fork-cards]
+  :where([data-sidebar="inset"], aside[data-surface-tone="sidebar"])
+  :is(
+    [role="switch"][data-state="unchecked"],
+    [role="checkbox"][data-state="unchecked"],
+    [role="radio"]:not([data-state="on"], [data-state="off"])
+  ) {
+  border-color: transparent;
+  background-color: var(--fork-cards-control-off);
+  box-shadow: none;
+}
+
+/* Wide-table breakout wings under cards mode */
+html[data-fork-cards]
+  [data-sidebar="inset"]
+  [data-thread-window]:not([data-surface-tone])
+  [data-page-scroll-viewport]
+  :has(> div > table) {
+  position: relative;
+  isolation: isolate;
+  --fork-cards-breakout: min(var(--md-content-w, 100%), 100%);
+  --fork-cards-breakout-wing: max(
+    0px,
+    calc((var(--fork-cards-breakout) - var(--fork-cards-column)) / 2)
+  );
+}
+
+html[data-fork-cards]
+  [data-sidebar="inset"]
+  [data-thread-window]:not([data-surface-tone])
+  [data-page-scroll-viewport]
+  :has(> div > table)::before,
+html[data-fork-cards]
+  [data-sidebar="inset"]
+  [data-thread-window]:not([data-surface-tone])
+  [data-page-scroll-viewport]
+  :has(> div > table)::after {
+  content: "";
+  position: absolute;
+  z-index: -1;
+  inset-block: 0;
+  width: var(--fork-cards-breakout-wing);
+  border: 0;
+  box-shadow: var(--fork-cards-shadow);
+  pointer-events: none;
+}
+
+html[data-fork-cards]
+  [data-sidebar="inset"]
+  [data-thread-window]:not([data-surface-tone])
+  [data-page-scroll-viewport]
+  :has(> div > table)::before {
+  left: calc((100% - var(--fork-cards-breakout)) / 2);
+  border-top-left-radius: var(--fork-cards-radius);
+  border-bottom-left-radius: var(--fork-cards-radius);
+}
+
+html[data-fork-cards]
+  [data-sidebar="inset"]
+  [data-thread-window]:not([data-surface-tone])
+  [data-page-scroll-viewport]
+  :has(> div > table)::after {
+  right: calc((100% - var(--fork-cards-breakout)) / 2);
+  border-top-right-radius: var(--fork-cards-radius);
+  border-bottom-right-radius: var(--fork-cards-radius);
+}
+
+html[data-fork-cards]
+  [data-sidebar="inset"]
+  [data-thread-window]:not([data-surface-tone])
+  [data-page-scroll-viewport]
+  [class*="--md-table-start-offset"]
+  :has(> div > table)::before {
+  left: 0;
+  width: var(--fork-cards-breakout);
+  border-radius: var(--fork-cards-radius);
+}
+
+html[data-fork-cards]
+  [data-sidebar="inset"]
+  [data-thread-window]:not([data-surface-tone])
+  [data-page-scroll-viewport]
+  [class*="--md-table-start-offset"]
+  :has(> div > table)::after {
+  content: none;
+}
+
+/* Portal popover, dialog, alertdialog, and tooltip glassmorphism */
+html[data-fork-cards]
+  body
+  > :not([id="root"]):where(
+    .bg-popover,
+    [role="dialog"]:not([data-sidebar]),
+    [role="alertdialog"],
+    [data-radix-popper-content-wrapper] > .bg-primary
+  ),
+html[data-fork-cards]
+  body
+  > :not([id="root"])
+  :where(
+    .bg-popover,
+    [role="dialog"]:not([data-sidebar]),
+    [role="alertdialog"],
+    [data-radix-popper-content-wrapper] > .bg-primary
+  ) {
+  --state-hover: var(--fork-popover-hover);
+  --state-active: var(--fork-popover-active);
+  --accent: var(--fork-popover-hover);
+  --card: var(--fork-panel);
+  border-color: transparent;
+  border-radius: var(--fork-cards-radius);
+  box-shadow: var(--fork-cards-shadow);
+  background: var(--fork-popover);
+  -webkit-backdrop-filter: var(--fork-popover-filter);
+  backdrop-filter: var(--fork-popover-filter);
+  color: var(--popover-foreground);
+}
+
+html[data-fork-cards]
+  body
+  > :not([id="root"]):where(
+    .bg-popover,
+    [role="dialog"]:not([data-sidebar]),
+    [role="alertdialog"]
+  )
+  :where(.bg-popover, .bg-background):not([role="switch"] > *, [role="slider"]),
+html[data-fork-cards]
+  body
+  > :not([id="root"])
+  :where(
+    .bg-popover,
+    [role="dialog"]:not([data-sidebar]),
+    [role="alertdialog"],
+    [data-radix-popper-content-wrapper] > .bg-primary
+  )
+  :where(.bg-popover, .bg-background):not(
+    [role="switch"] > *,
+    [role="slider"]
+  ) {
+  box-shadow: none;
+  background: transparent;
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+html[data-fork-cards]
+  body
+  > :not([id="root"])
+  :where(
+    [role="menuitem"],
+    [role="menuitemcheckbox"],
+    [role="menuitemradio"],
+    [role="option"]
+  ):focus-visible {
+  outline: none;
+}

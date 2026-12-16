@@ -182,8 +182,8 @@ export function findChatScrollContainer(): HTMLElement | null {
   const root = threadWin ?? document.querySelector<HTMLElement>("main");
   if (!root) return null;
 
-  // 1. Walk up from an actual timeline row to find its real scroll viewport.
-  const row = root.querySelector<HTMLElement>("[data-timeline-row-id]");
+  // 1. Walk up from the timeline row list (exact element ScrollPositionKeeper attaches to) or any timeline row.
+  const row = root.querySelector<HTMLElement>("[data-timeline-row-list], [data-timeline-row-id]");
   if (row) {
     let cur: HTMLElement | null = row.parentElement;
     while (cur && cur !== document.body) {

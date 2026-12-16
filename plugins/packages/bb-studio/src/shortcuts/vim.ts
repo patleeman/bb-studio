@@ -873,15 +873,20 @@ function scrollPane(pane: VimPane, amount: number | "top" | "bottom" | "half-up"
     ? (findWorkbenchContainer()?.querySelector<HTMLElement>('[data-radix-scroll-area-viewport], [data-scroll-area], .overflow-y-auto, .overflow-auto') ?? findWorkbenchContainer())
     : findChatScrollContainer();
   if (!scroller) return false;
+  const scrollingUp = amount === "top" || amount === "half-up" || (typeof amount === "number" && amount < 0);
+  if (scrollingUp && typeof WheelEvent === "function") {
+    // Disengage BB's ScrollPositionKeeper sticky-bottom while an agent is streaming!
+    scroller.dispatchEvent(new WheelEvent("wheel", { deltaY: -120, bubbles: true }));
+  }
   if (amount === "top") {
-    scroller.scrollTo({ top: 0, behavior: "smooth" });
+    scroller.scrollTo({ top: 0, behavior: "auto" });
   } else if (amount === "bottom") {
-    scroller.scrollTo({ top: scroller.scrollHeight, behavior: "smooth" });
+    scroller.scrollTo({ top: scroller.scrollHeight, behavior: "auto" });
   } else if (amount === "half-up" || amount === "half-down") {
     const half = Math.max(240, Math.round((scroller.clientHeight || 840) * 0.55));
-    scroller.scrollBy({ top: amount === "half-down" ? half : -half, behavior: "smooth" });
+    scroller.scrollBy({ top: amount === "half-down" ? half : -half, behavior: "auto" });
   } else {
-    scroller.scrollBy({ top: amount, behavior: "smooth" });
+    scroller.scrollBy({ top: amount, behavior: "auto" });
   }
   return true;
 }

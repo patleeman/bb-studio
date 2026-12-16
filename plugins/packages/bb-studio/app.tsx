@@ -94,6 +94,7 @@ import { registerDatasetReviewApp } from "./src/dataset-review/app";
 import { REVIEWS_SUBPATH } from "./src/dataset-review/shared";
 import "./src/pages/ui/styles.css";
 import "./src/ui/bot/timeline.css";
+import "./src/theme/backdrop-polish.css";
 import { definePluginApp } from "@get-bb/plugin-sdk/app";
 import { QuickOpen, toggleQuickOpen } from "./src/ui/QuickOpen";
 import { openCollection, showLibrary, StudioPanel } from "./src/ui/StudioPanel";
