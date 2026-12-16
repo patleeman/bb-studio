@@ -1,4 +1,5 @@
 import SwiftUI
+import UIKit
 
 /// New thread, and a Bot's New conversation: one composer. Who it's with
 /// (any Bot, or no Bot: a plain thread in a project), the project and the
@@ -95,10 +96,31 @@ struct NewThreadView: View {
         NewConversationGreeting(bot: bot)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .contentShape(.rect)
-            .onTapGesture { focused = false }
+            .onTapGesture { dismissKeyboard() }
+            .simultaneousGesture(
+                DragGesture(minimumDistance: 16)
+                    .onEnded { value in
+                        if value.translation.height > 20 && abs(value.translation.height) > abs(value.translation.width) {
+                            dismissKeyboard()
+                        }
+                    }
+            )
             .safeAreaInset(edge: .bottom, spacing: 0) { composer }
             .navigationTitle(councilMode ? "New council" : (bot == nil ? "New thread" : "New conversation"))
             .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                if focused {
+                    ToolbarItem(placement: .topBarTrailing) {
+                        Button {
+                            dismissKeyboard()
+                        } label: {
+                            Image(systemName: "keyboard.chevron.compact.down")
+                        }
+                        .accessibilityLabel("Dismiss keyboard")
+                        .accessibilityIdentifier("newConversationDismissKeyboard")
+                    }
+                }
+            }
             .sheet(isPresented: $councilPickerOpen) {
                 CouncilPresetPickerSheet(
                     presets: councilPresets,
@@ -149,6 +171,11 @@ struct NewThreadView: View {
                     projectDefaults = (try? await client.projectDefaults(projectId)) ?? nil
                 },
                 options: loadOptions))
+    }
+
+    private func dismissKeyboard() {
+        focused = false
+        UIApplication.shared.sendAction(#selector(UIResponder.resignFirstResponder), to: nil, from: nil, for: nil)
     }
 
     private func sanitizeSingleThreadBot() {
