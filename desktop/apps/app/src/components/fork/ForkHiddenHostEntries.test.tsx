@@ -7,6 +7,7 @@ import {
   createSidebarNavigationRows,
   SKILLS_NAVIGATION_ITEM_ID,
 } from "@/components/sidebar/sidebarNavigationItems";
+import { SKILLS_PLUGIN_ID } from "@/lib/route-paths";
 import {
   resetPluginSlotStoreForTest,
   setPluginSlotRegistrations,
@@ -39,7 +40,19 @@ function hideSkills() {
   );
 }
 
-const rows = createSidebarNavigationRows([]);
+const rows = createSidebarNavigationRows([
+  {
+    chrome: {
+      pluginId: SKILLS_PLUGIN_ID,
+      id: "skills",
+      path: "library",
+      title: "Skills",
+      icon: "sparkles",
+      hideFromNavigation: false,
+    },
+    panel: null,
+  },
+]);
 const keys = (list: typeof rows) => list.map(getPluginNavPanelKey);
 
 describe("hidden host entries", () => {

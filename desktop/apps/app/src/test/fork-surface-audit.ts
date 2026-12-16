@@ -15,6 +15,7 @@ export const OPAQUE_ON_PURPOSE: Readonly<Record<string, string>> = {
   popover: "popovers, menus, dialogs and tooltips float over content",
   foreground: "inverse buttons, badges and pills",
   primary: "primary buttons, switches and progress fills",
+  "primary-foreground": "slider thumbs and ticks on primary fills",
   destructive: "destructive buttons and status dots",
   success: "status dots and fills",
   warning: "status dots and fills",

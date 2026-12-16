@@ -91,11 +91,12 @@ describe("Studio's thread context card entries", () => {
     expect(result.current).toEqual([{ id: "other" }]);
   });
 
-  it("draw no pinned card in card layout when nothing has content", () => {
+  it("shows the empty state in card layout when nothing has content", () => {
     hideChildThreads();
     renderPane(1600);
-    expect(screen.queryByRole("group", { name: "Thread context" })).toBeNull();
-    expect(screen.queryByText("Child threads")).toBeNull();
+    const card = screen.getByRole("group", { name: "Thread context" });
+    expect(card.textContent).not.toContain("Child threads");
+    expect(card.textContent).toContain("Nothing to show yet");
   });
 
   it("list no child threads in the banner layout's popover", () => {

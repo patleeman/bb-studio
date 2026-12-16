@@ -85,7 +85,7 @@ describe("the first-message placeholder", () => {
 
   it("keeps the error and running placeholders", () => {
     expect(placeholder("error", [assistantRow])).toBe(
-      "Retry by sending a follow-up message",
+      "Send a follow-up message",
     );
     expect(placeholder("active", [assistantRow])).not.toBe(FIRST_MESSAGE_PLACEHOLDER);
   });
@@ -101,9 +101,9 @@ describe("the placeholder after a provider that isn't signed in", () => {
     ).toBe(COMPACT_SIGNED_OUT_PLACEHOLDER);
   });
 
-  it("goes back to Retry for any other failure", () => {
+  it("falls back to the default error placeholder for any other failure", () => {
     const rows = [userRow("user"), errorRow("Provider error")];
-    expect(placeholder("error", rows)).toBe("Retry by sending a follow-up message");
+    expect(placeholder("error", rows)).toBe("Send a follow-up message");
   });
 
   it("stops once a later reply lands", () => {
