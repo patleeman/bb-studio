@@ -1,3 +1,5 @@
+import { useForkNewConversation } from "@/components/fork/ForkNewConversation";
+import { PluginSidebarSections } from "./ForkSidebarSections";
 import { BUG_REPORT_NEW_ISSUE_URL } from "@/lib/bug-report-url";
 import {
   useCallback,
@@ -135,10 +137,12 @@ export function AppSidebar({
   const settingsShortcut = useAppCommandShortcut("settings.open");
   const pluginSidebarFooter = usePluginSidebarFooterDisclosure();
 
+  const forkNewConversation = useForkNewConversation();
   const handleNewChat = useCallback(() => {
     closeOnMobile();
+    if (forkNewConversation()) return;
     openNewThread({ focusPrompt: true });
-  }, [closeOnMobile, openNewThread]);
+  }, [closeOnMobile, forkNewConversation, openNewThread]);
 
   const showThreadShortcuts = useCallback(() => {
     const targets = getSidebarThreadShortcutTargets(sidebarRef.current);
@@ -386,6 +390,7 @@ export function AppSidebar({
           />
         )}
       </div>
+      <PluginSidebarSections placement="footer" onNavigate={closeOnMobile} />
       {placement === "list" ? footer : null}
       <SidebarResizeHandle
         testId="app-sidebar-resize-handle"

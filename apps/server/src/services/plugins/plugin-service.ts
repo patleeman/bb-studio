@@ -1,7 +1,11 @@
+import { forkKeepRedactedSettings } from "./plugin-settings-redact.fork.js";
+import { forkReplacedInstallNote, releaseDeadBundledInstalls, rollbackFailedBundledAdoptions, withForkBundledPlugins } from "./builtin-registry.fork.js";
 import {
   capturePluginUse,
   forgetPluginRecommendation,
 } from "./plugin-use-telemetry.js";
+import { registerForkPluginEvents } from "./fork-plugin-events.js";
+import { forkIdleFields } from "../threads/quiet-turn.fork.js";
 import { rpcResponseTags } from "@get-bb/plugin-sdk/internal/rpc-tags";
 import type {
   PluginRpcDiscoveryQuery,
@@ -717,7 +721,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
     }
   }
   const bundledPlugins =
-    deps.bundledPlugins ?? listBundledPluginRegistrations();
+    deps.bundledPlugins ?? withForkBundledPlugins(listBundledPluginRegistrations());
   const retiredBundledPlugins =
     deps.retiredBundledPlugins ?? RETIRED_BUNDLED_PLUGINS;
   function isOrphanedBuiltinRow(row: InstalledPluginRow): boolean {
@@ -1241,7 +1245,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
       icon: manifest?.branding.icon ?? null,
       iconUrl: brandingSet?.compactIcon?.url ?? null,
       status: runtime.status,
-      statusDetail: runtime.detail,
+      statusDetail: runtime.detail ?? forkReplacedInstallNote(row.id),
       hasSettings:
         loadedPlugin !== undefined &&
         Object.keys(loadedPlugin.handle.settings.descriptors).length > 0,
@@ -1621,6 +1625,13 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
     },
 
     events: {
+      ...(registerForkPluginEvents({
+        emit: emitThreadEvent,
+        db: deps.db,
+        buildThreadDto,
+        toHostRecord,
+      }),
+      {}),
       emitEnvironmentRemoved(removal) {
         emitThreadEvent("experimental_environment.removed", () => ({
           removal,
@@ -1657,6 +1668,7 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
       },
       emitThreadIdle(thread) {
         emitThreadEvent("thread.idle", () => ({
+          ...forkIdleFields(deps.db, thread.id),
           thread: buildThreadDto(thread),
           lastAssistantText: getLatestTurnFinalOutput(deps.db, thread.id),
         }));
@@ -1795,8 +1807,10 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
           }
           await recoverIncompletePluginRollbacks();
         });
+        const adoptedPrior = await releaseDeadBundledInstalls({ db: deps.db, bundledPlugins, appVersion: deps.appVersion, logger });
         await reconcileBuiltinPlugins();
         await loadAll();
+        await rollbackFailedBundledAdoptions({ db: deps.db, adoptedPrior, statuses, disposeOne, restoreRegistration, loadOne, logger });
       } finally {
         loadPassActive = false;
       }
@@ -2347,12 +2361,13 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
         pluginId: id,
         descriptors: plugin.handle.settings.descriptors,
       };
-      const errors = validateSettingsUpdate(storeArgs.descriptors, values);
+      const prev = await readPluginSettingsValues(storeArgs);
+      const kept = forkKeepRedactedSettings(storeArgs.descriptors, values, prev);
+      const errors = validateSettingsUpdate(storeArgs.descriptors, kept);
       if (errors.length > 0) {
         throw new PluginSettingsValidationError(errors.join("; "));
       }
-      const prev = await readPluginSettingsValues(storeArgs);
-      await writePluginSettingsUpdate({ ...storeArgs, values });
+      await writePluginSettingsUpdate({ ...storeArgs, values: kept });
       let problem: string | null = null;
       const next = await readPluginSettingsValues(storeArgs);
       if (JSON.stringify(next) !== JSON.stringify(prev)) {

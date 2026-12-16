@@ -1,3 +1,4 @@
+import { writeStudioCliAliases } from "./studio-cli-aliases.fork.js";
 import {
   execHostFile,
   hostToolchain,
@@ -221,6 +222,7 @@ async function materializePackagedHostPackage(
     );
   }
   await chmod(join(hostDaemonTarget, "bb"), 0o755);
+  await writeStudioCliAliases(hostDaemonTarget);
   await cp(
     join(hostDaemonSource, "bb-chunks"),
     join(hostDaemonTarget, "bb-chunks"),

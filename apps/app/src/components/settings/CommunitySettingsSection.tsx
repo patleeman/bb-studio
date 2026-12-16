@@ -1,3 +1,4 @@
+import { SHOW_HOST_SETUP_GUIDE_ROW } from "@/views/settings-rows.fork";
 import { Button } from "@bb/shared-ui/button";
 import { Icon, type IconName } from "@bb/shared-ui/icon";
 import { cn } from "@bb/shared-ui/lib/utils";
@@ -64,6 +65,7 @@ export function CommunitySettingsSection({
     <>
       <SettingsSection title="Help">
         <div className="space-y-5">
+          {SHOW_HOST_SETUP_GUIDE_ROW ? (
           <SettingsWithControl
             label="Setup guide"
             description="Walk through connecting an agent, adding projects, plugins, and devices again."
@@ -78,6 +80,7 @@ export function CommunitySettingsSection({
               Show setup guide
             </Button>
           </SettingsWithControl>
+          ) : null}
           <CommunityLinkRow
             label="Report a bug"
             description="Open a GitHub issue to report a bug or request a feature."
