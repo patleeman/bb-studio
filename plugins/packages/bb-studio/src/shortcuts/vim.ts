@@ -1181,7 +1181,11 @@ export function installVimMode(): () => void {
         }
         if (wk === "q" || wk === "c") {
           if (state.pane === "workbench") {
-            if (!closeActiveWorkbenchTab()) dispatchHostChord("j", "KeyJ");
+            if (!closeActiveWorkbenchTab()) {
+              setState({ mode: "normal", pane: "chat", inComposer: false, pendingCmd: "" });
+              focusChatBrowseElement();
+              dispatchHostChord("j", "KeyJ");
+            }
           } else if (findWorkbenchContainer()) {
             dispatchHostChord("j", "KeyJ");
           }
@@ -1446,6 +1450,11 @@ export function installVimMode(): () => void {
 
     const key = event.key;
 
+    // Clear pending `g` sequence on any key other than `g` or `?` so e.g. `g` then `j` never leaves stale `g`.
+    if (pendingG && key !== "g" && key !== "?") {
+      setPendingG(false);
+    }
+
     // Bare h / l stay pinned in the current pane (pane hopping requires Ctrl+h / Ctrl+l like LazyVim).
     // In Sidebar, h / l collapse / expand the focused Bot group (like neo-tree).
     if ((key === "h" || key === "l") && !event.shiftKey) {
@@ -1564,9 +1573,6 @@ export function installVimMode(): () => void {
         setPendingG(true);
       }
       return;
-    }
-    if (pendingG && key !== "?") {
-      setPendingG(false);
     }
 
     // Transcript message actions (Chat Normal mode): q quote, e react, y yank, o expand/open
@@ -1705,9 +1711,13 @@ export function installVimMode(): () => void {
       return;
     }
 
-    // w -> toggle Workbench (Cmd+J / Ctrl+J)
+    // w -> toggle Workbench (Cmd+J / Ctrl+J); if closing while focused in Workbench, return cleanly to Chat
     if (key === "w" && !event.shiftKey) {
       event.preventDefault();
+      if (state.pane === "workbench") {
+        setState({ mode: "normal", pane: "chat", inComposer: false, pendingCmd: "" });
+        focusChatBrowseElement();
+      }
       dispatchHostChord("j", "KeyJ");
       return;
     }
