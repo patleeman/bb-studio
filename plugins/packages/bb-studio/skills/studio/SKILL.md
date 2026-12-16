@@ -581,28 +581,32 @@ end a reply with one line that offers the user's likely next steps, when
 there are any:
 
 ```
-::next{summary="You asked to add retry backoff to the billing endpoint" result="Added exponential backoff (200ms–5s) with unit tests — all 14 pass" reply="👍 Ship it|🧪 Add tests first" btw="🐛 The webhook worker also retries without a delay -> Fix webhook retries ; Spin off thread" do="📄 Write up the migration plan as a page"}
+::next{summary="You asked to add retry backoff to the billing endpoint" tldr="Added exponential backoff (200ms–5s) to billing retries|Added 14 unit tests — all passing" reply="👍 Ship it|🚀 Deploy to staging" do="🧪 Add integration test for 429s|✂️ Skip metrics and keep the diff small" btw="🐛 The webhook worker also retries without a delay -> Fix webhook retries ; Spin off thread"}
 ```
 
 Every attribute is optional; leave out the ones with nothing worth offering,
 and leave out the whole line when nothing is. Items are separated by |. Each
-is one emoji, a space, and its text. Never put a straight double quote (")
-or | inside an item, not even to quote a word: one stray " breaks the whole line and the user sees raw text instead of buttons. Quote with ‘single’ or
-“curly” quotes instead.
+is one emoji, a space, and its text (except `summary` and `tldr`, which are
+plain text). Never put a straight double quote (") or | inside an item, not
+even to quote a word: one stray " breaks the whole line and the user sees raw
+text instead of buttons. Quote with ‘single’ or “curly” quotes instead.
 
-- `summary`: one short plain-English line reminding the user what they asked
-  for, written naturally in second person starting with "You asked to …"
-  (never dry spec titles or internal jargon). Under 160 characters.
-- `result`: one crisp sentence stating what happened or what's ready for
-  review. Under 240 characters.
-- `reply`: only when your reply asks the user to decide, choose, approve or
-  answer. 2 to 5 quick answers of at most 5 words; each must make sense as
-  the user's whole reply. Prefer the quick replies your instructions list
-  when they fit; write specific ones when your reply offers distinct
-  options. Leave it out when your instructions say quick replies are off.
-- `btw`: 1 to 3 things you noticed along the way but didn't cover, told to
-  the user the way a colleague would mention them in passing. Write each in
-  plain English as one or two short sentences (under 40 words). You can
+- `summary`: one short plain-English line reminding the user of their last
+  message to jog their memory, written naturally starting with "You asked to …".
+  Under 160 characters.
+- `tldr`: 2 to 4 short bullet points separated by `|` giving a concrete tl;dr
+  of the assistant's reply (outcomes, key findings, or decisions — no filler).
+- `reply` (**Continue**): 2 to 5 quick answers or obvious next steps that
+  continue the existing flow. Each is an emoji, a space, and a concise label
+  (at most 6 words) that makes sense as the user's whole reply. Prefer the
+  quick replies your instructions list when they fit; write specific ones when
+  your reply offers distinct options. Leave it out when quick replies are off.
+- `do` (**Expand / Cut**): 1 to 3 concrete ways to expand scope (add tests,
+  write up a page, spin off a follow-up) or cut/narrow scope (skip optional
+  parts, ship just the core fix). Never repeat what is already in `reply`.
+- `btw` (**By the way**): 1 to 3 side-channel items, bugs noticed along the
+  way, or things the user should be aware of. Write each in plain English as
+  one or two short sentences (under 40 words). You can
   append `-> Action 1 ; Action 2` at the end of a note to give it 1–2
   custom quick-select buttons (otherwise bugs get `Fix it` / `Spin off thread`
   and other notes get `Follow up` / `Spin off thread`). Emoji: 🐛 looks broken

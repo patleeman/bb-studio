@@ -157,23 +157,36 @@ export function NextDirective({ attributes, message }: PluginMessageDirectivePro
 
   actionsRef.current = numberedActions;
 
-  const hasBriefing = Boolean(items.summary || items.result);
+  const hasBriefing = Boolean(items.summary || items.tldr.length > 0);
   const hasActions = replyChips.length > 0 || doChips.length > 0;
+  const SECTION_LABEL = "text-[10px] font-medium uppercase tracking-wider text-muted-foreground/75";
 
   return (
     <ChatCard aria-label="What next?" className="overflow-hidden">
       {hasBriefing ? (
         <div className="flex items-start justify-between gap-2 px-3.5 py-2.5">
-          <div className="min-w-0 flex-1 space-y-1">
+          <div className="min-w-0 flex-1 space-y-1.5">
             {items.summary ? (
               <p data-testid="next-summary" className="text-[11px] leading-4 text-muted-foreground">
                 {items.summary}
               </p>
             ) : null}
-            {items.result ? (
-              <p data-testid="next-result" className="text-[13px] font-medium leading-[18px] text-foreground">
-                {items.result}
-              </p>
+            {items.tldr.length > 0 ? (
+              <ul
+                data-testid="next-tldr"
+                className="space-y-1 text-[12.5px] leading-[18px] text-foreground"
+              >
+                {items.tldr.map((bullet, idx) => (
+                  <li
+                    key={bullet}
+                    data-testid={idx === 0 ? "next-result" : undefined}
+                    className="flex items-start gap-2"
+                  >
+                    <span aria-hidden="true" className="mt-[7px] size-1 shrink-0 rounded-full bg-foreground/50" />
+                    <span className="min-w-0 flex-1">{bullet}</span>
+                  </li>
+                ))}
+              </ul>
             ) : null}
           </div>
           <a href={SETTINGS_HREF} aria-label="What next settings" title="Settings" className={`${CHAT_CARD_ICON_BUTTON} -mr-1 -mt-0.5 shrink-0`}>
@@ -193,15 +206,17 @@ export function NextDirective({ attributes, message }: PluginMessageDirectivePro
       )}
 
       {hasActions ? (
-        <div className={`space-y-2 px-3.5 py-2.5 ${hasBriefing ? "border-t border-border/50" : "pt-1"}`}>
+        <div className={`space-y-2.5 px-3.5 py-2.5 ${hasBriefing ? "border-t border-border/50" : "pt-1"}`}>
           {replyChips.length ? (
-            <div role="group" aria-label="Reply" className="flex flex-wrap gap-1.5">
-              {replyChips}
+            <div role="group" aria-label="Continue" className="space-y-1">
+              <div className={SECTION_LABEL}>Continue</div>
+              <div className="flex flex-wrap gap-1.5">{replyChips}</div>
             </div>
           ) : null}
           {doChips.length ? (
-            <div role="group" aria-label="Ask for" className="flex flex-wrap gap-1.5">
-              {doChips}
+            <div role="group" aria-label="Expand / Cut" className="space-y-1">
+              <div className={SECTION_LABEL}>Expand / Cut</div>
+              <div className="flex flex-wrap gap-1.5">{doChips}</div>
             </div>
           ) : null}
         </div>
@@ -211,8 +226,9 @@ export function NextDirective({ attributes, message }: PluginMessageDirectivePro
         <div
           role="group"
           aria-label="By the way"
-          className="space-y-2 border-t border-border/50 bg-foreground/[0.025] px-3.5 py-2"
+          className="space-y-1.5 border-t border-border/50 bg-foreground/[0.025] px-3.5 py-2"
         >
+          <div className={SECTION_LABEL}>By the way</div>
           <div className="flex flex-col gap-2" aria-label="Things the agent noticed">
             {btwRows.map(({ note, noteActions }) => (
               <div key={labelKey(note.label)} className="flex flex-wrap items-center gap-x-2 gap-y-1.5 text-xs leading-4">

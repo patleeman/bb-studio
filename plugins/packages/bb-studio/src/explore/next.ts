@@ -18,7 +18,7 @@ export const NEXT_KINDS = ["reply", "explore", "do", "fix", "more"] as const;
 export type NextKind = (typeof NEXT_KINDS)[number];
 
 /** Each group's cap. */
-export const NEXT_LIMITS = { reply: 5, btw: 3, do: 3 } as const;
+export const NEXT_LIMITS = { reply: 5, btw: 3, do: 3, tldr: 4 } as const;
 
 /** A note back to the user. `label` identifies it (for the click log); `text` is what the user reads; `actions` are optional quick-select buttons. */
 export interface BtwNote {
@@ -30,6 +30,9 @@ export interface BtwNote {
 
 export interface NextItems {
   summary?: string;
+  /** Short bullet points summarizing the assistant's reply (from `tldr`, falling back to legacy `result`). */
+  tldr: string[];
+  /** Legacy single-line result (kept populated when `result` was supplied for backwards compatibility). */
   result?: string;
   reply: ExploreItem[];
   btw: BtwNote[];
@@ -37,6 +40,7 @@ export interface NextItems {
 }
 
 export const MAX_SUMMARY_LENGTH = 160;
+export const MAX_TLDR_ITEM_LENGTH = 160;
 export const MAX_RESULT_LENGTH = 240;
 
 /** Notes are a sentence or two, not a paragraph. */
@@ -141,6 +145,22 @@ export function isQuickAnswer(note: BtwNote): boolean {
   return note.emoji !== BUG_EMOJI && note.text.split(/\s+/).length <= 5 && !/[.!…]$/.test(note.text) && !/^i noticed\b/i.test(note.text);
 }
 
+function parseTldrBullets(raw: string | undefined, max: number = NEXT_LIMITS.tldr): string[] {
+  if (typeof raw !== "string") return [];
+  const seen = new Set<string>();
+  const bullets: string[] = [];
+  for (const part of raw.slice(0, 4_000).split("|")) {
+    const cleaned = cutText(clean(part).replace(/^[•\-*]\s*/, ""), MAX_TLDR_ITEM_LENGTH);
+    if (!cleaned) continue;
+    const key = labelKey(cleaned);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    bullets.push(cleaned);
+    if (bullets.length >= max) break;
+  }
+  return bullets;
+}
+
 export function parseNextItems(attributes: Readonly<Record<string, string | undefined>>): NextItems {
   const notes = parseBtwNotes(attributes.btw, NEXT_LIMITS.btw + NEXT_LIMITS.reply);
   const legacy = parseExploreWithWhy(attributes.explore, MAX_ITEMS).map((item) => ({
@@ -158,8 +178,11 @@ export function parseNextItems(attributes: Readonly<Record<string, string | unde
   const btw = notes.filter((note) => !isQuickAnswer(note)).slice(0, NEXT_LIMITS.btw);
   const summary = typeof attributes.summary === "string" ? cutText(clean(attributes.summary), MAX_SUMMARY_LENGTH) : "";
   const result = typeof attributes.result === "string" ? cutText(clean(attributes.result), MAX_RESULT_LENGTH) : "";
+  const parsedTldr = parseTldrBullets(attributes.tldr, NEXT_LIMITS.tldr);
+  const tldr = parsedTldr.length > 0 ? parsedTldr : (result ? parseTldrBullets(attributes.result, NEXT_LIMITS.tldr) : []);
   return {
     ...(summary ? { summary } : {}),
+    tldr,
     ...(result ? { result } : {}),
     reply,
     btw: notes.length ? btw : legacy,
@@ -168,7 +191,7 @@ export function parseNextItems(attributes: Readonly<Record<string, string | unde
 }
 
 export function nextItemCount(items: NextItems): number {
-  return items.reply.length + items.btw.length + items.do.length + (items.summary ? 1 : 0) + (items.result ? 1 : 0);
+  return items.reply.length + items.btw.length + items.do.length + (items.summary ? 1 : 0) + items.tldr.length;
 }
 
 /** One suggestion's identity in the click log: the same label in the same message is one suggestion. */

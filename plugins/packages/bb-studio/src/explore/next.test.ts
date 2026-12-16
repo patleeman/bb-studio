@@ -51,7 +51,19 @@ describe("the ::next directive", () => {
   });
 
   it("has nothing for missing attributes", () => {
-    expect(parseNextItems({})).toEqual({ reply: [], btw: [], do: [] });
+    expect(parseNextItems({})).toEqual({ tldr: [], reply: [], btw: [], do: [] });
+  });
+
+  it("parses pipe-separated tldr bullets and falls back to result", () => {
+    const items = parseNextItems({
+      summary: "You asked to add retries",
+      tldr: "• Added exponential backoff|Added 14 unit tests|Added 14 unit tests",
+    });
+    expect(items.summary).toBe("You asked to add retries");
+    expect(items.tldr).toEqual(["Added exponential backoff", "Added 14 unit tests"]);
+
+    const legacy = parseNextItems({ result: "Shipped retry fix" });
+    expect(legacy.tldr).toEqual(["Shipped retry fix"]);
   });
 });
 
@@ -62,10 +74,12 @@ describe("the Next instructions", () => {
     const example = /::next\{([^}]+)\}/.exec(text)?.[1] ?? "";
     const attributes = Object.fromEntries([...example.matchAll(/(\w+)="([^"]*)"/g)].map((match) => [match[1], match[2]]));
     const items = parseNextItems(attributes);
+    expect(items.summary).toBeTruthy();
+    expect(items.tldr).toHaveLength(2);
     expect(items.reply).toHaveLength(2);
     expect(items.btw).toHaveLength(1);
-    expect(items.btw[0].text).toMatch(/^I noticed /);
-    expect(items.do).toHaveLength(1);
+    expect(items.btw[0].actions).toEqual(["Fix webhook retries", "Spin off thread"]);
+    expect(items.do).toHaveLength(2);
     expect(text).toContain("Prefer these when they fit: 👍 Agree | ❓ Clarify");
     expect(text).toContain("Don't also write ::reactions or ::explore lines");
     expect(text).not.toMatch(/Visual explainer|explore_explain|Studio Page/);

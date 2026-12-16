@@ -23,23 +23,27 @@ export { DEFAULT_REPLIES } from "../kit/pages-contract";
 /** The Next row's instructions. They replace Explore's own line. `replies` null: quick replies are off. */
 export function nextInstructions({ explore, replies }: { explore: boolean; replies: readonly string[] | null }): string {
   const example = [
-    ...(replies ? [`reply="👍 Ship it|🧪 Add tests first"`] : []),
-    ...(explore ? [`btw="🐛 I noticed the new endpoint retries without waiting between tries. If the server is down, it will get hammered."`] : []),
-    `do="📄 Write up the migration plan as a page"`,
+    `summary="You asked to add retry backoff to the billing endpoint"`,
+    `tldr="Added exponential backoff (200ms–5s) to billing retries|Added 14 unit tests — all passing"`,
+    ...(replies ? [`reply="👍 Ship it|🚀 Deploy to staging"`] : []),
+    `do="🧪 Add integration test for 429s|✂️ Skip metrics and keep the diff small"`,
+    ...(explore ? [`btw="🐛 The webhook worker also retries without waiting between tries -> Fix webhook retries ; Spin off thread"`] : []),
   ].join(" ");
   return [
-    "The Next row is on. End a reply with one line that offers the user's likely next steps, when there are any:",
+    "The Next card is on. End a substantive reply with one line giving a quick briefing and next steps:",
     `::${NEXT_DIRECTIVE}{${example}}`,
-    "Every attribute is optional; leave out the ones with nothing worth offering, and leave out the whole line when nothing is. Items are separated by |. Each is one emoji, a space, and its text. Never put a straight double quote (\") or | inside an item, not even to quote a word: one stray \" breaks the whole line and the user sees raw text instead of buttons. Quote with ‘single’ or “curly” quotes instead.",
+    "Every attribute is optional; leave out empty ones, and leave out the whole line on trivial replies. Items inside an attribute are separated by |. Never put a straight double quote (\") or | inside an item (use ‘single’ or “curly” quotes instead) — one stray \" breaks the whole line.",
+    "- summary: a brief 1-line reminder of the user's last message to jog their memory (e.g. ‘You asked to …’), under 120 chars.",
+    `- tldr: 2 to ${NEXT_LIMITS.tldr} short, concrete bullet points separated by | summarizing your reply (outcomes, key findings, or decisions — no filler, no leading bullets/emoji).`,
     ...(replies
-      ? [`- reply: only when your reply asks the user to decide, choose, approve or answer. 2 to ${NEXT_LIMITS.reply} quick answers of at most 5 words; each must make sense as the user's whole reply.${replies.length ? ` Prefer these when they fit: ${replies.join(" | ")}. Write specific ones when your reply offers distinct options.` : ""}`]
+      ? [`- reply (Continue): 2 to ${NEXT_LIMITS.reply} quick replies or obvious next steps that continue the current flow. Each is an emoji, a space, and a concise label (at most 6 words) that makes sense as the user's whole reply.${replies.length ? ` Prefer these when they fit: ${replies.join(" | ")}. Write specific ones when your reply offers distinct options.` : ""}`]
       : ["- No reply attribute: the user has quick replies turned off."]),
+    `- do (Expand / Cut scope): 1 to ${NEXT_LIMITS.do} concrete ways to expand scope (add tests, write up a page, spin off a follow-up) OR cut/narrow scope (skip optional parts, ship just the core fix). Each is an emoji, a space, and the instruction the user would give you. Never repeat what is already in reply.`,
     ...(explore
       ? [
-          `- btw: only when your answer involved reading code. 1 to ${NEXT_LIMITS.btw} things you noticed along the way but didn't cover, told to the user the way a colleague would mention them in passing. Write each in plain English as one or two short sentences: start with "I noticed", say what you saw in words someone who hasn't read the code understands (no function, file or package names), then what it means for them, such as "If you fix a bug in one, the other keeps it." Under 40 words. Emoji: 🐛 looks broken or risky (these get a Fix this button), 🏗️ something the work rests on, 🔗 connected code that matters here, 🕐 changed recently.`,
+          `- btw (By the way / side channel): 1 to ${NEXT_LIMITS.btw} side-channel items, bugs noticed along the way, or things the user should be aware of. Plain English, 1–2 short sentences (under 40 words) with an emoji (🐛 bug/risk, 🏗️ foundation, 🔗 connected code, 🕐 recent change, ⚠️ caveat) and optional trailing ‘-> Action 1 ; Action 2’ quick buttons.`,
         ]
       : []),
-    `- do: 1 to ${NEXT_LIMITS.do} concrete actions you could take next for the user, phrased as the instruction they'd give you, such as "📄 Write this up as a page", "🧵 Start a thread to fix the retry bug" or "📌 Add the decision to the Space brief". Clicking one drafts it for the user to send. Offer only what you can actually do, and never the step you just asked about in reply.`,
     "Put the line last, on its own line, never inside a code block. Don't also write ::reactions or ::explore lines.",
   ].join("\n");
 }
