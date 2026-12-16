@@ -35,8 +35,9 @@ extension BBClient {
     /// Describes `error` for display, returning `nil` for cancelled requests that shouldn't be shown.
     public static func userFacingError(_ error: Error, server: URL? = nil, plugin: String? = nil) -> String? {
         guard !isCancellation(error) else { return nil }
-        if let plugin, let server { return describe(error, plugin: plugin, server: server) }
-        return describe(error, server: server)
+        let resolvedServer = server ?? storedServerURL
+        if let plugin { return describe(error, plugin: plugin, server: resolvedServer) }
+        return describe(error, server: resolvedServer)
     }
 
     /// The plugin isn't installed or running, or has no such RPC method: BB answers

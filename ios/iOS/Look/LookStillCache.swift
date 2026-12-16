@@ -35,7 +35,7 @@ final class LookStillCache {
         try? FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     }
 
-    static func defaultDirectory(named folder: String) -> URL {
+    nonisolated static func defaultDirectory(named folder: String) -> URL {
         FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
             .appending(path: folder, directoryHint: .isDirectory)
     }
