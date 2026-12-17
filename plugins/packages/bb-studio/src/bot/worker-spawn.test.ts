@@ -160,7 +160,7 @@ describe("Worker Model precedence & validation", () => {
 });
 
 describe("worker_spawn tool & offline cooldown", () => {
-  function setupTool(initialSettings: WorkerSpawnSettings) {
+  function setupTool(initialSettings: WorkerSpawnSettings, options?: { cooldownMs?: number }) {
     let nowMs = 1_000_000;
     const settings: WorkerSpawnSettings = { ...initialSettings };
     const spawnCalls: Record<string, unknown>[] = [];
@@ -171,6 +171,9 @@ describe("worker_spawn tool & offline cooldown", () => {
     const { bb, harness } = createFakePluginHost({
       pluginId: "studio",
       sdk: {
+        system: {
+          config: async () => ({ primaryHostId: "host_primary" }),
+        },
         threads: {
           get: async ({ threadId }: { threadId: string }) =>
             makeThreadResponse({
@@ -193,7 +196,7 @@ describe("worker_spawn tool & offline cooldown", () => {
     });
     dispose.push(() => harness.lifecycle.dispose());
 
-    const cooldown = new WorkerCooldown({ now: () => nowMs });
+    const cooldown = new WorkerCooldown({ now: () => nowMs, cooldownMs: options?.cooldownMs });
     let resolvedWorker: { providerId: string; model: string; reasoning: "low" | "medium" | "high" | null } | null =
       initialSettings.workerProviderId && initialSettings.workerModel
         ? { providerId: initialSettings.workerProviderId, model: initialSettings.workerModel, reasoning: "low" }
@@ -262,6 +265,7 @@ describe("worker_spawn tool & offline cooldown", () => {
       parentNotifications: "auto",
       environment: {
         type: "host",
+        hostId: "host_primary",
         workspace: { type: "managed-worktree", baseBranch: { kind: "named", name: "main" } },
       },
     });
@@ -358,6 +362,39 @@ describe("worker_spawn tool & offline cooldown", () => {
     expect(r2).toBe("Could not spawn worker thread: Personal folders are only supported for the personal project");
     expect(x.spawnCalls.length).toBe(2); // never retried frontier
     expect(x.cooldown.isCoolingDown("llmgw:qwen3-coder-30b")).toBe(false);
+  });
+
+  it("rejects conflicting environment arguments before spawning and reports dynamic cooldown seconds", async () => {
+    const x = setupTool(
+      {
+        workerProviderId: "llmgw",
+        workerModel: "qwen3-coder-30b",
+        workerReasoning: "low",
+        workerOfflineFallback: "fail",
+      },
+      { cooldownMs: 15_000 },
+    );
+
+    const c1 = await x.harness.callAgentTool(
+      "worker_spawn",
+      { title: "Conflict 1", prompt: "Test", environmentId: "env_1", newEnvironment: "worktree" },
+      { threadId: "thr_parent" },
+    );
+    const c2 = await x.harness.callAgentTool(
+      "worker_spawn",
+      { title: "Conflict 2", prompt: "Test", newEnvironment: "personal", baseBranch: "main" },
+      { threadId: "thr_parent" },
+    );
+    expect(c1).toContain("pass either environmentId or newEnvironment");
+    expect(c2).toContain('baseBranch cannot be used with newEnvironment "personal"');
+    expect(x.spawnCalls.length).toBe(0);
+
+    x.setSpawnBehavior(async () => {
+      throw new Error("ECONNREFUSED");
+    });
+    await x.harness.callAgentTool("worker_spawn", { title: "Fail 1", prompt: "Test" }, { threadId: "thr_parent" });
+    const f2 = await x.harness.callAgentTool("worker_spawn", { title: "Fail 2", prompt: "Test" }, { threadId: "thr_parent" });
+    expect(f2).toContain("endpoint marked offline for 15s");
   });
 });
 

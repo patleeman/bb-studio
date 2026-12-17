@@ -1,6 +1,7 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import { errorMessage } from "../kit/format";
+import { primaryHostId } from "../kit/server/project";
 import type { StudioSettingValues } from "../settings/schema";
 import type { Bots } from "./bot";
 import { asReasoning, type WorkerModelChoice } from "./model";
@@ -148,17 +149,19 @@ function isRequestValidationError(reason: string): boolean {
   );
 }
 
-function resolveEnvironment(
+async function resolveEnvironment(
+  bb: BbPluginApi,
   input: z.infer<typeof workerSpawnParams>,
   parent: { projectId?: string | null; environmentId?: string | null } | null,
-  _projectId: string,
 ) {
   if (input.environmentId) {
     return { type: "reuse" as const, environmentId: input.environmentId };
   }
   if (input.newEnvironment === "worktree" || (!input.newEnvironment && input.baseBranch)) {
+    const hostId = await primaryHostId(bb);
     return {
       type: "host" as const,
+      hostId,
       workspace: {
         type: "managed-worktree" as const,
         baseBranch: input.baseBranch
@@ -193,6 +196,12 @@ export function registerWorkerSpawnTool({
       if (!ctx.threadId) {
         return "Refused: missing caller thread context.";
       }
+      if (input.environmentId && input.newEnvironment) {
+        return "Invalid arguments: pass either environmentId or newEnvironment, not both.";
+      }
+      if (input.newEnvironment === "personal" && input.baseBranch) {
+        return 'Invalid arguments: baseBranch cannot be used with newEnvironment "personal".';
+      }
 
       const [parent, parentOptions, botId] = await Promise.all([
         bb.sdk.threads.get({ threadId: ctx.threadId }).catch(() => null),
@@ -205,7 +214,12 @@ export function registerWorkerSpawnTool({
         return "Could not determine projectId for the worker thread. Pass projectId explicitly.";
       }
 
-      const environment = resolveEnvironment(input, parent, projectId);
+      let environment;
+      try {
+        environment = await resolveEnvironment(bb, input, parent);
+      } catch (error) {
+        return `Could not resolve worker environment: ${errorMessage(error)}`;
+      }
       const frontierModel: WorkerModelChoice | null =
         parent?.providerId && parentOptions?.model
           ? {
@@ -263,6 +277,12 @@ export function registerWorkerSpawnTool({
         }
       }
 
+      const cooldownNote = (cooledDown: boolean) => {
+        if (!cooledDown) return "";
+        const secs = Math.max(1, Math.ceil(cooldown.remainingMs(key) / 1000));
+        return `; endpoint marked offline for ${secs}s`;
+      };
+
       try {
         const spawned = await bb.sdk.threads.spawn(buildRequest(workerModel) as never) as { id: string };
         cooldown.recordSuccess(key);
@@ -274,22 +294,16 @@ export function registerWorkerSpawnTool({
         }
         if (fallbackPolicy === "fail") {
           const failure = cooldown.recordFailure(key);
-          const coolNote = failure.cooledDown ? "; endpoint marked offline for 60s" : "";
-          return `Worker model ${modelLabel(workerModel)} failed to spawn (${reason}${coolNote}).`;
+          return `Worker model ${modelLabel(workerModel)} failed to spawn (${reason}${cooldownNote(failure.cooledDown)}).`;
         }
         try {
           const spawned = await bb.sdk.threads.spawn(buildRequest(frontierModel) as never) as { id: string };
           const failure = cooldown.recordFailure(key);
-          const coolNote = failure.cooledDown ? "; endpoint marked offline for 60s" : "";
-          return `Spawned @thread:${spawned.id} (${JSON.stringify(input.title)}) on ${modelLabel(frontierModel)} (fallback after worker model ${modelLabel(workerModel)} failed: ${reason}${coolNote}).`;
+          return `Spawned @thread:${spawned.id} (${JSON.stringify(input.title)}) on ${modelLabel(frontierModel)} (fallback after worker model ${modelLabel(workerModel)} failed: ${reason}${cooldownNote(failure.cooledDown)}).`;
         } catch (fallbackError) {
           const fallbackReason = errorMessage(fallbackError);
-          if (fallbackReason === reason) {
-            return `Could not spawn worker thread: ${reason}`;
-          }
           const failure = cooldown.recordFailure(key);
-          const coolNote = failure.cooledDown ? "; endpoint marked offline for 60s" : "";
-          return `Worker model ${modelLabel(workerModel)} failed (${reason}${coolNote}), and orchestrator fallback also failed: ${fallbackReason}`;
+          return `Worker model ${modelLabel(workerModel)} failed (${reason}${cooldownNote(failure.cooledDown)}), and orchestrator fallback also failed: ${fallbackReason}`;
         }
       }
     },

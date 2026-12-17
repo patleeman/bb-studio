@@ -98,8 +98,9 @@ function RepliesSection() {
 function ThreadsSection() {
   const { values, set } = useStudioSettings();
   const hasWorker = !!(values?.workerProviderId && values?.workerModel);
+  const displayedReasoning = toReasoningLevel(values?.workerReasoning || undefined);
   const workerValue = hasWorker
-    ? { providerId: values.workerProviderId, model: values.workerModel, reasoningLevel: toReasoningLevel(values.workerReasoning || undefined) }
+    ? { providerId: values.workerProviderId, model: values.workerModel, reasoningLevel: displayedReasoning }
     : null;
   return (
     <SectionState>
@@ -117,11 +118,17 @@ function ThreadsSection() {
             <DefaultModelPicker
               value={workerValue}
               align="end"
-              onChange={(next) => void set({
-                workerProviderId: next.providerId,
-                workerModel: next.model,
-                workerReasoning: next.reasoningLevel ?? "",
-              })}
+              onChange={(next) => {
+                // Preserve empty ("provider default") when the user only changed provider/model.
+                const nextReasoning = !values?.workerReasoning && next.reasoningLevel === displayedReasoning
+                  ? ""
+                  : (next.reasoningLevel ?? "");
+                void set({
+                  workerProviderId: next.providerId,
+                  workerModel: next.model,
+                  workerReasoning: nextReasoning,
+                }).catch(() => {});
+              }}
             />
             {hasWorker ? (
               <Button
@@ -129,7 +136,7 @@ function ThreadsSection() {
                 size="sm"
                 variant="outline"
                 data-testid="setting-workerModel-clear"
-                onClick={() => void set({ workerProviderId: "", workerModel: "", workerReasoning: "" })}
+                onClick={() => void set({ workerProviderId: "", workerModel: "", workerReasoning: "" }).catch(() => {})}
               >
                 None (use orchestrator)
               </Button>

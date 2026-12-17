@@ -130,12 +130,16 @@ export function EditSpace({ bot, bots, onClose, stage = null, page = false, onRe
           if (!effectiveWorkerModel?.providerId || !effectiveWorkerModel?.model) {
             throw new Error("Choose a model for the custom worker model.");
           }
+          const storedReasoningWasNull = stored.data?.bot?.workerModel?.reasoningLevel == null;
+          const nextReasoning = storedReasoningWasNull && effectiveWorkerModel.reasoningLevel === "medium"
+            ? undefined
+            : effectiveWorkerModel.reasoningLevel;
           await call("bot_set_worker_model", {
             botId: bot.id,
             mode: "custom",
             providerId: effectiveWorkerModel.providerId,
             model: effectiveWorkerModel.model,
-            reasoning: effectiveWorkerModel.reasoningLevel,
+            ...(nextReasoning !== undefined ? { reasoning: nextReasoning } : {}),
           });
         } else {
           await call("bot_set_worker_model", { botId: bot.id, mode: effectiveWorkerMode });
