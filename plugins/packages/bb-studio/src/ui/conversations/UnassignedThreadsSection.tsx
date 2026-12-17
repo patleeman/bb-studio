@@ -10,7 +10,7 @@ import { errorMessage } from "../../kit/format";
 import { toast } from "sonner";
 import { useCall, useLive } from "../live";
 import type { CouncilSummary } from "../../councils/contract";
-import { shortAge, shortMachineName } from "./model";
+import { shortAge, shortMachineName, type LiveThread } from "./model";
 
 export const THREAD_MOVE_DRAG_TYPE = "application/x-bb-studio-thread-id";
 
@@ -56,6 +56,7 @@ const INK_55 = "text-[color-mix(in_oklab,var(--foreground)_55%,transparent)]";
 export interface UnassignedThreadsSectionProps {
   bots: readonly BotSpace[];
   activeThreadId: string | null;
+  live?: ReadonlyMap<string, LiveThread>;
   now: number;
   draggingThreadId: string | null;
   onThreadDragStart(threadId: string): void;
@@ -70,6 +71,7 @@ export interface UnassignedThreadsSectionProps {
 export function UnassignedThreadsSection({
   bots,
   activeThreadId,
+  live: liveThreads,
   now,
   draggingThreadId,
   onThreadDragStart,
@@ -159,9 +161,11 @@ export function UnassignedThreadsSection({
   const renderNode = (node: ThreadNode, depth: number) => {
     const { row } = node;
     const selected = row.threadId === activeThreadId;
+    const liveThread = liveThreads?.get(row.threadId);
+    const unread = !selected && !row.running && !!(liveThread?.indicator === "unread-success" || liveThread?.isUnread);
     const dropHere = rowDropTarget === row.threadId;
     const menuOpen = openMenuId === row.threadId;
-    const isIdle = !row.running && !selected && !menuOpen && row.updatedAt > 0 && now - row.updatedAt > 12 * 3_600_000;
+    const isIdle = !row.running && !selected && !unread && !menuOpen && row.updatedAt > 0 && now - row.updatedAt > 12 * 3_600_000;
     return (
       <div key={row.threadId} className={depth > 0 ? "pl-3" : undefined}>
         <ContextMenu>
@@ -172,6 +176,7 @@ export function UnassignedThreadsSection({
                 data-testid="unassigned-thread-row"
                 data-thread-id={row.threadId}
                 data-sidebar-nav-item=""
+                data-unread={unread ? "" : undefined}
                 aria-current={selected ? "page" : undefined}
                 onClick={(event) => onOpenThread(row.threadId, row.projectId, event)}
                 onMouseEnter={() => { if (!selected) onPrefetchThread?.(row.threadId); }}
@@ -205,6 +210,12 @@ export function UnassignedThreadsSection({
               >
                 {row.running ? (
                   <span role="img" aria-label="Working" className="size-2.5 shrink-0 animate-spin rounded-full border-[1.5px] border-success border-r-transparent" />
+                ) : unread ? (
+                  <span
+                    data-testid="unassigned-thread-unread-dot"
+                    aria-label="Unread"
+                    className="size-2 shrink-0 rounded-full bg-primary shadow-[0_0_6px_color-mix(in_oklab,var(--primary)_60%,transparent)]"
+                  />
                 ) : null}
                 <span data-testid="unassigned-thread-title" className="min-w-0 flex-1 truncate">{row.title}</span>
                 {row.repoName ? (

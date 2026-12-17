@@ -22,6 +22,8 @@ export interface LiveThread {
     planMode?: number;
   } | null;
   hasPendingInteraction?: boolean;
+  isUnread?: boolean;
+  indicator?: string | null;
   updatedAt?: number;
   displayTitle?: string;
   /** The agent provider it runs on. */
@@ -87,6 +89,8 @@ export interface ConversationLine extends ConversationRow {
   selected: boolean;
   /** Its last turn failed (BB's live state says error) and nothing runs now. */
   failed?: boolean;
+  /** It has unread activity and is not currently open or running. */
+  unread?: boolean;
 }
 
 /**
@@ -101,8 +105,11 @@ export function conversationLines(rows: readonly ConversationRow[], live: Readon
     // BB's waiting question marks the row at once, unless the user set it aside or snoozed it; one the user just cleared here shows none.
     const needsYou = cleared(row.threadId) ? null : row.needsYou ?? (thread?.hasPendingInteraction && !row.needsYouHeld ? { reason: "Asked you a question", at: thread.updatedAt ?? row.updatedAt } : null);
     // BB's updatedAt counts only while it works: the importer moves it without any use.
+    const selected = row.threadId === activeThreadId;
+    const running = thread ? isBusy(thread) : row.running;
     const failed = !!thread && !isBusy(thread) && (thread.status === "error" || thread.runtimeStatus === "error");
-    return { ...row, running: thread ? isBusy(thread) : row.running, needsYou, failed, updatedAt: isBusy(thread) ? Math.max(row.updatedAt, thread?.updatedAt ?? 0) : row.updatedAt, selected: row.threadId === activeThreadId, providerId: row.providerId ?? live.get(row.threadId)?.providerId ?? null };
+    const unread = !selected && !running && !failed && (thread?.indicator === "unread-success" || !!thread?.isUnread);
+    return { ...row, running, needsYou, failed, unread, updatedAt: isBusy(thread) ? Math.max(row.updatedAt, thread?.updatedAt ?? 0) : row.updatedAt, selected, providerId: row.providerId ?? live.get(row.threadId)?.providerId ?? null };
   });
 }
 

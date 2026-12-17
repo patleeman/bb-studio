@@ -117,6 +117,23 @@ it("a thread that never started and has nothing queued is not working; one with 
   expect(conversationLines(rows, starting, null)[0]!.running).toBe(true);
 });
 
+it("marks non-selected idle conversations as unread when BB reports isUnread or unread-success", () => {
+  const rows = [
+    conversation({ threadId: "a", running: false }),
+    conversation({ threadId: "b", running: false }),
+    conversation({ threadId: "c", running: false }),
+  ];
+  const live = new Map([
+    ["a", { id: "a", status: "idle", isUnread: true }],
+    ["b", { id: "b", status: "idle", indicator: "unread-success" }],
+    ["c", { id: "c", status: "active", isUnread: true }],
+  ]);
+  const lines = conversationLines(rows, live, "a");
+  expect(lines[0]!.unread).toBe(false); // selected
+  expect(lines[1]!.unread).toBe(true);
+  expect(lines[2]!.unread).toBe(false); // running
+});
+
 it("nests workers under the worker that started them and their conversation; a loop or an unlisted spawner leaves a worker at the top", () => {
   const w = (threadId: string, status: WorkerRow["status"], ownerConversationId: string | null, spawnedBy: string | null = null, nestUnder?: string | null) => ({ threadId, status, updatedAt: 0, ownerConversationId, spawnedBy, ...(nestUnder === undefined ? {} : { nestUnder }) });
   const { nests, other } = workerNests([{ threadId: "main" }, { threadId: "conv" }], [

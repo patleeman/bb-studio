@@ -183,11 +183,11 @@ export const ConversationRowView = memo(function ConversationRowView({ row, now,
     </Tooltip>
   ) : null;
   const IDLE_FADE_MS = 12 * 3_600_000;
-  const isIdle = !row.needsYou && !row.running && !row.selected && row.updatedAt > 0 && now - row.updatedAt > IDLE_FADE_MS;
+  const isIdle = !row.needsYou && !row.running && !row.selected && !row.unread && !row.failed && row.updatedAt > 0 && now - row.updatedAt > IDLE_FADE_MS;
   const reserve = dismiss ? (toggle ? "pr-12 group-hover/row:pr-[68px] group-focus-within/row:pr-[68px]" : "group-hover/row:pr-5 group-focus-within/row:pr-5") : toggle ? "pr-12" : "";
   const hoverMetaClass = "opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100";
   const button = (
-    <button type="button" data-testid="conversation-row" data-thread-id={row.threadId} data-is-main={row.isMain ? "" : undefined} data-sidebar-nav-item="" data-needs-you={row.needsYou ? "" : undefined} data-idle={isIdle ? "" : undefined} aria-current={row.selected ? "page" : undefined}
+    <button type="button" data-testid="conversation-row" data-thread-id={row.threadId} data-is-main={row.isMain ? "" : undefined} data-sidebar-nav-item="" data-needs-you={row.needsYou ? "" : undefined} data-unread={row.unread ? "" : undefined} data-idle={isIdle ? "" : undefined} aria-current={row.selected ? "page" : undefined}
       onClick={(event) => onOpen(row, event)}
       onPointerDown={prefetch.onPointerDown}
       onMouseEnter={prefetch.onMouseEnter}
@@ -225,6 +225,12 @@ export const ConversationRowView = memo(function ConversationRowView({ row, now,
               data-testid="conversation-needs-you-dot"
               aria-label="Needs you"
               className="size-2 shrink-0 rounded-full bg-warning shadow-[0_0_6px_color-mix(in_oklab,var(--warning)_75%,transparent)]"
+            />
+          ) : row.unread ? (
+            <span
+              data-testid="conversation-unread-dot"
+              aria-label="Unread"
+              className="size-2 shrink-0 rounded-full bg-primary shadow-[0_0_6px_color-mix(in_oklab,var(--primary)_60%,transparent)]"
             />
           ) : null}
           <ProviderMark provider={row} providers={providers} />
@@ -1224,6 +1230,7 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
             <UnassignedThreadsSection
               bots={bots}
               activeThreadId={activeThreadId}
+              live={live}
               now={now}
               draggingThreadId={draggingThreadId}
               onThreadDragStart={handleThreadDragStart}
