@@ -127,3 +127,113 @@ describe("NextDirective", () => {
     expect(state.rpcCall.mock.calls.filter(([method]) => method === "explore.nextShown")).toHaveLength(2);
   });
 });
+
+type DraftUpdater = (current: { text: string; mentions: unknown[] }) => { text: string; mentions: unknown[] };
+
+/** The draft text the most recent `composer.replace` call would produce from an empty draft. */
+function lastDraftedText(): string {
+  const updater = state.replace.mock.calls.at(-1)?.[0] as DraftUpdater;
+  return updater({ text: "", mentions: [] }).text;
+}
+
+describe("NextDirective briefing card", () => {
+  it("renders the summary above a bulleted tldr list, with the first bullet tagged as the result", () => {
+    act(() => {
+      const props = {
+        attributes: {
+          summary: "Fix promo set filters in Binder.tsx",
+          tldr: "Added filterPromoSlot() for all 9 filters|Covers every promo slot kind|Pushed 82f28bb",
+          reply: "👍 Ship it",
+        },
+        message: { id: "msg_brief", threadId: "thr_brief", role: "assistant" },
+      } as unknown as PluginMessageDirectiveProps;
+      root.render(<NextDirective {...props} />);
+    });
+
+    expect(container.querySelector('[data-testid="next-summary"]')?.textContent).toBe("Fix promo set filters in Binder.tsx");
+
+    const tldr = container.querySelector('[data-testid="next-tldr"]');
+    expect(tldr?.tagName).toBe("UL");
+    expect(Array.from(tldr?.querySelectorAll("li") ?? []).map((li) => li.textContent?.trim())).toEqual([
+      "Added filterPromoSlot() for all 9 filters",
+      "Covers every promo slot kind",
+      "Pushed 82f28bb",
+    ]);
+
+    // The first bullet carries the result identity; later bullets do not.
+    expect(tldr?.querySelector('[data-testid="next-result"]')?.textContent?.trim()).toBe("Added filterPromoSlot() for all 9 filters");
+    expect(container.querySelectorAll('[data-testid="next-result"]')).toHaveLength(1);
+  });
+
+  it("lays out Continue, Expand / Cut, and By the way as ordered groups holding the right chips", () => {
+    act(() => {
+      const props = {
+        attributes: {
+          reply: "👍 Ship it",
+          do: "📄 Write it up",
+          btw: "🔎 Focus first on ingesting open design systems -> Inspect ; Spin off thread",
+        },
+        message: { id: "msg_sections", threadId: "thr_sections", role: "assistant" },
+      } as unknown as PluginMessageDirectiveProps;
+      root.render(<NextDirective {...props} />);
+    });
+
+    const groups = Array.from(container.querySelectorAll('[role="group"]'));
+    expect(groups.map((group) => group.getAttribute("aria-label"))).toEqual(["Continue", "Expand / Cut", "By the way"]);
+
+    const buttonIn = (group: Element | undefined, text: string): HTMLElement | undefined =>
+      Array.from(group?.querySelectorAll("button") ?? []).find((button) => button.textContent?.includes(text));
+
+    // Reply chips live in Continue, do chips in Expand / Cut, btw note actions in By the way.
+    expect(buttonIn(groups[0], "Ship it")).toBeTruthy();
+    expect(buttonIn(groups[1], "Write it up")).toBeTruthy();
+    expect(buttonIn(groups[2], "Inspect")).toBeTruthy();
+    expect(buttonIn(groups[2], "Spin off thread")).toBeTruthy();
+    // …and nowhere else.
+    expect(buttonIn(groups[0], "Write it up")).toBeUndefined();
+    expect(buttonIn(groups[1], "Inspect")).toBeUndefined();
+  });
+
+  it("numbers actions 1-9 across all three sections and ignores digits past the last action", () => {
+    act(() => {
+      const props = {
+        attributes: {
+          reply: "👍 Ship it|❓ Why",
+          do: "📄 Write it up",
+          btw: "🔎 Focus first on ingesting open design systems -> Inspect ; Spin off thread",
+        },
+        message: { id: "msg_keys", threadId: "thr_keys", role: "assistant" },
+      } as unknown as PluginMessageDirectiveProps;
+      root.render(<NextDirective {...props} />);
+    });
+
+    // Badges count up in render order: replies, then do, then btw actions.
+    const badges = Array.from(container.querySelectorAll("kbd")).map((kbd) => kbd.textContent);
+    expect(badges).toEqual(["1", "2", "3", "4", "5"]);
+
+    const expected: Array<[string, string]> = [
+      ["1", "👍 Ship it"],
+      ["2", "❓ Why"],
+      ["3", "📄 Write it up"],
+      ["4", "Inspect: Focus first on ingesting open design systems"],
+      ["5", "Spin off thread: Focus first on ingesting open design systems"],
+    ];
+    for (const [digit, draft] of expected) {
+      state.replace.mockClear();
+      act(() => {
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: digit, bubbles: true }));
+      });
+      expect(state.replace).toHaveBeenCalledTimes(1);
+      expect(lastDraftedText()).toBe(draft);
+    }
+
+    // A digit past the last action is a no-op: no draft, and the event is not consumed.
+    state.replace.mockClear();
+    const past = new KeyboardEvent("keydown", { key: "6", bubbles: true, cancelable: true });
+    act(() => {
+      window.dispatchEvent(past);
+    });
+    expect(state.replace).not.toHaveBeenCalled();
+    expect(past.defaultPrevented).toBe(false);
+  });
+});
