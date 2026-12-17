@@ -894,12 +894,44 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
   const handleThreadDragStart = useCallback((threadId: string) => setDraggingThreadId(threadId), []);
   const handleThreadDragEnd = useCallback(() => setDraggingThreadId(null), []);
   const assignableBots = useMemo(() => bots.filter((each) => !isSingleThreadBot(each)), [bots]);
+  const [archivingThread, setArchivingThread] = useState<{ id: string; title: string } | null>(null);
+  const [archivingBusy, setArchivingBusy] = useState(false);
+
+  const resolveThreadTitle = useCallback((threadId: string): string => {
+    const row = navRef.current?.querySelector<HTMLElement>(`[data-sidebar-nav-item][data-thread-id="${CSS.escape(threadId)}"]`);
+    const fromDom = row?.querySelector('[data-testid="conversation-title"], [data-testid="worker-title"], [data-testid="unassigned-thread-title"]')?.textContent?.trim();
+    if (fromDom) return fromDom;
+    return live.get(threadId)?.displayTitle?.trim() || "this thread";
+  }, [live]);
+
   const handleArchiveThread = useCallback((threadId: string) => {
-    void sdk.threads.archive({ threadId }).then(
-      () => { spaces.refresh(); },
-      (cause: unknown) => { toast.error(errorMessage(cause) || "Couldn't archive thread."); },
+    const title = resolveThreadTitle(threadId);
+    const toastId = toast.loading(`Archiving "${title}"…`);
+    return sdk.threads.archive({ threadId }).then(
+      () => {
+        spaces.refresh();
+        toast.success(`Archived "${title}"`, { id: toastId });
+      },
+      (cause: unknown) => {
+        toast.error(errorMessage(cause) || "Couldn't archive thread.", { id: toastId });
+      },
     );
-  }, [sdk, spaces]);
+  }, [sdk, spaces, resolveThreadTitle]);
+
+  const requestArchiveThread = useCallback((threadId: string) => {
+    if (bots.some((each) => each.mainThreadId === threadId)) return;
+    setArchivingThread({ id: threadId, title: resolveThreadTitle(threadId) });
+  }, [bots, resolveThreadTitle]);
+
+  const handleConfirmArchiveThread = useCallback(() => {
+    if (!archivingThread || archivingBusy) return;
+    const target = archivingThread;
+    setArchivingBusy(true);
+    void handleArchiveThread(target.id).finally(() => {
+      setArchivingBusy(false);
+      setArchivingThread(null);
+    });
+  }, [archivingThread, archivingBusy, handleArchiveThread]);
   const handleDeleteThread = useCallback((threadId: string) => {
     void sdk.threads.delete({ threadId, childThreadsConfirmed: true }).then(
       () => { spaces.refresh(); },
@@ -1065,7 +1097,7 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, []);
 
-  // ⌘⌫ (Ctrl+Backspace on non-Mac) archives the focused sidebar thread (or active thread) outside text inputs.
+  // ⌘⌫ (Ctrl+Backspace on non-Mac) prompts to archive the highlighted sidebar thread (or active thread) outside text inputs.
   useEffect(() => {
     const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent || "");
     const onKeyDown = (event: KeyboardEvent) => {
@@ -1076,25 +1108,31 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
       const vim = getVimState();
       const inNormalVim = vim.enabled && vim.mode !== "insert";
       if (target && isTextField(target) && !inNormalVim) return;
-      const focusedRow = target?.closest<HTMLElement>("[data-sidebar-nav-item][data-thread-id]");
+      const activeEl = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      const focusedRow =
+        activeEl?.closest<HTMLElement>("[data-sidebar-nav-item][data-thread-id]")
+        ?? target?.closest<HTMLElement>("[data-sidebar-nav-item][data-thread-id]")
+        ?? null;
       if (focusedRow) {
         if (focusedRow.hasAttribute("data-is-main")) return;
         const focusedId = focusedRow.dataset.threadId;
         if (!focusedId) return;
         event.preventDefault();
         event.stopPropagation();
-        handleArchiveThread(focusedId);
+        requestArchiveThread(focusedId);
         return;
       }
+      // When in the sidebar pane, never silently fall back to archiving the main-screen thread.
+      if (vim.enabled && vim.pane === "sidebar") return;
       if (activeThreadId && !bots.some((each) => each.mainThreadId === activeThreadId)) {
         event.preventDefault();
         event.stopPropagation();
-        handleArchiveThread(activeThreadId);
+        requestArchiveThread(activeThreadId);
       }
     };
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
-  }, [activeThreadId, bots, handleArchiveThread]);
+  }, [activeThreadId, bots, requestArchiveThread]);
 
   // While holding ⌘ or ⌃, stamp ⌘1..⌘9, ⌘0 onto the first 10 visible sidebar threads in visual order.
   useLayoutEffect(() => {
@@ -1168,7 +1206,7 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
     if (threadIdAttr && !isMainAttr) {
       if ((event.metaKey || event.ctrlKey) && event.key === "Backspace") {
         event.preventDefault();
-        handleArchiveThread(threadIdAttr);
+        requestArchiveThread(threadIdAttr);
         return;
       }
       if (!event.metaKey && !event.ctrlKey && !event.altKey && event.key.toLowerCase() === "m") {
@@ -1176,7 +1214,7 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
         openThreadPicker({ mode: "move", threadId: threadIdAttr });
       }
     }
-  }, [collapsed, toggleCollapse, handleArchiveThread]);
+  }, [collapsed, toggleCollapse, requestArchiveThread]);
 
   if (spaces.data && !bots.length && welcome.data?.pending !== false) {
     return <nav aria-label="Bot" aria-busy="true" data-testid="bot-sidebar" className="studio-root" />;
@@ -1286,6 +1324,18 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
         <div className="flex-1" />
       </div>
       {pickingModel ? <DefaultModelDialog key={pickingModel} botId={pickingModel} onClose={() => setPickingModel(null)} /> : null}
+      <Dialog open={!!archivingThread} onOpenChange={(open) => { if (!open && !archivingBusy) setArchivingThread(null); }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Archive “{archivingThread?.title}”?</DialogTitle>
+            <DialogDescription>You can restore it anytime from Archived threads.</DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button type="button" variant="outline" size="sm" disabled={archivingBusy} onClick={() => setArchivingThread(null)}>Cancel</Button>
+            <Button type="button" variant="destructive" size="sm" data-testid="thread-archive-confirm" autoFocus disabled={archivingBusy} onClick={handleConfirmArchiveThread}>{archivingBusy ? "Archiving…" : "Archive"}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
       <Dialog open={!!deletingBot} onOpenChange={(open) => { if (!open && !deletingBotBusy) setDeletingBot(null); }}>
         <DialogContent>
           <DialogHeader>
