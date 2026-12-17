@@ -79,6 +79,7 @@ import { toast } from "sonner";
 import { isThreadMoveDrag, readDraggedThreadId, THREAD_MOVE_DRAG_TYPE, UnassignedThreadsSection } from "./UnassignedThreadsSection";
 import { formatShortcutHint } from "../../shortcuts/catalog";
 import { focusComposerElement, openThreadPicker, setSidebarShortcutActions, useModifierHeld } from "../../shortcuts/state";
+import { getVimState } from "../../shortcuts/vim";
 export { MEMORY_SUBPATH };
 /** "+ New" in a section head: BB's ghost button (kit/ui/button.tsx, as bb's shared Button), at the head's size, pressed while held. */
 export const OWN_SCROLL_ATTRIBUTE = "data-studio-own-scroll";
@@ -1064,6 +1065,37 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, []);
 
+  // ⌘⌫ (Ctrl+Backspace on non-Mac) archives the focused sidebar thread (or active thread) outside text inputs.
+  useEffect(() => {
+    const isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/i.test(navigator.platform || navigator.userAgent || "");
+    const onKeyDown = (event: KeyboardEvent) => {
+      const mod = isMac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+      if (!mod || event.altKey || event.shiftKey || event.key !== "Backspace") return;
+      if (document.querySelector('[aria-modal="true"]')) return;
+      const target = event.target as HTMLElement | null;
+      const vim = getVimState();
+      const inNormalVim = vim.enabled && vim.mode !== "insert";
+      if (target && isTextField(target) && !inNormalVim) return;
+      const focusedRow = target?.closest<HTMLElement>("[data-sidebar-nav-item][data-thread-id]");
+      if (focusedRow) {
+        if (focusedRow.hasAttribute("data-is-main")) return;
+        const focusedId = focusedRow.dataset.threadId;
+        if (!focusedId) return;
+        event.preventDefault();
+        event.stopPropagation();
+        handleArchiveThread(focusedId);
+        return;
+      }
+      if (activeThreadId && !bots.some((each) => each.mainThreadId === activeThreadId)) {
+        event.preventDefault();
+        event.stopPropagation();
+        handleArchiveThread(activeThreadId);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [activeThreadId, bots, handleArchiveThread]);
+
   // While holding ⌘ or ⌃, stamp ⌘1..⌘9, ⌘0 onto the first 10 visible sidebar threads in visual order.
   useLayoutEffect(() => {
     const root = navRef.current;
@@ -1101,8 +1133,9 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
       return;
     }
     const items = Array.from(root.querySelectorAll<HTMLElement>("[data-sidebar-nav-item]"));
-    const index = items.indexOf(target);
-    if (index < 0) return;
+    const navItem = target.closest<HTMLElement>("[data-sidebar-nav-item]");
+    const index = navItem ? items.indexOf(navItem) : -1;
+    if (index < 0 || !navItem) return;
 
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
@@ -1111,8 +1144,8 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
       return;
     }
     if (event.key === "ArrowLeft" || event.key === "ArrowRight") {
-      const botIdAttr = target.dataset.botId;
-      if (botIdAttr && target.dataset.testid === "bot-group-open") {
+      const botIdAttr = navItem.dataset.botId;
+      if (botIdAttr && navItem.dataset.testid === "bot-group-open") {
         const isCollapsed = collapsed.has(botIdAttr);
         if ((event.key === "ArrowLeft" && !isCollapsed) || (event.key === "ArrowRight" && isCollapsed)) {
           event.preventDefault();
@@ -1120,7 +1153,7 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
         }
         return;
       }
-      const toggleBtn = target.closest('[data-testid="conversation-item"]')?.querySelector<HTMLButtonElement>('[data-testid="workers-toggle"]');
+      const toggleBtn = navItem.closest('[data-testid="conversation-item"]')?.querySelector<HTMLButtonElement>('[data-testid="workers-toggle"]');
       if (toggleBtn) {
         const expanded = toggleBtn.getAttribute("aria-expanded") === "true";
         if ((event.key === "ArrowLeft" && expanded) || (event.key === "ArrowRight" && !expanded)) {
@@ -1130,8 +1163,8 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
       }
       return;
     }
-    const threadIdAttr = target.dataset.threadId;
-    const isMainAttr = target.hasAttribute("data-is-main");
+    const threadIdAttr = navItem.dataset.threadId;
+    const isMainAttr = navItem.hasAttribute("data-is-main");
     if (threadIdAttr && !isMainAttr) {
       if ((event.metaKey || event.ctrlKey) && event.key === "Backspace") {
         event.preventDefault();

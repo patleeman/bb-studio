@@ -63,7 +63,7 @@ export const SHORTCUT_CATALOG: readonly ShortcutEntry[] = [
 
   // Threads & Fluid Moves (also in ⌘K)
   { id: "studio:move-thread", title: "Move current thread to Bot or Threads…", category: "Threads & Fluid Moves", macKeys: ["⌘", "K"], otherKeys: ["Ctrl", "K"], when: "Via Command Bar", source: "studio" },
-  { id: "studio:archive-thread", title: "Archive focused thread", category: "Threads & Fluid Moves", macKeys: ["⌘", "⌫"], otherKeys: ["Ctrl", "Backspace"], when: "Sidebar focused", source: "studio" },
+  { id: "studio:archive-thread", title: "Archive focused or current thread", category: "Threads & Fluid Moves", macKeys: ["⌘", "⌫"], otherKeys: ["Ctrl", "Backspace"], when: "Outside text inputs", source: "studio" },
 
   // Studio & Appearance
   { id: "studio:shortcuts", title: "Show keyboard shortcuts", category: "Studio & Appearance", macKeys: ["⌘", "/"], otherKeys: ["Ctrl", "/"], source: "studio" },
