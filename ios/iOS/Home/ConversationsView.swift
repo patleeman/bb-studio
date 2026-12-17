@@ -61,7 +61,7 @@ struct ConversationsView: View {
         }
         .modifier(ShellListStyle(column: column))
         .scrollContentBackground(.hidden)
-        .environment(\.defaultMinListRowHeight, 44)
+        .environment(\.defaultMinListRowHeight, 24)
         .refreshable {
             MemoryStore.shared(botId: bot.id, client: app.client).loadSummary(force: true)
             await store.refresh()
@@ -128,10 +128,12 @@ struct ConversationsView: View {
             }
             if !isCollapsed {
                 ForEach(lines) { line in
+                    let hasWorkers = nests.nests[line.threadId] != nil
                     HomeConversationRow(
                         line: line,
                         liveState: badge.threadStates[line.threadId],
-                        current: line.threadId == router.conversation
+                        current: line.threadId == router.conversation,
+                        hasWorkers: hasWorkers
                     ) { open($0, botId: sectionBot.id) }
                         .draggable(line.threadId)
                         .dropDestination(for: String.self) { items, _ in
@@ -163,10 +165,12 @@ struct ConversationsView: View {
         let nests = BotWorkerNests.make(conversations: lines.map(\.threadId), workers: sectionView?.workers ?? [])
         Section {
             ForEach(lines) { line in
+                let hasWorkers = nests.nests[line.threadId] != nil
                 HomeConversationRow(
                     line: line,
                     liveState: badge.threadStates[line.threadId],
-                    current: line.threadId == router.conversation
+                    current: line.threadId == router.conversation,
+                    hasWorkers: hasWorkers
                 ) { open($0, botId: sectionBot.id) }
                     .draggable(line.threadId)
                     .dropDestination(for: String.self) { items, _ in
@@ -698,6 +702,7 @@ struct HomeConversationRow: View {
     let line: BotConversationLine
     var liveState: ThreadLiveState? = nil
     let current: Bool
+    var hasWorkers: Bool = false
     let open: (BotShellItem) -> Void
     @Environment(\.look) private var look
 
@@ -718,8 +723,8 @@ struct HomeConversationRow: View {
 
     var body: some View {
         Button { open(.conversation(line.threadId)) } label: {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(alignment: .center, spacing: 8) {
+            VStack(alignment: .leading, spacing: 1) {
+                HStack(alignment: .center, spacing: 6) {
                     if isNeedsYou {
                         NeedsYouDot()
                     } else if isFailed {
@@ -728,7 +733,7 @@ struct HomeConversationRow: View {
                         ThreadStatusDot(color: look.accent)
                     }
                     Text(line.title)
-                        .font(isIdle ? .body.weight(.medium) : .body.weight(.semibold))
+                        .font(isIdle ? .subheadline.weight(.medium) : .subheadline.weight(.semibold))
                         .lineLimit(1)
                         .layoutPriority(1)
                     Spacer(minLength: 4)
@@ -738,11 +743,12 @@ struct HomeConversationRow: View {
                     ConversationRowPreview(line: line, needsInput: liveState?.needsInput == true)
                 }
             }
-            .padding(.vertical, isIdle ? 0 : 2)
             .opacity(isIdle ? ThreadIdleFade.opacity : 1)
             .contentShape(.rect)
         }
         .tint(.primary)
+        .listRowInsets(EdgeInsets(top: isIdle ? 5 : 6, leading: 14, bottom: hasWorkers ? 2 : (isIdle ? 5 : 6), trailing: 14))
+        .listRowSeparator(hasWorkers ? .hidden : .visible, edges: .bottom)
         .listRowBackground(current ? Rectangle().fill(.fill.secondary) : nil)
         .accessibilityAddTraits(current ? .isSelected : [])
         .accessibilityValue(accessibilityStatus)
@@ -767,13 +773,13 @@ private struct ConversationRowPreview: View {
 
     var body: some View {
         if let reason = line.needsYou {
-            Text("Needs you: \(reason)").font(.subheadline).foregroundStyle(look.warningText).lineLimit(1)
+            Text("Needs you: \(reason)").font(.caption).foregroundStyle(look.warningText).lineLimit(1)
                 .accessibilityIdentifier("conversationNeedsYou-\(line.threadId)")
         } else if needsInput {
-            Text("Waiting for your input").font(.subheadline).foregroundStyle(look.warningText).lineLimit(1)
+            Text("Waiting for your input").font(.caption).foregroundStyle(look.warningText).lineLimit(1)
                 .accessibilityIdentifier("conversationNeedsYou-\(line.threadId)")
         } else if !line.text.isEmpty {
-            Text(line.text).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
+            Text(line.text).font(.caption).foregroundStyle(.secondary).lineLimit(1)
         }
     }
 }
@@ -864,7 +870,7 @@ struct HomeWorkerLines: View {
                         .foregroundStyle(.secondary)
                         .frame(width: 10)
                     Text(summary.label)
-                        .font(.caption)
+                        .font(.caption2)
                         .foregroundStyle(.secondary)
                     Spacer(minLength: 6)
                     if summary.running > 0 {
@@ -893,7 +899,6 @@ struct HomeWorkerLines: View {
                     }
                 }
                 .padding(.leading, HomeWorkerRow.indent(0))
-                .padding(.vertical, 1)
                 .opacity(hasActiveStatus || expanded ? 1 : 0.65)
                 .overlay(alignment: .leading) {
                     Rectangle().fill(.separator).frame(width: 1).padding(.leading, HomeWorkerRow.indent(0) - 10).padding(.vertical, -2)
@@ -901,7 +906,7 @@ struct HomeWorkerLines: View {
                 .contentShape(.rect)
             }
             .tint(.primary)
-            .listRowInsets(EdgeInsets(top: 0, leading: 16, bottom: 4, trailing: 16))
+            .listRowInsets(EdgeInsets(top: 0, leading: 14, bottom: 5, trailing: 14))
             .listRowSeparator(.hidden, edges: .top)
             .environment(\.defaultMinListRowHeight, 22)
             .accessibilityLabel("\(summary.label), \(expanded ? "expanded" : "collapsed")")
@@ -1498,6 +1503,7 @@ private struct HomeThreadsSection: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .listRowInsets(EdgeInsets(top: 5, leading: 14, bottom: 5, trailing: 14))
                 .listRowBackground(thread.threadId == currentThreadId ? Color.accentColor.opacity(0.14) : nil)
                 .draggable(thread.threadId)
                 .dropDestination(for: String.self) { items, _ in
