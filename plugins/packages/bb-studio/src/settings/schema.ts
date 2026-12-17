@@ -91,6 +91,9 @@ export const STUDIO_SETTINGS = {
 
   // Advanced
   decisions_batchConfidence: { group: "advanced", type: "number", label: "Smart Queue batch confidence", description: "From 0 to 1. When a thread frees up, queued follow-ups the decision model is this sure belong together go as one turn. 1 sends each on its own.", default: 0.5, min: 0, max: 1 },
+  localAiEndpoint: { group: "advanced", type: "string", label: "Local AI gateway URL", description: "OpenAI-compatible base URL (such as http://127.0.0.1:4000/v1) for thread titles, commit messages, summaries, and voice transcription. HTTPS except on localhost. Empty turns it off.", default: "", maxLength: 2000 },
+  localAiTextModel: { group: "advanced", type: "string", label: "Local text model", description: "Model name for thread titles, commit messages, and Talk/Finish summaries (such as decision).", default: "", maxLength: 200 },
+  localAiTranscribeModel: { group: "advanced", type: "string", label: "Local transcription model", description: "Model name for /audio/transcriptions voice dictation (such as transcribe or whisper-large-v3-turbo).", default: "", maxLength: 200 },
 
   // Bot ▸ Controls ▸ Attention
   todosTimeZone: { group: "attention", type: "string", label: "Time zone", description: "Scheduled items show and run in this zone. Empty uses this computer’s.", default: "", maxLength: 100, timeZone: true },

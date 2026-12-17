@@ -232,6 +232,10 @@ function AdvancedSection() {
         <Row label={STUDIO_SETTINGS.decisions_batchConfidence.label} description={STUDIO_SETTINGS.decisions_batchConfidence.description} testId="setting-decisions_batchConfidence">
           <SettingControl k="decisions_batchConfidence" />
         </Row>
+        <SubHeading>Local AI gateway</SubHeading>
+        <SettingRow k="localAiEndpoint" />
+        <SettingRow k="localAiTextModel" />
+        <SettingRow k="localAiTranscribeModel" />
       </Card>
     </SectionState>
   );

@@ -3,6 +3,7 @@ import { decisionsDefaults } from "./settings";
 import { setTimeout as sleep } from "node:timers/promises";
 import { errorMessage } from "../kit/format";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
+import { completeViaLocalAi, hasLocalAiText } from "../local-ai/service";
 import { personalProjectId } from "../kit/server/index";
 import { healthSchemas, pluginSettingsPath, registerHealth, type HealthCheck } from "../kit/health";
 import { z } from "zod";
@@ -203,12 +204,23 @@ export async function registerDecisions(bb: BbPluginApi, settings: { get(): Prom
     });
   const askModelFor = ({ caller, requestId, hostId, prompt, providerId, modelSelection }: ModelInput, signal?: AbortSignal) =>
     answer(caller, "Fallback model", async () => {
+      const combinedSignal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(60_000), ...(signal ? [signal] : [])]);
+      if (!modelSelection) {
+        const allSettings = await settings.get();
+        if (hasLocalAiText(allSettings)) {
+          try {
+            return await completeViaLocalAi(allSettings, prompt, { signal: combinedSignal });
+          } catch (error) {
+            bb.log.warn(`Local AI gateway text call for ${caller} failed, falling back to thread model: ${errorMessage(error)}`);
+          }
+        }
+      }
       return runModel(
         bb,
         modelSelection ? { mode: "model", ...modelSelection } : await fallback(),
         { projectId: await personalProjectId(bb), hostId, requestId: `${caller} ${requestId}`, defaultProviderId: providerId },
         prompt,
-        AbortSignal.any([lifetime.signal, AbortSignal.timeout(60_000), ...(signal ? [signal] : [])]),
+        combinedSignal,
         sessions,
       );
     });

@@ -27,6 +27,7 @@ import { skillsRegistryContract } from "../skills-registry-contract";
 import { studioDataContract } from "../studio-data/contract";
 import { studioDataStatus } from "../studio-data/preview";
 import { registerTalk, type TalkSettingsHandle } from "../talk/server";
+import { registerLocalAiService } from "../local-ai/service";
 import { registerThreadExportHook } from "../thread-export-hook";
 import { registerWorkbenchAgent } from "../workbench-agent/server";
 
@@ -106,6 +107,7 @@ export async function setupBuiltins({
     appCards = next.appCards === true;
     explore.update(next);
   });
+  registerLocalAiService(bb, () => settingValues);
   registerThreadExportHook(bb, () => ({ enabled: settingValues.exportDeletedThreads === true, folder: typeof settingValues.exportDeletedThreadsFolder === "string" ? settingValues.exportDeletedThreadsFolder : "" }));
   const skillsRegistry = createSkillsRegistryGate({ hooks: (bb as { experimental_hooks?: object }).experimental_hooks, kv: bb.storage.kv, approval: hostApproval(bb) });
   bb.rpc.register(studioDataContract, {
