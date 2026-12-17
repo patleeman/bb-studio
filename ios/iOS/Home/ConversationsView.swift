@@ -20,6 +20,17 @@ struct ConversationsView: View {
     @StateObject private var councils = CouncilsStore()
     @State private var archivedBotsOpen = false
     @State private var reorderingBots = false
+    @State private var expandedWorkers: Set<String> = []
+
+    private func toggleWorkers(_ threadId: String) {
+        withAnimation(.snappy) {
+            if expandedWorkers.contains(threadId) {
+                expandedWorkers.remove(threadId)
+            } else {
+                expandedWorkers.insert(threadId)
+            }
+        }
+    }
 
     private var bots: [BotSpace] { store.spaces?.bots ?? [bot] }
     private var assignableBots: [BotSpace] { BotSpaces.multiThreadBots(in: bots) }
@@ -128,12 +139,16 @@ struct ConversationsView: View {
             }
             if !isCollapsed {
                 ForEach(lines) { line in
-                    let hasWorkers = nests.nests[line.threadId] != nil
+                    let nest = nests.nests[line.threadId]
+                    let summary = nest.map { WorkerNestSummary.from($0.nodes) }
+                    let isExpanded = nest != nil && expandedWorkers.contains(line.threadId)
                     HomeConversationRow(
                         line: line,
                         liveState: badge.threadStates[line.threadId],
                         current: line.threadId == router.conversation,
-                        hasWorkers: hasWorkers
+                        workerSummary: summary?.total ?? 0 > 0 ? summary : nil,
+                        workersExpanded: isExpanded,
+                        onToggleWorkers: nest != nil ? { toggleWorkers(line.threadId) } : nil
                     ) { open($0, botId: sectionBot.id) }
                         .draggable(line.threadId)
                         .dropDestination(for: String.self) { items, _ in
@@ -148,8 +163,8 @@ struct ConversationsView: View {
                             moveMenu(for: line, currentBotId: sectionBot.id, in: sectionView)
                             archiveAction(line.threadId, in: sectionView)
                         }
-                    if let nest = nests.nests[line.threadId] {
-                        HomeWorkerLines(nest: nest, parent: line.threadId) { open($0, botId: sectionBot.id) }
+                    if let nest, isExpanded {
+                        HomeExpandedWorkerRows(nest: nest, parent: line.threadId) { open($0, botId: sectionBot.id) }
                     }
                 }
                 if let other = nests.other, !other.nodes.isEmpty {
@@ -165,12 +180,16 @@ struct ConversationsView: View {
         let nests = BotWorkerNests.make(conversations: lines.map(\.threadId), workers: sectionView?.workers ?? [])
         Section {
             ForEach(lines) { line in
-                let hasWorkers = nests.nests[line.threadId] != nil
+                let nest = nests.nests[line.threadId]
+                let summary = nest.map { WorkerNestSummary.from($0.nodes) }
+                let isExpanded = nest != nil && expandedWorkers.contains(line.threadId)
                 HomeConversationRow(
                     line: line,
                     liveState: badge.threadStates[line.threadId],
                     current: line.threadId == router.conversation,
-                    hasWorkers: hasWorkers
+                    workerSummary: summary?.total ?? 0 > 0 ? summary : nil,
+                    workersExpanded: isExpanded,
+                    onToggleWorkers: nest != nil ? { toggleWorkers(line.threadId) } : nil
                 ) { open($0, botId: sectionBot.id) }
                     .draggable(line.threadId)
                     .dropDestination(for: String.self) { items, _ in
@@ -185,9 +204,9 @@ struct ConversationsView: View {
                         moveMenu(for: line, currentBotId: sectionBot.id, in: sectionView)
                         archiveAction(line.threadId, in: sectionView)
                     }
-                // Its workers are rows of their own: the conversation's Archive isn't theirs.
-                if let nest = nests.nests[line.threadId] {
-                    HomeWorkerLines(nest: nest, parent: line.threadId) { open($0, botId: sectionBot.id) }
+                // Its workers are rows of their own when expanded: the conversation's Archive isn't theirs.
+                if let nest, isExpanded {
+                    HomeExpandedWorkerRows(nest: nest, parent: line.threadId) { open($0, botId: sectionBot.id) }
                 }
             }
             if let other = nests.other, !other.nodes.isEmpty {
@@ -702,7 +721,9 @@ struct HomeConversationRow: View {
     let line: BotConversationLine
     var liveState: ThreadLiveState? = nil
     let current: Bool
-    var hasWorkers: Bool = false
+    var workerSummary: WorkerNestSummary? = nil
+    var workersExpanded: Bool = false
+    var onToggleWorkers: (() -> Void)? = nil
     let open: (BotShellItem) -> Void
     @Environment(\.look) private var look
 
@@ -710,11 +731,15 @@ struct HomeConversationRow: View {
     private var isRunning: Bool { line.running || liveState?.running == true }
     private var isFailed: Bool { liveState?.failed == true }
     private var isUnread: Bool { liveState?.unread == true && !current }
+    private var hasActiveWorkers: Bool {
+        guard let workerSummary else { return false }
+        return workerSummary.running > 0 || workerSummary.needsYou > 0 || workerSummary.failed > 0
+    }
     private var isIdle: Bool {
         ThreadIdleFade.isIdle(
             updatedAt: line.updatedAt,
             needsYou: isNeedsYou,
-            running: isRunning,
+            running: isRunning || hasActiveWorkers,
             selected: current,
             failed: isFailed,
             unread: isUnread
@@ -722,33 +747,64 @@ struct HomeConversationRow: View {
     }
 
     var body: some View {
-        Button { open(.conversation(line.threadId)) } label: {
-            VStack(alignment: .leading, spacing: 1) {
-                HStack(alignment: .center, spacing: 6) {
-                    if isNeedsYou {
-                        NeedsYouDot()
-                    } else if isFailed {
-                        ThreadStatusDot(color: look.error)
-                    } else if isUnread {
-                        ThreadStatusDot(color: look.accent)
+        HStack(alignment: .center, spacing: 6) {
+            Button { open(.conversation(line.threadId)) } label: {
+                VStack(alignment: .leading, spacing: 1) {
+                    HStack(alignment: .center, spacing: 6) {
+                        if isNeedsYou {
+                            NeedsYouDot()
+                        } else if isFailed {
+                            ThreadStatusDot(color: look.error)
+                        } else if isUnread {
+                            ThreadStatusDot(color: look.accent)
+                        }
+                        Text(line.title)
+                            .font(isIdle ? .subheadline.weight(.medium) : .subheadline.weight(.semibold))
+                            .lineLimit(1)
+                            .layoutPriority(1)
+                        Spacer(minLength: 4)
+                        HomeRowStatus(running: isRunning, age: BotShell.shortAge(line.updatedAt))
                     }
-                    Text(line.title)
-                        .font(isIdle ? .subheadline.weight(.medium) : .subheadline.weight(.semibold))
-                        .lineLimit(1)
-                        .layoutPriority(1)
-                    Spacer(minLength: 4)
-                    HomeRowStatus(running: isRunning, age: BotShell.shortAge(line.updatedAt))
+                    if !isIdle {
+                        HStack(alignment: .center, spacing: 6) {
+                            ConversationRowPreview(line: line, needsInput: liveState?.needsInput == true)
+                            Spacer(minLength: 0)
+                        }
+                    }
                 }
-                if !isIdle {
-                    ConversationRowPreview(line: line, needsInput: liveState?.needsInput == true)
-                }
+                .opacity(isIdle ? ThreadIdleFade.opacity : 1)
+                .contentShape(.rect)
             }
-            .opacity(isIdle ? ThreadIdleFade.opacity : 1)
-            .contentShape(.rect)
+            .buttonStyle(.plain)
+            .tint(.primary)
+
+            if let workerSummary, workerSummary.total > 0, let onToggleWorkers, !isIdle || hasActiveWorkers || workersExpanded {
+                Button(action: onToggleWorkers) {
+                    HStack(spacing: 3) {
+                        if workerSummary.running > 0 {
+                            RunningGlyph()
+                        } else if workerSummary.needsYou > 0 {
+                            NeedsYouDot()
+                        } else if workerSummary.failed > 0 {
+                            ThreadStatusDot(color: look.error)
+                        }
+                        Text("\(workerSummary.total)")
+                            .font(.caption2.monospacedDigit())
+                        Image(systemName: workersExpanded ? "chevron.down" : "chevron.right")
+                            .font(.system(size: 8, weight: .semibold))
+                    }
+                    .foregroundStyle(hasActiveWorkers || workersExpanded ? .primary : .secondary)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .background(Color.secondary.opacity(workersExpanded ? 0.2 : 0.12), in: Capsule())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel("\(workerSummary.label), \(workersExpanded ? "expanded" : "collapsed")")
+                .accessibilityIdentifier("homeWorkersToggle-\(line.threadId)")
+            }
         }
-        .tint(.primary)
-        .listRowInsets(EdgeInsets(top: isIdle ? 5 : 6, leading: 14, bottom: hasWorkers ? 2 : (isIdle ? 5 : 6), trailing: 14))
-        .listRowSeparator(hasWorkers ? .hidden : .visible, edges: .bottom)
+        .listRowInsets(EdgeInsets(top: isIdle ? 4 : 6, leading: 14, bottom: workersExpanded ? 3 : (isIdle ? 4 : 6), trailing: 14))
+        .listRowSeparator(workersExpanded ? .hidden : .visible, edges: .bottom)
         .listRowBackground(current ? Rectangle().fill(.fill.secondary) : nil)
         .accessibilityAddTraits(current ? .isSelected : [])
         .accessibilityValue(accessibilityStatus)
@@ -913,33 +969,45 @@ struct HomeWorkerLines: View {
             .accessibilityIdentifier("homeWorkersToggle-\(parent)")
 
             if expanded {
-                ForEach(BotWorkerNests.lines(nest.nodes, parent: parent, openFolds: openFolds)) { line in
-                    switch line {
-                    case .worker(let worker, let depth):
-                        HomeWorkerRow(worker: worker, depth: depth, open: open)
-                            .listRowInsets(EdgeInsets(top: 3, leading: 16, bottom: 3, trailing: 16))
-                            .listRowSeparator(.hidden, edges: .top)
-                            .environment(\.defaultMinListRowHeight, 30)
-                    case .fold(let key, let count, let depth):
-                        Button {
-                            withAnimation(.snappy) { if openFolds.contains(key) { openFolds.remove(key) } else { openFolds.insert(key) } }
-                        } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: openFolds.contains(key) ? "chevron.down" : "chevron.right").font(.system(size: 9, weight: .semibold))
-                                Text("\(count) done")
-                                Spacer()
-                            }
-                            .font(.caption).foregroundStyle(.secondary)
-                            .padding(.leading, HomeWorkerRow.indent(depth))
-                            .contentShape(.rect)
-                        }
-                        .tint(.primary)
-                        .listRowInsets(EdgeInsets(top: 2, leading: 16, bottom: 4, trailing: 16))
-                        .listRowSeparator(.hidden, edges: .top)
-                        .environment(\.defaultMinListRowHeight, 24)
-                        .accessibilityIdentifier("homeFold-\(key)")
+                HomeExpandedWorkerRows(nest: nest, parent: parent, open: open)
+            }
+        }
+    }
+}
+
+/// Expanded worker rows for a conversation (rendered only when the user taps its inline worker pill).
+struct HomeExpandedWorkerRows: View {
+    let nest: BotWorkerNest
+    let parent: String
+    let open: (BotShellItem) -> Void
+    @State private var openFolds: Set<String> = []
+
+    var body: some View {
+        ForEach(BotWorkerNests.lines(nest.nodes, parent: parent, openFolds: openFolds)) { line in
+            switch line {
+            case .worker(let worker, let depth):
+                HomeWorkerRow(worker: worker, depth: depth, open: open)
+                    .listRowInsets(EdgeInsets(top: 3, leading: 14, bottom: 3, trailing: 14))
+                    .listRowSeparator(.hidden, edges: .top)
+                    .environment(\.defaultMinListRowHeight, 28)
+            case .fold(let key, let count, let depth):
+                Button {
+                    withAnimation(.snappy) { if openFolds.contains(key) { openFolds.remove(key) } else { openFolds.insert(key) } }
+                } label: {
+                    HStack(spacing: 6) {
+                        Image(systemName: openFolds.contains(key) ? "chevron.down" : "chevron.right").font(.system(size: 9, weight: .semibold))
+                        Text("\(count) done")
+                        Spacer()
                     }
+                    .font(.caption).foregroundStyle(.secondary)
+                    .padding(.leading, HomeWorkerRow.indent(depth))
+                    .contentShape(.rect)
                 }
+                .tint(.primary)
+                .listRowInsets(EdgeInsets(top: 2, leading: 14, bottom: 4, trailing: 14))
+                .listRowSeparator(.hidden, edges: .top)
+                .environment(\.defaultMinListRowHeight, 22)
+                .accessibilityIdentifier("homeFold-\(key)")
             }
         }
     }
