@@ -137,6 +137,17 @@ function modelLabel(choice: WorkerModelChoice | null): string {
   return choice ? `${choice.providerId}/${choice.model}` : "default model";
 }
 
+function sameModel(a: WorkerModelChoice | null, b: WorkerModelChoice | null): boolean {
+  return !!a && !!b && a.providerId === b.providerId && a.model === b.model;
+}
+
+/** Errors caused by caller/request parameters (not a worker model or endpoint outage). */
+function isRequestValidationError(reason: string): boolean {
+  return /personal folders? are only supported|project .*not found|environment .*not found|branch .*not found|invalid (?:input|argument|parameter)/i.test(
+    reason,
+  );
+}
+
 function resolveEnvironment(
   input: z.infer<typeof workerSpawnParams>,
   parent: { projectId?: string | null; environmentId?: string | null } | null,
@@ -258,16 +269,27 @@ export function registerWorkerSpawnTool({
         return `Spawned @thread:${spawned.id} (${JSON.stringify(input.title)}) on ${modelLabel(workerModel)} (tier: worker).`;
       } catch (error) {
         const reason = errorMessage(error);
-        const failure = cooldown.recordFailure(key);
-        const coolNote = failure.cooledDown ? "; endpoint marked offline for 60s" : "";
+        if (isRequestValidationError(reason) || sameModel(workerModel, frontierModel)) {
+          return `Could not spawn worker thread: ${reason}`;
+        }
         if (fallbackPolicy === "fail") {
+          const failure = cooldown.recordFailure(key);
+          const coolNote = failure.cooledDown ? "; endpoint marked offline for 60s" : "";
           return `Worker model ${modelLabel(workerModel)} failed to spawn (${reason}${coolNote}).`;
         }
         try {
           const spawned = await bb.sdk.threads.spawn(buildRequest(frontierModel) as never) as { id: string };
+          const failure = cooldown.recordFailure(key);
+          const coolNote = failure.cooledDown ? "; endpoint marked offline for 60s" : "";
           return `Spawned @thread:${spawned.id} (${JSON.stringify(input.title)}) on ${modelLabel(frontierModel)} (fallback after worker model ${modelLabel(workerModel)} failed: ${reason}${coolNote}).`;
         } catch (fallbackError) {
-          return `Worker model ${modelLabel(workerModel)} failed (${reason}${coolNote}), and orchestrator fallback also failed: ${errorMessage(fallbackError)}`;
+          const fallbackReason = errorMessage(fallbackError);
+          if (fallbackReason === reason) {
+            return `Could not spawn worker thread: ${reason}`;
+          }
+          const failure = cooldown.recordFailure(key);
+          const coolNote = failure.cooledDown ? "; endpoint marked offline for 60s" : "";
+          return `Worker model ${modelLabel(workerModel)} failed (${reason}${coolNote}), and orchestrator fallback also failed: ${fallbackReason}`;
         }
       }
     },

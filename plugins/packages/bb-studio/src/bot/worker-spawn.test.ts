@@ -330,6 +330,35 @@ describe("worker_spawn tool & offline cooldown", () => {
     expect(r5).toContain("Spawned @thread:thr_ok");
     expect(r5).toContain("llmgw/qwen3-coder-30b (tier: worker)");
   });
+
+  it("does not trip offline cooldown or retry frontier on request validation errors", async () => {
+    const x = setupTool({
+      workerProviderId: "llmgw",
+      workerModel: "qwen3-coder-30b",
+      workerReasoning: "low",
+      workerOfflineFallback: "frontier",
+    });
+
+    x.setSpawnBehavior(async () => {
+      throw new Error("Personal folders are only supported for the personal project");
+    });
+
+    const r1 = await x.harness.callAgentTool(
+      "worker_spawn",
+      { title: "Bad env", prompt: "Audit", newEnvironment: "personal" },
+      { threadId: "thr_parent" },
+    );
+    const r2 = await x.harness.callAgentTool(
+      "worker_spawn",
+      { title: "Bad env 2", prompt: "Audit", newEnvironment: "personal" },
+      { threadId: "thr_parent" },
+    );
+
+    expect(r1).toBe("Could not spawn worker thread: Personal folders are only supported for the personal project");
+    expect(r2).toBe("Could not spawn worker thread: Personal folders are only supported for the personal project");
+    expect(x.spawnCalls.length).toBe(2); // never retried frontier
+    expect(x.cooldown.isCoolingDown("llmgw:qwen3-coder-30b")).toBe(false);
+  });
 });
 
 describe("standing orchestrator worker_spawn instruction", () => {
