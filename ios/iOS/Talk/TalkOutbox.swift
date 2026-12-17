@@ -219,7 +219,7 @@ final class TalkOutbox: ObservableObject {
                 isActiveSession: { sessionId in activeLock.withLock { $0.contains(sessionId) } }
             )
         }
-        var error = snapshot.recoveryError
+        var recoveryMessage = snapshot.recoveryError
         for finish in snapshot.sessionsToFinish {
             guard !discarded.contains(finish), let serverURL = finish.serverURL else { continue }
             finishing.insert(finish)
@@ -229,15 +229,15 @@ final class TalkOutbox: ObservableObject {
                     try captureJournal.end(session)
                     activeSessionsLock.withLock { _ = $0.remove(session.sessionId) }
                 } catch {
-                    if error == nil { error = error.localizedDescription }
+                    if recoveryMessage == nil { recoveryMessage = error.localizedDescription }
                 }
             }
         }
         recoveryFiles = snapshot.recoveryFiles
-        if !recoveryFiles.isEmpty, error == nil {
-            error = "Older or rejected audio is preserved below. Unidentified files hold queued recordings open; export them for review."
+        if !recoveryFiles.isEmpty, recoveryMessage == nil {
+            recoveryMessage = "Older or rejected audio is preserved below. Unidentified files hold queued recordings open; export them for review."
         }
-        recoveryError = error
+        recoveryError = recoveryMessage
         applyCounts(from: snapshot.items)
         recoveryReady = true
         kick()
