@@ -747,10 +747,10 @@ struct HomeConversationRow: View {
     }
 
     var body: some View {
-        HStack(alignment: .center, spacing: 6) {
+        HStack(alignment: .center, spacing: 8) {
             Button { open(.conversation(line.threadId)) } label: {
-                VStack(alignment: .leading, spacing: 1) {
-                    HStack(alignment: .center, spacing: 6) {
+                VStack(alignment: .leading, spacing: 2) {
+                    HStack(alignment: .center, spacing: 8) {
                         if isNeedsYou {
                             NeedsYouDot()
                         } else if isFailed {
@@ -759,7 +759,7 @@ struct HomeConversationRow: View {
                             ThreadStatusDot(color: look.accent)
                         }
                         Text(line.title)
-                            .font(isIdle ? .subheadline.weight(.medium) : .subheadline.weight(.semibold))
+                            .font(isIdle ? .body.weight(.medium) : .body.weight(.semibold))
                             .lineLimit(1)
                             .layoutPriority(1)
                         Spacer(minLength: 4)
@@ -772,6 +772,7 @@ struct HomeConversationRow: View {
                         }
                     }
                 }
+                .padding(.vertical, isIdle ? 0 : 2)
                 .opacity(isIdle ? ThreadIdleFade.opacity : 1)
                 .contentShape(.rect)
             }
@@ -803,7 +804,6 @@ struct HomeConversationRow: View {
                 .accessibilityIdentifier("homeWorkersToggle-\(line.threadId)")
             }
         }
-        .listRowInsets(EdgeInsets(top: isIdle ? 4 : 6, leading: 14, bottom: workersExpanded ? 3 : (isIdle ? 4 : 6), trailing: 14))
         .listRowSeparator(workersExpanded ? .hidden : .visible, edges: .bottom)
         .listRowBackground(current ? Rectangle().fill(.fill.secondary) : nil)
         .accessibilityAddTraits(current ? .isSelected : [])
@@ -829,13 +829,13 @@ private struct ConversationRowPreview: View {
 
     var body: some View {
         if let reason = line.needsYou {
-            Text("Needs you: \(reason)").font(.caption).foregroundStyle(look.warningText).lineLimit(1)
+            Text("Needs you: \(reason)").font(.subheadline).foregroundStyle(look.warningText).lineLimit(1)
                 .accessibilityIdentifier("conversationNeedsYou-\(line.threadId)")
         } else if needsInput {
-            Text("Waiting for your input").font(.caption).foregroundStyle(look.warningText).lineLimit(1)
+            Text("Waiting for your input").font(.subheadline).foregroundStyle(look.warningText).lineLimit(1)
                 .accessibilityIdentifier("conversationNeedsYou-\(line.threadId)")
         } else if !line.text.isEmpty {
-            Text(line.text).font(.caption).foregroundStyle(.secondary).lineLimit(1)
+            Text(line.text).font(.subheadline).foregroundStyle(.secondary).lineLimit(1)
         }
     }
 }
@@ -1571,7 +1571,6 @@ private struct HomeThreadsSection: View {
                     .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
-                .listRowInsets(EdgeInsets(top: 5, leading: 14, bottom: 5, trailing: 14))
                 .listRowBackground(thread.threadId == currentThreadId ? Color.accentColor.opacity(0.14) : nil)
                 .draggable(thread.threadId)
                 .dropDestination(for: String.self) { items, _ in
