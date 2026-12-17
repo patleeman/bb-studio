@@ -160,9 +160,9 @@ export class CouncilStore {
     return this.listPresets().find((p) => p.name.toLowerCase() === lower) ?? null;
   }
 
-  defaultPreset(): CouncilPreset {
+  defaultPreset(): CouncilPreset | undefined {
     const all = this.listPresets();
-    return all.find((p) => p.isDefault) ?? all[0]!;
+    return all.find((p) => p.isDefault) ?? all[0];
   }
 
   savePreset(input: {
@@ -368,7 +368,31 @@ export class CouncilStore {
   }
 
   findSynthesisByRoundKey(councilId: string, roundKey: string): CouncilSynthesis | null {
-    return this.listSyntheses(councilId).find((s) => s.roundKey === roundKey) ?? null;
+    const all = this.listSyntheses(councilId);
+    for (let i = all.length - 1; i >= 0; i--) {
+      if (all[i]!.roundKey === roundKey) return all[i]!;
+    }
+    return null;
+  }
+
+  failStaleRunningSyntheses(message = "Interrupted by server restart"): number {
+    const now = Date.now();
+    const info = this.db
+      .prepare(
+        "UPDATE council_syntheses SET status = 'error', content = ?, updated_at = ? WHERE status = 'running'",
+      )
+      .run(message, now);
+    return info.changes;
+  }
+
+  failRunningSynthesesForCouncil(councilId: string, message = "Superseded by manual retry"): number {
+    const now = Date.now();
+    const info = this.db
+      .prepare(
+        "UPDATE council_syntheses SET status = 'error', content = ?, updated_at = ? WHERE council_id = ? AND status = 'running'",
+      )
+      .run(message, now, councilId);
+    return info.changes;
   }
 
   findSynthesisByThread(threadId: string): CouncilSynthesis | null {

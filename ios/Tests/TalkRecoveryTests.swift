@@ -305,6 +305,117 @@ final class TalkRecoveryTests: XCTestCase {
         XCTAssertEqual(calls.methods, ["recordings.recording_state:rec_a", "recordings.recording_delete:rec_a"])
     }
 
+    func testLegacyOrOtherRecordingOrphanDoesNotBlockUnrelatedCanFinish() throws {
+        let f = try Fixture(); defer { f.clean() }
+        try FileManager.default.createDirectory(at: f.outboxDirectory, withIntermediateDirectories: true)
+        // Staged legacy file (serverURL == nil) whose move fails during recovery.
+        try Data([1, 2, 3]).write(to: f.outboxDirectory.appendingPathComponent("legacy.audio.pending"))
+        try Data(#"{"recordingId":"rec_legacy","sessionId":"legacy","index":0,"startedAt":0,"durationMs":1000}"#.utf8)
+            .write(to: f.outboxDirectory.appendingPathComponent("legacy.metadata.pending"))
+        // Staged file belonging to another recording on the same server.
+        try Data([4, 5, 6]).write(to: f.outboxDirectory.appendingPathComponent("other.audio.pending"))
+        try JSONEncoder().encode(f.entry("rec_old", session: "session_old", index: 0))
+            .write(to: f.outboxDirectory.appendingPathComponent("other.metadata.pending"))
+        // Unmatched PCM inside another recording's capture journal folder.
+        let oldSession = TalkCaptureJournal.Session(recordingId: "rec_old", sessionId: "session_old_j", serverURL: f.origin)
+        try f.journal.begin(oldSession)
+        try Data([7, 8]).write(to: f.journal.directory.appendingPathComponent("session_old_j/extra.pcm"))
+
+        var persistence = TalkOutbox.Persistence()
+        persistence.move = { _, _ in throw CocoaError(.fileWriteNoPermission) }
+        let outbox = TalkOutbox(directory: f.outboxDirectory, defaults: f.defaults, persistence: persistence, automaticUploads: false, journal: f.journal,
+                                currentClient: { BBClient(baseURL: URL(string: "https://b.invalid")!) })
+
+        XCTAssertTrue(outbox.canFinish("rec_new", serverURL: f.origin))
+        XCTAssertFalse(outbox.canFinish("rec_old", serverURL: f.origin))
+    }
+
+    func testCaptureRestartResetsPeakRMSForPostRouteChangeSilenceDetection() async throws {
+        let f = try Fixture(); defer { f.clean() }
+        let session = try f.begin()
+        let engine = FakeCaptureEngine()
+        let capture = SegmentCapture(makeEngine: { engine }, audioSession: FakeAudioSession())
+        capture.retryDelays = [0]
+
+        try await capture.start(journal: f.journal, session: session, onError: { _ in }, onLevel: { _ in }, onSegment: { _ in })
+        defer { _ = capture.stop() }
+
+        engine.emit(amplitude: 0.5)
+        let loudDeadline = Date().addingTimeInterval(2)
+        while capture.stats().heardNothing, Date() < loudDeadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertFalse(capture.stats().heardNothing)
+        XCTAssertGreaterThan(capture.stats().peakRMS, 0.1)
+
+        // Simulate a Bluetooth / AirPods route change restarting capture.
+        capture.restart()
+        let restartDeadline = Date().addingTimeInterval(2)
+        while engine.startCount < 2, Date() < restartDeadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertEqual(engine.startCount, 2)
+        XCTAssertTrue(capture.stats().heardNothing)
+
+        // New route delivers continuous zero-filled buffers: heardNothing must stay true.
+        engine.emit(amplitude: 0)
+        try await Task.sleep(for: .milliseconds(50))
+        XCTAssertTrue(capture.stats().heardNothing)
+        XCTAssertEqual(capture.stats().peakRMS, 0)
+
+        // Real audio after recovery clears heardNothing again.
+        engine.emit(amplitude: 0.25)
+        let recoverDeadline = Date().addingTimeInterval(2)
+        while capture.stats().heardNothing, Date() < recoverDeadline {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertFalse(capture.stats().heardNothing)
+    }
+
+    private final class FakeCaptureEngine: CaptureEngine {
+        private let format = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false)!
+        private var tap: AVAudioNodeTapBlock?
+        var isRunning = false
+        var startCount = 0
+
+        func inputFormat() -> AVAudioFormat? { format }
+        func installTap(bufferSize: AVAudioFrameCount, format: AVAudioFormat?, block: @escaping AVAudioNodeTapBlock) { tap = block }
+        func removeTap() { tap = nil }
+        func prepare() {}
+        func start() throws { isRunning = true; startCount += 1 }
+        func stop() { isRunning = false }
+        var notificationObject: AnyObject? { nil }
+
+        func emit(amplitude: Float, frames: AVAudioFrameCount = 1600) {
+            guard let tap, let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames) else { return }
+            buffer.frameLength = frames
+            if let samples = buffer.floatChannelData?[0] {
+                for i in 0..<Int(frames) { samples[i] = amplitude }
+            }
+            tap(buffer, AVAudioTime(sampleTime: 0, atRate: format.sampleRate))
+        }
+    }
+
+    private final class FakeAudioSession: AudioSessionControl {
+        var category: AVAudioSession.Category = .playAndRecord
+        var mode: AVAudioSession.Mode = .default
+        var categoryOptions: AVAudioSession.CategoryOptions = []
+        var isEchoCancelledInputAvailable = false
+        func setCategory(_ category: AVAudioSession.Category, mode: AVAudioSession.Mode, options: AVAudioSession.CategoryOptions) throws {
+            self.category = category; self.mode = mode; self.categoryOptions = options
+        }
+        func setPrefersEchoCancelledInput(_ value: Bool) throws {}
+        func setActive(_ active: Bool, options: AVAudioSession.SetActiveOptions) throws {}
+        func overrideOutputAudioPort(_ portOverride: AVAudioSession.PortOverride) throws {}
+        var availableInputPorts: [AVAudioSession.Port] = []
+        var preferredInputPort: AVAudioSession.Port?
+        func setPreferredInput(port: AVAudioSession.Port) throws { preferredInputPort = port }
+        var routeInputs: [AVAudioSession.Port] = []
+        var routeOutputs: [AVAudioSession.Port] = []
+        var routeInputName: String { "" }
+        var routeOutputName: String { "" }
+    }
+
     private final class Calls: @unchecked Sendable {
         private let lock = NSLock()
         private var list: [String] = []

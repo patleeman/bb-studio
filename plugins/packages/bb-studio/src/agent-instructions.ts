@@ -29,6 +29,13 @@ export const WORKBENCH_STAGE_POINTER = 'Review/decision ready? Call workbench (o
 /** Reactions: lightweight emoji/Bufo tapbacks via message_react. */
 export const REACTION_POINTER = 'React via message_react (emoji or :bufo-approve:); pair with [PASS] if silent.';
 
+/** Worker delegation: only included when a Worker model is configured for this orchestrator. */
+export const WORKER_SPAWN_POINTER = [
+  'Worker delegation: `worker_spawn` is available for bounded subtasks (codebase reading/search, mechanical edits, writing/running tests, log triage).',
+  'Keep architecture, ambiguous debugging, and final review on the frontier orchestrator.',
+  'Pass `tier: "frontier"` only when a delegated subtask itself needs frontier reasoning.',
+].join("\n");
+
 /**
  * The end-of-reply line: the Next row (with which attributes are on and the
  * preferred quick replies) or Explore's line, or nothing when both are off.
@@ -67,6 +74,8 @@ export interface InstructionParts {
   reactions?: boolean;
   /** False when the session lists none of Studio's skills (lean context): the pointers then don't send the agent to one. */
   skills?: boolean;
+  /** True when a Worker model is configured for this orchestrator thread. */
+  workerSpawn?: boolean;
 }
 
 /** The pointers' "load the studio skill" phrases, for a session without Studio's skills. */
@@ -85,7 +94,7 @@ export function withoutSkillPointers(text: string): string {
 export function studioInstructions(parts: InstructionParts): string {
   const needsYou = parts.needsYou ?? !!parts.conversation;
   const reactions = parts.reactions ?? needsYou;
-  const text = [parts.bot, parts.conversation, parts.runner, MEMORY_SLOT, parts.pages ? PAGE_POINTER : "", parts.minis ? (parts.appCards ? APP_POINTER : MINI_POINTER) : "", needsYou ? NEEDS_YOU_POINTER : "", needsYou ? WORKBENCH_STAGE_POINTER : "", reactions ? REACTION_POINTER : "", parts.conversation ? CONTINUE_POINTER : "", parts.endOfReply ?? "", parts.routing]
+  const text = [parts.bot, parts.conversation, parts.runner, MEMORY_SLOT, parts.pages ? PAGE_POINTER : "", parts.minis ? (parts.appCards ? APP_POINTER : MINI_POINTER) : "", needsYou ? NEEDS_YOU_POINTER : "", needsYou ? WORKBENCH_STAGE_POINTER : "", reactions ? REACTION_POINTER : "", parts.conversation ? CONTINUE_POINTER : "", parts.workerSpawn ? WORKER_SPAWN_POINTER : "", parts.endOfReply ?? "", parts.routing]
     .filter(Boolean).join("\n\n");
   return parts.skills === false ? withoutSkillPointers(text) : text;
 }

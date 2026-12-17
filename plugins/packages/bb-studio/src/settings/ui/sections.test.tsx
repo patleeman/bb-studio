@@ -17,6 +17,7 @@ vi.mock("@get-bb/plugin-sdk/app", () => ({
   useRealtime: () => {},
   experimental_Icon: () => null,
   experimental_ProviderModelPicker: () => <button type="button">Pick model</button>,
+  experimental_useProviders: () => ({ providers: [], isLoading: false, refresh: () => {} }),
 }));
 vi.mock("./use-settings", () => ({
   useStudioSettings: () => ({ values: state.values, changed: [], timeZone: "America/New_York", defaultTimeZone: "America/New_York", isLoading: !state.values, error: null, set: state.set }),

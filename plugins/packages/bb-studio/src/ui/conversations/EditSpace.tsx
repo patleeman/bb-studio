@@ -19,6 +19,7 @@ import { Icon } from "../../kit/ui/icon";
 import { Input } from "../../kit/ui/input";
 import { SettingsWithControl } from "../../kit/ui/settings-section";
 import { Textarea } from "../../kit/ui/textarea";
+import { ToggleGroup, ToggleGroupItem } from "../../kit/ui/toggle-group";
 import { BotPresence } from "../../presence/ui/BotPresence";
 import { PresenceSection } from "../../presence/ui/PresenceSection";
 import { markPresenceSaved, setPresenceDraft } from "../../presence/ui/state";
@@ -61,6 +62,18 @@ export function EditSpace({ bot, bots, onClose, stage = null, page = false, onRe
   const call = useCall();
   const stored = useLive("bot_get", { botId: bot.id }, { pollMs: 0 });
   const [model, setModel] = useState<DefaultModelChoice | null>(null);
+  const storedWorkerMode = stored.data?.bot?.workerMode ?? "inherit";
+  const storedWorkerModel: DefaultModelChoice | null = stored.data?.bot?.workerModel
+    ? {
+        providerId: stored.data.bot.workerModel.providerId,
+        model: stored.data.bot.workerModel.model,
+        reasoningLevel: stored.data.bot.workerModel.reasoningLevel ?? "medium",
+      }
+    : null;
+  const [workerMode, setWorkerMode] = useState<"inherit" | "orchestrator" | "custom" | null>(null);
+  const [workerModel, setWorkerModel] = useState<DefaultModelChoice | null>(null);
+  const effectiveWorkerMode = workerMode ?? storedWorkerMode;
+  const effectiveWorkerModel = workerModel ?? storedWorkerModel;
   const [name, setName] = useState(bot.name);
   const [role, setRole] = useState<string | null>(null);
   const storedRole = stored.data?.bot?.role ?? "";
@@ -105,6 +118,29 @@ export function EditSpace({ bot, bots, onClose, stage = null, page = false, onRe
       await saveAppearance(call, bot.id, bot.appearance ?? null, appearance, everyBot ? bots ?? [bot] : null);
       const storedBot = stored.data?.bot ?? null;
       if (model && defaultChanged(storedBot, model)) await saveDefault(call, bot.id, model);
+      const workerModeChanged = workerMode !== null && workerMode !== storedWorkerMode;
+      const workerModelChanged = effectiveWorkerMode === "custom" && effectiveWorkerModel !== null && (
+        !storedWorkerModel
+        || storedWorkerModel.providerId !== effectiveWorkerModel.providerId
+        || storedWorkerModel.model !== effectiveWorkerModel.model
+        || storedWorkerModel.reasoningLevel !== effectiveWorkerModel.reasoningLevel
+      );
+      if (workerModeChanged || workerModelChanged) {
+        if (effectiveWorkerMode === "custom") {
+          if (!effectiveWorkerModel?.providerId || !effectiveWorkerModel?.model) {
+            throw new Error("Choose a model for the custom worker model.");
+          }
+          await call("bot_set_worker_model", {
+            botId: bot.id,
+            mode: "custom",
+            providerId: effectiveWorkerModel.providerId,
+            model: effectiveWorkerModel.model,
+            reasoning: effectiveWorkerModel.reasoningLevel,
+          });
+        } else {
+          await call("bot_set_worker_model", { botId: bot.id, mode: effectiveWorkerMode });
+        }
+      }
       onClose();
     } catch (cause) {
       setError(errorMessage(cause) || "Couldn't save the space.");
@@ -204,9 +240,38 @@ export function EditSpace({ bot, bots, onClose, stage = null, page = false, onRe
     </SettingsWithControl>
   );
   const modelField = (
-    <div data-testid="edit-space-model" className="border-t border-border pt-4">
+    <div data-testid="edit-space-model" className="flex flex-col gap-4 border-t border-border pt-4">
       <SettingsWithControl label="Default model" controlPlacement="below">
         {stored.data ? <DefaultModelPicker value={model ?? startingDefault(stored.data.bot)} disabled={busy} onChange={setModel} /> : null}
+      </SettingsWithControl>
+      <SettingsWithControl
+        label="Worker model"
+        description="Model for bounded subtasks delegated with worker_spawn."
+        controlPlacement="below"
+      >
+        {stored.data ? (
+          <div data-testid="edit-space-worker-model" className="flex flex-col gap-2">
+            <ToggleGroup
+              type="single"
+              variant="outline"
+              size="sm"
+              value={effectiveWorkerMode}
+              onValueChange={(next) => {
+                if (next === "inherit" || next === "orchestrator" || next === "custom") {
+                  setWorkerMode(next);
+                }
+              }}
+              aria-label="Worker model mode"
+            >
+              <ToggleGroupItem value="inherit" data-testid="edit-space-worker-inherit" disabled={busy}>Inherit Studio</ToggleGroupItem>
+              <ToggleGroupItem value="orchestrator" data-testid="edit-space-worker-orchestrator" disabled={busy}>Use orchestrator</ToggleGroupItem>
+              <ToggleGroupItem value="custom" data-testid="edit-space-worker-custom" disabled={busy}>Choose model</ToggleGroupItem>
+            </ToggleGroup>
+            {effectiveWorkerMode === "custom" ? (
+              <DefaultModelPicker value={effectiveWorkerModel} disabled={busy} onChange={setWorkerModel} />
+            ) : null}
+          </div>
+        ) : null}
       </SettingsWithControl>
     </div>
   );

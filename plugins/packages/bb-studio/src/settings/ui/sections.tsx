@@ -23,6 +23,8 @@ import { SkillsRegistrySection } from "./SkillsRegistrySection";
 import { useStudioSettings } from "./use-settings";
 import { takeVoiceSectionRequest, VOICE_SECTION_ANCHOR } from "./voice-anchor";
 import { hasHostWindows, useHostWindows } from "../../kit/app/windows";
+import { toReasoningLevel } from "../../kit/reasoning";
+import { DefaultModelPicker } from "../../ui/bot/DefaultModel";
 import { HOTKEY_ALTERNATIVES, hotkeyHint, hotkeyWords, sameHotkey, useWindowHotkey } from "../../windows/hotkey";
 import { LAUNCHER_WINDOW_ID, launcherWindowOptions } from "../../launcher/shared";
 
@@ -94,12 +96,51 @@ function RepliesSection() {
 }
 
 function ThreadsSection() {
+  const { values, set } = useStudioSettings();
+  const hasWorker = !!(values?.workerProviderId && values?.workerModel);
+  const workerValue = hasWorker
+    ? { providerId: values.workerProviderId, model: values.workerModel, reasoningLevel: toReasoningLevel(values.workerReasoning || undefined) }
+    : null;
   return (
     <SectionState>
       <Card>
         <SettingRow k="decisions_enabled" />
         <SettingRow k="autoResumeThreads" />
         <SettingRow k="snapshotsPerPage" />
+        <SubHeading>Worker model</SubHeading>
+        <Row
+          label="Worker model"
+          description="Default model for bounded subtasks delegated with worker_spawn. Leave unset to use the orchestrator's model."
+          testId="setting-workerModel"
+        >
+          <div className="flex flex-wrap items-center gap-2">
+            <DefaultModelPicker
+              value={workerValue}
+              align="end"
+              onChange={(next) => void set({
+                workerProviderId: next.providerId,
+                workerModel: next.model,
+                workerReasoning: next.reasoningLevel ?? "",
+              })}
+            />
+            {hasWorker ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                data-testid="setting-workerModel-clear"
+                onClick={() => void set({ workerProviderId: "", workerModel: "", workerReasoning: "" })}
+              >
+                None (use orchestrator)
+              </Button>
+            ) : (
+              <span data-testid="setting-workerModel-none" className="text-xs text-muted-foreground">
+                None (use orchestrator)
+              </span>
+            )}
+          </div>
+        </Row>
+        <SettingRow k="workerOfflineFallback" />
       </Card>
     </SectionState>
   );

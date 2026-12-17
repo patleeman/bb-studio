@@ -498,6 +498,89 @@ public enum Studio {
     }
   }
 
+  public enum BotGetOutputBotWorkerMode: Sendable, Hashable, Codable {
+    case inherit
+    case orchestrator
+    case custom
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+      let value = try decoder.singleValueContainer().decode(String.self)
+      switch value {
+      case "inherit": self = .inherit
+      case "orchestrator": self = .orchestrator
+      case "custom": self = .custom
+      default: self = .unknown(value)
+      }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+      var container = encoder.singleValueContainer()
+      switch self {
+      case .inherit: try container.encode("inherit")
+      case .orchestrator: try container.encode("orchestrator")
+      case .custom: try container.encode("custom")
+      case .unknown(let value): try container.encode(value)
+      }
+    }
+  }
+
+  public enum BotGetOutputBotWorkerModelReasoningLevel: Sendable, Hashable, Codable {
+    case none
+    case low
+    case medium
+    case high
+    case xhigh
+    case max
+    case ultra
+    case ultracode
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+      let value = try decoder.singleValueContainer().decode(String.self)
+      switch value {
+      case "none": self = .none
+      case "low": self = .low
+      case "medium": self = .medium
+      case "high": self = .high
+      case "xhigh": self = .xhigh
+      case "max": self = .max
+      case "ultra": self = .ultra
+      case "ultracode": self = .ultracode
+      default: self = .unknown(value)
+      }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+      var container = encoder.singleValueContainer()
+      switch self {
+      case .none: try container.encode("none")
+      case .low: try container.encode("low")
+      case .medium: try container.encode("medium")
+      case .high: try container.encode("high")
+      case .xhigh: try container.encode("xhigh")
+      case .max: try container.encode("max")
+      case .ultra: try container.encode("ultra")
+      case .ultracode: try container.encode("ultracode")
+      case .unknown(let value): try container.encode(value)
+      }
+    }
+  }
+
+  public struct BotGetOutputBotWorkerModel: Sendable, Hashable, Codable {
+    public var providerId: String?
+    public var model: String?
+    public var reasoningLevel: BotGetOutputBotWorkerModelReasoningLevel?
+    public var modelName: String?
+
+    public init(providerId: String? = nil, model: String? = nil, reasoningLevel: BotGetOutputBotWorkerModelReasoningLevel? = nil, modelName: String? = nil) {
+      self.providerId = providerId
+      self.model = model
+      self.reasoningLevel = reasoningLevel
+      self.modelName = modelName
+    }
+  }
+
   public struct BotGetOutputBot: Sendable, Hashable, Codable {
     public var id: String?
     public var name: String?
@@ -516,6 +599,8 @@ public enum Studio {
     public var appearance: BotGetOutputBotAppearance?
     public var presence: BotGetOutputBotPresence?
     public var defaultModel: BotGetOutputBotDefaultModel?
+    public var workerMode: BotGetOutputBotWorkerMode?
+    public var workerModel: BotGetOutputBotWorkerModel?
     public var inBb: Bool?
     public var mainProblem: String?
     public var mainNeedsModel: Bool?
@@ -523,7 +608,7 @@ public enum Studio {
     public var createdAt: Double?
     public var updatedAt: Double?
 
-    public init(id: String? = nil, name: String? = nil, avatar: String? = nil, state: BotGetOutputBotState? = nil, threadId: String? = nil, memoryPageId: String? = nil, shape: String? = nil, color: String? = nil, role: String? = nil, primary: Bool? = nil, kind: BotGetOutputBotKind? = nil, providerId: String? = nil, model: String? = nil, modelName: String? = nil, appearance: BotGetOutputBotAppearance? = nil, presence: BotGetOutputBotPresence? = nil, defaultModel: BotGetOutputBotDefaultModel? = nil, inBb: Bool? = nil, mainProblem: String? = nil, mainNeedsModel: Bool? = nil, archivedAt: Double? = nil, createdAt: Double? = nil, updatedAt: Double? = nil) {
+    public init(id: String? = nil, name: String? = nil, avatar: String? = nil, state: BotGetOutputBotState? = nil, threadId: String? = nil, memoryPageId: String? = nil, shape: String? = nil, color: String? = nil, role: String? = nil, primary: Bool? = nil, kind: BotGetOutputBotKind? = nil, providerId: String? = nil, model: String? = nil, modelName: String? = nil, appearance: BotGetOutputBotAppearance? = nil, presence: BotGetOutputBotPresence? = nil, defaultModel: BotGetOutputBotDefaultModel? = nil, workerMode: BotGetOutputBotWorkerMode? = nil, workerModel: BotGetOutputBotWorkerModel? = nil, inBb: Bool? = nil, mainProblem: String? = nil, mainNeedsModel: Bool? = nil, archivedAt: Double? = nil, createdAt: Double? = nil, updatedAt: Double? = nil) {
       self.id = id
       self.name = name
       self.avatar = avatar
@@ -541,6 +626,8 @@ public enum Studio {
       self.appearance = appearance
       self.presence = presence
       self.defaultModel = defaultModel
+      self.workerMode = workerMode
+      self.workerModel = workerModel
       self.inBb = inBb
       self.mainProblem = mainProblem
       self.mainNeedsModel = mainNeedsModel
@@ -771,6 +858,89 @@ public enum Studio {
     }
   }
 
+  public enum BotSetAppearanceOutputBotWorkerMode: Sendable, Hashable, Codable {
+    case inherit
+    case orchestrator
+    case custom
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+      let value = try decoder.singleValueContainer().decode(String.self)
+      switch value {
+      case "inherit": self = .inherit
+      case "orchestrator": self = .orchestrator
+      case "custom": self = .custom
+      default: self = .unknown(value)
+      }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+      var container = encoder.singleValueContainer()
+      switch self {
+      case .inherit: try container.encode("inherit")
+      case .orchestrator: try container.encode("orchestrator")
+      case .custom: try container.encode("custom")
+      case .unknown(let value): try container.encode(value)
+      }
+    }
+  }
+
+  public enum BotSetAppearanceOutputBotWorkerModelReasoningLevel: Sendable, Hashable, Codable {
+    case none
+    case low
+    case medium
+    case high
+    case xhigh
+    case max
+    case ultra
+    case ultracode
+    case unknown(String)
+
+    public init(from decoder: Decoder) throws {
+      let value = try decoder.singleValueContainer().decode(String.self)
+      switch value {
+      case "none": self = .none
+      case "low": self = .low
+      case "medium": self = .medium
+      case "high": self = .high
+      case "xhigh": self = .xhigh
+      case "max": self = .max
+      case "ultra": self = .ultra
+      case "ultracode": self = .ultracode
+      default: self = .unknown(value)
+      }
+    }
+
+    public func encode(to encoder: Encoder) throws {
+      var container = encoder.singleValueContainer()
+      switch self {
+      case .none: try container.encode("none")
+      case .low: try container.encode("low")
+      case .medium: try container.encode("medium")
+      case .high: try container.encode("high")
+      case .xhigh: try container.encode("xhigh")
+      case .max: try container.encode("max")
+      case .ultra: try container.encode("ultra")
+      case .ultracode: try container.encode("ultracode")
+      case .unknown(let value): try container.encode(value)
+      }
+    }
+  }
+
+  public struct BotSetAppearanceOutputBotWorkerModel: Sendable, Hashable, Codable {
+    public var providerId: String?
+    public var model: String?
+    public var reasoningLevel: BotSetAppearanceOutputBotWorkerModelReasoningLevel?
+    public var modelName: String?
+
+    public init(providerId: String? = nil, model: String? = nil, reasoningLevel: BotSetAppearanceOutputBotWorkerModelReasoningLevel? = nil, modelName: String? = nil) {
+      self.providerId = providerId
+      self.model = model
+      self.reasoningLevel = reasoningLevel
+      self.modelName = modelName
+    }
+  }
+
   public struct BotSetAppearanceOutputBot: Sendable, Hashable, Codable {
     public var id: String?
     public var name: String?
@@ -789,6 +959,8 @@ public enum Studio {
     public var appearance: BotSetAppearanceOutputBotAppearance?
     public var presence: BotSetAppearanceOutputBotPresence?
     public var defaultModel: BotSetAppearanceOutputBotDefaultModel?
+    public var workerMode: BotSetAppearanceOutputBotWorkerMode?
+    public var workerModel: BotSetAppearanceOutputBotWorkerModel?
     public var inBb: Bool?
     public var mainProblem: String?
     public var mainNeedsModel: Bool?
@@ -796,7 +968,7 @@ public enum Studio {
     public var createdAt: Double?
     public var updatedAt: Double?
 
-    public init(id: String? = nil, name: String? = nil, avatar: String? = nil, state: BotSetAppearanceOutputBotState? = nil, threadId: String? = nil, memoryPageId: String? = nil, shape: String? = nil, color: String? = nil, role: String? = nil, primary: Bool? = nil, kind: BotSetAppearanceOutputBotKind? = nil, providerId: String? = nil, model: String? = nil, modelName: String? = nil, appearance: BotSetAppearanceOutputBotAppearance? = nil, presence: BotSetAppearanceOutputBotPresence? = nil, defaultModel: BotSetAppearanceOutputBotDefaultModel? = nil, inBb: Bool? = nil, mainProblem: String? = nil, mainNeedsModel: Bool? = nil, archivedAt: Double? = nil, createdAt: Double? = nil, updatedAt: Double? = nil) {
+    public init(id: String? = nil, name: String? = nil, avatar: String? = nil, state: BotSetAppearanceOutputBotState? = nil, threadId: String? = nil, memoryPageId: String? = nil, shape: String? = nil, color: String? = nil, role: String? = nil, primary: Bool? = nil, kind: BotSetAppearanceOutputBotKind? = nil, providerId: String? = nil, model: String? = nil, modelName: String? = nil, appearance: BotSetAppearanceOutputBotAppearance? = nil, presence: BotSetAppearanceOutputBotPresence? = nil, defaultModel: BotSetAppearanceOutputBotDefaultModel? = nil, workerMode: BotSetAppearanceOutputBotWorkerMode? = nil, workerModel: BotSetAppearanceOutputBotWorkerModel? = nil, inBb: Bool? = nil, mainProblem: String? = nil, mainNeedsModel: Bool? = nil, archivedAt: Double? = nil, createdAt: Double? = nil, updatedAt: Double? = nil) {
       self.id = id
       self.name = name
       self.avatar = avatar
@@ -814,6 +986,8 @@ public enum Studio {
       self.appearance = appearance
       self.presence = presence
       self.defaultModel = defaultModel
+      self.workerMode = workerMode
+      self.workerModel = workerModel
       self.inBb = inBb
       self.mainProblem = mainProblem
       self.mainNeedsModel = mainNeedsModel

@@ -299,6 +299,13 @@ export function registerStudioRpc({
     theme_gpu_claim: ({ requestId }) => ({ go: themeGpu.claim(requestId) }),
     theme_gpu_reply: ({ requestId, results }) => ({ ok: themeGpu.reply(requestId, results) }),
     bot_set_default_model: ({ botId, providerId, model, reasoning }) => bots.setDefaultModel({ botId, providerId, model, ...(reasoning ? { reasoning } : {}) }),
+    bot_set_worker_model: ({ botId, mode, providerId, model, reasoning }) => bots.setWorkerModel({
+      botId,
+      mode,
+      ...(providerId ? { providerId } : {}),
+      ...(model ? { model } : {}),
+      ...(reasoning ? { reasoning } : {}),
+    }),
     thread_model: async ({ threadId }) => ({ model: await bots.threadModel(threadId) }),
     thread_footer: async ({ threadId }) => ({ footer: await threadFooter(threadId) }),
     // Every automation of one Bot as one table (src/automation-table.ts): Studio's rows with the bb automations behind them, and bb's own attributed to a Bot.

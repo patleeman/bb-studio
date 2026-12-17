@@ -161,9 +161,9 @@ final class TalkRecorder: ObservableObject {
             let sessionId = Self.clientId()
             let captureSession = try outbox.beginCapture(recordingId: recording.id, sessionId: sessionId, serverURL: client.baseURL)
             self.captureSession = captureSession
-            let handoff = TalkHandoff { [outbox, client] segment in
-                try outbox.add(segment, recordingId: recording.id, sessionId: sessionId, serverURL: client.baseURL)
-            }
+            let handoff = TalkHandoff(enqueueAsync: { [outbox, client] segment in
+                try await outbox.addAsync(segment, recordingId: recording.id, sessionId: sessionId, serverURL: client.baseURL)
+            })
             self.handoff = handoff
             stoppedSegments = nil
             try await capture.start(journal: outbox.captureJournal, session: captureSession,
@@ -177,7 +177,7 @@ final class TalkRecorder: ObservableObject {
                 onSegment: { [weak self] segment in
                     Task { @MainActor in
                         guard let self, self.handoff === handoff else { return }
-                        handoff.receive(segment)
+                        await handoff.receiveAsync(segment)
                         if handoff.failedCount > 0 {
                             // Stop producing more audio when storage fails, but
                             // retain every failed source file for Retry saving.
@@ -337,7 +337,7 @@ final class TalkRecorder: ObservableObject {
 
     private func saveHandoff(_ segments: Int) async -> Bool {
         guard let handoff else { return false }
-        handoff.retry()
+        await handoff.retryAsync()
         do {
             try await handoff.waitUntilDurable(segments)
             needsRecovery = false
@@ -354,16 +354,27 @@ final class TalkRecorder: ObservableObject {
     private func watchInput() {
         watchTask?.cancel()
         watchTask = Task { [weak self] in
+            var silentRestartAttempts = 0
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(1))
                 guard !Task.isCancelled, let self, self.phase == .recording, let startedAt = self.startedAt else { return }
                 let stats = self.capture.stats()
-                if stats.stalled, Date().timeIntervalSince(startedAt) > 2 {
+                let windowStart = max(startedAt, stats.windowStartedAt)
+                if stats.stalled, Date().timeIntervalSince(windowStart) > 2 {
                     log.error("capture: no audio for 2s, restarting")
                     self.capture.restart()
                 }
-                let silent = Date().timeIntervalSince(startedAt) > 3 && stats.heardNothing
-                self.silentInput = silent ? (self.inputName ?? "the microphone") : nil
+                if !stats.heardNothing {
+                    silentRestartAttempts = 0
+                    self.silentInput = nil
+                } else if Date().timeIntervalSince(windowStart) > 3 {
+                    self.silentInput = self.inputName ?? "the microphone"
+                    if silentRestartAttempts < 2 {
+                        silentRestartAttempts += 1
+                        log.error("capture: digital silence for 3s, restarting (attempt \(silentRestartAttempts, privacy: .public))")
+                        self.capture.restart()
+                    }
+                }
             }
         }
     }
@@ -393,6 +404,7 @@ extension TalkRecorder.Phase {
 struct CaptureStats: Sendable {
     var peakRMS: Float
     var lastAudioAt: Date
+    var windowStartedAt: Date = Date()
 
     /// Digital silence: a quiet room still reads well above this.
     var heardNothing: Bool { peakRMS < 0.0003 }
@@ -476,8 +488,14 @@ final class SegmentCapture: @unchecked Sendable {
     var isCapturing: Bool { capturing }
     private var observers: [NSObjectProtocol] = []
     private var restartTask: Task<Void, Never>?
-    private var peakRMS: Float = 0
-    private var lastAudioAt = Date()
+    private let statsLock = OSAllocatedUnfairLock(initialState: CaptureStats(peakRMS: 0, lastAudioAt: Date(), windowStartedAt: Date()))
+
+    private func resetStats() {
+        let now = Date()
+        statsLock.withLock {
+            $0 = CaptureStats(peakRMS: 0, lastAudioAt: now, windowStartedAt: now)
+        }
+    }
 
     /// Set before `start`; read on the capture queue.
     var policy = SegmentPolicy.talk
@@ -502,10 +520,9 @@ final class SegmentCapture: @unchecked Sendable {
         self.onError = onError
         self.onSegment = onSegment
         self.onLevel = onLevel
+        resetStats()
         try queue.sync {
             index = 0
-            peakRMS = 0
-            lastAudioAt = Date()
             try openSegment()
         }
         engine?.removeTap()
@@ -542,7 +559,7 @@ final class SegmentCapture: @unchecked Sendable {
     }
 
     func stats() -> CaptureStats {
-        queue.sync { CaptureStats(peakRMS: peakRMS, lastAudioAt: lastAudioAt) }
+        statsLock.withLock { $0 }
     }
 
     /// A route change (AirPods, a call, another app's audio) stops the engine
@@ -561,12 +578,13 @@ final class SegmentCapture: @unchecked Sendable {
     @MainActor
     func restart() {
         guard capturing else { return }
+        resetStats()
         restartTask?.cancel()
         restartTask = Task { @MainActor [weak self] in
             guard let self, self.capturing, !Task.isCancelled else { return }
             self.engine?.stop()
             self.engine?.removeTap()
-            self.queue.sync { self.lastAudioAt = Date() }
+            self.resetStats()
             try? self.audioSession.setActive(true, options: [])
             try? VoiceAudioConfig.preferBluetoothInput(self.audioSession)
             do { try await self.startEngineRecovering() } catch {
@@ -621,6 +639,7 @@ final class SegmentCapture: @unchecked Sendable {
         }
         let converter = AVAudioConverter(from: inputFormat, to: format)
         queue.sync { self.converter = converter }
+        resetStats()
         engine.removeTap()
         engine.installTap(bufferSize: 4096, format: nil) { [weak self] buffer, _ in
             guard let self, let copy = Self.copyBuffer(buffer) else { return }
@@ -703,8 +722,11 @@ final class SegmentCapture: @unchecked Sendable {
 
         let dtMs = Double(buffer.frameLength) / format.sampleRate * 1000
         let rms = Self.rms(buffer)
-        peakRMS = max(peakRMS, rms)
-        lastAudioAt = Date()
+        let now = Date()
+        statsLock.withLock {
+            $0.peakRMS = max($0.peakRMS, rms)
+            $0.lastAudioAt = now
+        }
         let quietMs = tracker.push(rms: rms, dtMs: dtMs)
         onLevel?(tracker.level)
 

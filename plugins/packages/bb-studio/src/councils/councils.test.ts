@@ -2,6 +2,7 @@ import Database from "better-sqlite3";
 import { describe, expect, it, vi } from "vitest";
 import { parseMentionTargets, setupCouncils } from "./server";
 import { CouncilStore } from "./store";
+import { renderMarkdownHtml, sanitizeHtml } from "./ui/markdown";
 
 function createFakeBb() {
   let threadSeq = 0;
@@ -147,6 +148,82 @@ describe("parseMentionTargets", () => {
   it("routes @all to everyone", () => {
     expect(parseMentionTargets("@all summarize your take", members)).toEqual(["m1", "m2", "m3"]);
   });
+
+  it("returns empty array when explicitTargets do not match any member (no silent broadcast)", () => {
+    expect(parseMentionTargets("Check this", members, ["Oups"])).toEqual([]);
+    expect(parseMentionTargets("@Opus check this", members, ["NonExistent"])).toEqual([]);
+    expect(parseMentionTargets("Check this", members, ["   "])).toEqual([]);
+    expect(parseMentionTargets("Check this", members, ["all"])).toEqual(["m1", "m2", "m3"]);
+    expect(parseMentionTargets("Check this", members, ["@Astra"])).toEqual(["m1"]);
+  });
+});
+
+describe("renderMarkdownHtml XSS sanitization", () => {
+  it("neutralizes img onerror, javascript/data/vbscript links, iframe, script, and svg payloads", () => {
+    const imgSlashMd = renderMarkdownHtml("<img src=x/onerror=alert(1)>");
+    expect(imgSlashMd).not.toMatch(/<img/iu);
+
+    const imgSlashRaw = sanitizeHtml("<img src=x/onerror=alert(1)>");
+    expect(imgSlashRaw).not.toMatch(/<img|onerror|alert\(/iu);
+
+    const imgQuotedMd = renderMarkdownHtml('<img src="x" onerror="alert(1)">');
+    expect(imgQuotedMd).not.toMatch(/<img|onerror|alert\(/iu);
+
+    const mdJsLink = renderMarkdownHtml("[click](javascript:alert(1))");
+    expect(mdJsLink).not.toMatch(/javascript:/iu);
+    expect(mdJsLink).toContain("click");
+
+    const rawJsLink = renderMarkdownHtml('<a href="javascript:alert(1)" onclick="alert(2)">click</a>');
+    expect(rawJsLink).not.toMatch(/javascript:/iu);
+    expect(rawJsLink).not.toMatch(/onclick/iu);
+    expect(rawJsLink).toContain("<a>click</a>");
+
+    const entityJsLink = renderMarkdownHtml('<a href="&#106;avascript:alert(1)">encoded</a>');
+    expect(entityJsLink).not.toMatch(/href=/iu);
+    expect(entityJsLink).toContain("encoded");
+
+    const dataLink = renderMarkdownHtml('<a href="data:text/html,<script>alert(1)</script>">data</a>');
+    expect(dataLink).not.toMatch(/href=/iu);
+    expect(dataLink).not.toMatch(/<script/iu);
+
+    const vbLink = renderMarkdownHtml('<a href="vbscript:msgbox(1)">vb</a>');
+    expect(vbLink).not.toMatch(/href=/iu);
+
+    const iframePayload = renderMarkdownHtml('<iframe src="https://evil.example">hidden</iframe><p>safe</p>');
+    expect(iframePayload).not.toMatch(/<iframe/iu);
+    expect(iframePayload).not.toContain("hidden");
+    expect(iframePayload).toContain("<p>safe</p>");
+
+    const scriptAndSvg = renderMarkdownHtml(
+      '<script>alert(1)</script><svg onload=alert(1)><circle/></svg><style>body{display:none}</style><p>ok</p>',
+    );
+    expect(scriptAndSvg).not.toMatch(/<script|<svg|<style|onload|alert\(/iu);
+    expect(scriptAndSvg).toContain("<p>ok</p>");
+  });
+
+  it("renders normal markdown and safe links cleanly", () => {
+    const html = renderMarkdownHtml(
+      [
+        "## Summary",
+        "",
+        "- **Bold** and *italic* with `inline`",
+        "- [Docs](https://example.com/docs)",
+        "- [Email](mailto:test@example.com)",
+        "- [Section](#details)",
+        "",
+        "```ts",
+        "const x = 1;",
+        "```",
+      ].join("\n"),
+    );
+    expect(html).toContain("<h2>Summary</h2>");
+    expect(html).toContain("<strong>Bold</strong>");
+    expect(html).toContain("<em>italic</em>");
+    expect(html).toContain('<a href="https://example.com/docs">Docs</a>');
+    expect(html).toContain('<a href="mailto:test@example.com">Email</a>');
+    expect(html).toContain('<a href="#details">Section</a>');
+    expect(html).toContain('<code class="language-ts">');
+  });
 });
 
 describe("setupCouncils RPCs and agent tools", () => {
@@ -194,5 +271,130 @@ describe("setupCouncils RPCs and agent tools", () => {
     // Archive archives backing threads
     await fake.rpcHandlers["councils.archive"]!({ councilId: convened.council.id, archived: true });
     expect(fake.archived).toHaveLength(3);
+  });
+
+  it("removes phantom member when addMember spawn fails", async () => {
+    const db = new Database(":memory:");
+    const fake = createFakeBb();
+    const { store } = setupCouncils({ bb: fake.bb as never, db });
+
+    const convened = (await fake.rpcHandlers["councils.convene"]!({
+      prompt: "Initial question",
+    })) as { council: { id: string; members: Array<{ id: string }> } };
+    expect(store.listMembers(convened.council.id)).toHaveLength(3);
+
+    fake.bb.sdk.threads.spawn.mockRejectedValueOnce(new Error("provider unavailable"));
+    await expect(
+      fake.rpcHandlers["councils.memberAdd"]!({
+        councilId: convened.council.id,
+        member: { name: "Phantom", providerId: "codex", model: "gpt-6.3-astra" },
+      }),
+    ).rejects.toThrow("provider unavailable");
+
+    const membersAfter = store.listMembers(convened.council.id);
+    expect(membersAfter).toHaveLength(3);
+    expect(membersAfter.every((m) => m.thread_id !== null)).toBe(true);
+  });
+
+  it("waits for all sibling spawns and archives every created thread when convene fails", async () => {
+    const db = new Database(":memory:");
+    const fake = createFakeBb();
+    const { store } = setupCouncils({ bb: fake.bb as never, db });
+
+    let callCount = 0;
+    fake.bb.sdk.threads.spawn.mockImplementation(async () => {
+      const idx = ++callCount;
+      if (idx === 1) {
+        return { thread: { id: "thr_fast_ok" } };
+      }
+      if (idx === 2) {
+        throw new Error("spawn failed for member 2");
+      }
+      // Slow sibling that finishes after member 2 rejects
+      await new Promise((resolve) => setTimeout(resolve, 25));
+      return { thread: { id: "thr_slow_ok" } };
+    });
+
+    await expect(
+      fake.rpcHandlers["councils.convene"]!({
+        prompt: "Will cleanup wait for slow sibling?",
+      }),
+    ).rejects.toThrow("spawn failed for member 2");
+
+    expect(store.listCouncils(false)).toHaveLength(0);
+    expect(fake.archived).toContain("thr_fast_ok");
+    expect(fake.archived).toContain("thr_slow_ok");
+  });
+
+  it("marks stale running syntheses as error on startup and allows re-synthesis", async () => {
+    const db = new Database(":memory:");
+    const fake1 = createFakeBb();
+    const { store: store1 } = setupCouncils({ bb: fake1.bb as never, db });
+
+    const convened = (await fake1.rpcHandlers["councils.convene"]!({
+      prompt: "Check restart recovery",
+    })) as { council: { id: string } };
+
+    const stale = store1.createSynthesis({
+      councilId: convened.council.id,
+      roundKey: "round_before_restart",
+      threadId: "thr_synth_old",
+    });
+    expect(stale.status).toBe("running");
+
+    // Simulate server restart by calling setupCouncils on the same DB
+    const fake2 = createFakeBb();
+    for (const [tid, out] of fake1.outputs.entries()) {
+      fake2.outputs.set(tid, out);
+    }
+    const { store: store2 } = setupCouncils({ bb: fake2.bb as never, db });
+    const recovered = store2.listSyntheses(convened.council.id);
+    expect(recovered).toHaveLength(1);
+    expect(recovered[0]?.status).toBe("error");
+    expect(recovered[0]?.content).toBe("Interrupted by server restart");
+
+    // Manual/auto synthesis can now run again
+    const detail = (await fake2.rpcHandlers["councils.synthesize"]!({
+      councilId: convened.council.id,
+      force: true,
+    })) as { council: { syntheses: Array<{ status: string }> } };
+    expect(detail.council.syntheses.length).toBeGreaterThanOrEqual(2);
+    expect(detail.council.syntheses.at(-1)?.status).toBe("running");
+  });
+
+  it("rejects message when explicit targets have a typo instead of broadcasting", async () => {
+    const db = new Database(":memory:");
+    const fake = createFakeBb();
+    setupCouncils({ bb: fake.bb as never, db });
+
+    const convened = (await fake.rpcHandlers["councils.convene"]!({
+      prompt: "Target test",
+    })) as { council: { id: string } };
+
+    await expect(
+      fake.rpcHandlers["councils.message"]!({
+        councilId: convened.council.id,
+        text: "Follow up",
+        targets: ["Oups"],
+      }),
+    ).rejects.toThrow("No council members matched the target.");
+    expect(fake.sent).toHaveLength(0);
+  });
+
+  it("handles all presets deleted without undefined error", async () => {
+    const db = new Database(":memory:");
+    const fake = createFakeBb();
+    const { store } = setupCouncils({ bb: fake.bb as never, db });
+
+    for (const preset of store.listPresets()) {
+      store.deletePreset(preset.id);
+    }
+    expect(store.defaultPreset()).toBeUndefined();
+
+    await expect(
+      fake.rpcHandlers["councils.convene"]!({
+        prompt: "No presets left",
+      }),
+    ).rejects.toThrow("No council presets exist; save one first.");
   });
 });

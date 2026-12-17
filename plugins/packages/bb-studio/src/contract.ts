@@ -166,6 +166,10 @@ const bot = z.object({
    * it switches no existing thread: each conversation keeps its own model.
    */
   defaultModel: threadModel.nullable().optional(),
+  /** Per-Bot worker model mode: inherit Studio default, opt out to orchestrator, or pick a custom worker model. */
+  workerMode: z.enum(["inherit", "orchestrator", "custom"]).optional(),
+  /** Custom worker model when workerMode is "custom"; null otherwise. */
+  workerModel: threadModel.nullable().optional(),
   /** On a BB Studio copy: imported from bb and not running here (the import stops every Bot so nothing runs twice). Shown "Paused · in bb". */
   inBb: z.boolean().optional(),
   /** Its Main is gone and a new one couldn't start: why, in plain words (the sidebar header's line). */
@@ -542,6 +546,21 @@ export const rpcContract = defineRpcContract({
    * external provider only for an external Bot).
    */
   bot_set_default_model: { input: z.object({ botId: z.string().min(1).max(200), providerId: z.string().min(1).max(100), model: z.string().min(1).max(200), reasoning: reasoningLevel.optional() }), output: botView },
+  /**
+   * Sets a Bot's worker model override: "inherit" (use Studio's Worker model),
+   * "orchestrator" (always use the orchestrator's model), or "custom" (a
+   * specific provider/model for worker_spawn subtasks).
+   */
+  bot_set_worker_model: {
+    input: z.object({
+      botId: z.string().min(1).max(200),
+      mode: z.enum(["inherit", "orchestrator", "custom"]),
+      providerId: z.string().min(1).max(100).optional(),
+      model: z.string().min(1).max(200).optional(),
+      reasoning: reasoningLevel.optional(),
+    }),
+    output: botView,
+  },
   /** What a thread runs on now (its own model, read off BB), with the display name; null when BB doesn't say. */
   thread_model: { input: z.object({ threadId: z.string().min(1).max(200) }), output: z.object({ model: threadModel.nullable() }) },
   /** What BB's composer shows for a thread, read off BB (src/thread-footer.ts): its project, machine, checkout, model and permission mode; each null when BB doesn't say. For a thread whose composer Studio replaces. */

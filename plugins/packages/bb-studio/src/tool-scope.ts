@@ -89,9 +89,9 @@ const NEVER: Record<ScopeKind, readonly string[] | "all"> = {
   main: [],
   conversation: [],
   lead: [...BOT_OWN, ...LOOKS],
-  worker: [...CONVERSATION, ...BOT, ...BOT_OWN, ...AREA, ...CODE, ...WORKBENCH, ...ITEM_TABS, ...ITEM_CHANGES, ...LOOKS],
+  worker: [...CONVERSATION, ...BOT, ...BOT_OWN, ...AREA, ...CODE, ...WORKBENCH, ...ITEM_TABS, ...ITEM_CHANGES, ...LOOKS, "worker_spawn"],
   // A runner's job is free text: it reaches pages, designs, apps, recordings and memory on demand, never the user's screen or the Bot's own tools.
-  runner: [...CONVERSATION, ...BOT, ...BOT_OWN, ...CODE, ...WORKBENCH, ...ITEM_TABS, ...ITEM_CHANGES, ...LOOKS],
+  runner: [...CONVERSATION, ...BOT, ...BOT_OWN, ...CODE, ...WORKBENCH, ...ITEM_TABS, ...ITEM_CHANGES, ...LOOKS, "worker_spawn"],
   classifier: "all",
   // An ask gets only ASK_READS (ONLY above).
   ask: [],

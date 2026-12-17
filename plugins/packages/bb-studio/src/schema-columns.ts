@@ -12,7 +12,17 @@ import type Database from "better-sqlite3";
 export const ENSURED_COLUMNS: Readonly<Record<string, readonly (readonly [string, string])[]>> = {
   // The model a Bot's Main last ran on (src/bot.ts), saved whenever Studio reads it, so a new
   // Main can start on it after the old one is deleted and can't be read any more.
-  bots: [["main_provider_id", "TEXT"], ["main_model", "TEXT"], ["main_reasoning", "TEXT"]],
+  // Worker model override columns let each Bot inherit Studio's worker model, opt out to its
+  // orchestrator model, or pin a custom worker model.
+  bots: [
+    ["main_provider_id", "TEXT"],
+    ["main_model", "TEXT"],
+    ["main_reasoning", "TEXT"],
+    ["worker_provider_id", "TEXT"],
+    ["worker_model", "TEXT"],
+    ["worker_reasoning", "TEXT"],
+    ["worker_mode", "TEXT"],
+  ],
 };
 
 /**

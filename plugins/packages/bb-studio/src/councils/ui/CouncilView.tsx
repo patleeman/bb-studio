@@ -26,7 +26,6 @@ import {
   Users,
   X,
 } from "lucide-react";
-import { marked } from "marked";
 import { toast } from "sonner";
 import { openAppPath, Tooltip } from "../../kit/app/index";
 import { errorMessage } from "../../kit/format";
@@ -41,8 +40,11 @@ import type {
   CouncilSynthesis,
 } from "../contract";
 import { NewCouncilMembersBar } from "./CouncilMembersBar";
+import { cleanAssistantMarkdown, renderMarkdownHtml } from "./markdown";
 
-marked.setOptions({ breaks: true, gfm: true });
+export { renderMarkdownHtml };
+
+const STALE_SYNTHESIS_MS = 2 * 60 * 1000;
 
 const MEMBER_DOT_COLORS = [
   "bg-emerald-400",
@@ -57,18 +59,6 @@ const MEMBER_DOT_COLORS = [
 
 function memberDotClass(index: number): string {
   return MEMBER_DOT_COLORS[index % MEMBER_DOT_COLORS.length]!;
-}
-
-function cleanAssistantMarkdown(text: string): string {
-  // Strip raw `::next{...}` directive lines that agents sometimes append.
-  return text.replace(/^\s*::next\{[^\n]*\}\s*$/gmu, "").trim();
-}
-
-function renderMarkdownHtml(text: string): string {
-  const raw = marked.parse(cleanAssistantMarkdown(text), { async: false });
-  return String(raw)
-    .replace(/<script[\s\S]*?<\/script>/giu, "")
-    .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/giu, "");
 }
 
 function stripCouncilWrapper(text: string): string {
@@ -297,7 +287,12 @@ function SynthesisCard({
 }) {
   if (!synthesis && !canSynthesize) return null;
 
+  const isStaleRunning =
+    !synthesizing &&
+    synthesis?.status === "running" &&
+    Date.now() - synthesis.updatedAt > STALE_SYNTHESIS_MS;
   const isRunning = synthesizing || synthesis?.status === "running";
+  const buttonDisabled = isRunning && !isStaleRunning;
 
   return (
     <div className="my-4 rounded-xl border border-border/80 bg-card/70 p-4 shadow-sm backdrop-blur-md">
@@ -308,12 +303,18 @@ function SynthesisCard({
         </div>
         <button
           type="button"
-          disabled={isRunning}
+          disabled={buttonDisabled}
           onClick={onSynthesize}
           className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] text-muted-foreground hover:bg-state-hover hover:text-foreground disabled:opacity-40"
         >
-          <RefreshCw className={`size-3 ${isRunning ? "animate-spin" : ""}`} />
-          <span>{synthesis ? "Refresh" : "Synthesize"}</span>
+          <RefreshCw className={`size-3 ${isRunning && !isStaleRunning ? "animate-spin" : ""}`} />
+          <span>
+            {synthesis?.status === "error" || isStaleRunning
+              ? "Retry"
+              : synthesis
+                ? "Refresh"
+                : "Synthesize"}
+          </span>
         </button>
       </div>
       {isRunning ? (
@@ -538,24 +539,44 @@ function HeaderMembersPopover({
 }) {
   const call = useCall();
   const [newName, setNewName] = useState("");
-  const [newProvider, setNewProvider] = useState(providers[0]?.id ?? "antigravity");
+  const [newProvider, setNewProvider] = useState(providers[0]?.id ?? "");
   const [newModel, setNewModel] = useState(providers[0]?.models[0] ?? "");
   const [newInstructions, setNewInstructions] = useState("");
   const [adding, setAdding] = useState(false);
 
-  const activeModels = providers.find((p) => p.id === newProvider)?.models ?? [];
+  const hadProvidersRef = useRef(providers.length > 0);
+  useEffect(() => {
+    if (providers.length === 0) {
+      hadProvidersRef.current = false;
+      return;
+    }
+    const current = providers.find((p) => p.id === newProvider);
+    if (!hadProvidersRef.current || !current) {
+      hadProvidersRef.current = true;
+      const fallback = current ?? providers[0]!;
+      setNewProvider(fallback.id);
+      setNewModel(fallback.models[0] ?? "");
+    }
+  }, [providers, newProvider]);
+
+  const resolvedProvider = providers.find((p) => p.id === newProvider) ?? providers[0];
+  const activeModels = resolvedProvider?.models ?? [];
 
   const handleAdd = async () => {
     const name = newName.trim();
     if (!name || adding) return;
     setAdding(true);
     try {
+      const matched = providers.find((p) => p.id === newProvider) ?? providers[0];
+      const providerId = matched?.id ?? (newProvider || "antigravity");
+      const modelValue =
+        matched && matched.id !== newProvider ? (matched.models[0] ?? "") : newModel;
       await call("councils.memberAdd", {
         councilId,
         member: {
           name,
-          providerId: newProvider,
-          model: newModel.trim() || null,
+          providerId,
+          model: modelValue.trim() || null,
           instructions: newInstructions.trim() || null,
         },
       });
@@ -633,7 +654,7 @@ function HeaderMembersPopover({
             />
             <div className="flex gap-1.5">
               <select
-                value={newProvider}
+                value={resolvedProvider?.id ?? newProvider}
                 onChange={(e) => {
                   const p = providers.find((item) => item.id === e.target.value);
                   setNewProvider(e.target.value);

@@ -5,6 +5,8 @@ import { AREA_TOOLS } from "../areas/register";
 import { ARTIFACT_TOOLS } from "../artifacts/server";
 import type { Bots } from "../bot/bot";
 import { BOT_TELL_TOOLS } from "../bot/tell-tools";
+import { WORKER_SPAWN_TOOLS } from "../bot/worker-spawn";
+import type { StudioSettingValues } from "../settings/schema";
 import { COUNCIL_TOOLS } from "../councils/server";
 import { DATASET_REVIEW_TOOLS } from "../dataset-review/shared";
 import type { SideThreads } from "../bot/side-threads";
@@ -155,6 +157,7 @@ export interface AgentConfigDeps {
   getBots: () => Bots;
   getRunners: () => Runners;
   getMemoryService: () => MemoryService;
+  getSettingValues?: () => Pick<StudioSettingValues, "workerProviderId" | "workerModel" | "workerReasoning">;
 }
 
 /**
@@ -181,6 +184,7 @@ export async function setupAgentConfig({
   getBots,
   getRunners,
   getMemoryService,
+  getSettingValues,
 }: AgentConfigDeps) {
   for (const tool of appTools({ ...familyDeps, index: itemIndex })) bb.agents.registerTool(tool as never);
   // Tool scope (src/tool-scope.ts): each thread kind loads its own tools; the
@@ -245,7 +249,7 @@ export async function setupAgentConfig({
   const conversationTools = (off: ReadonlySet<string>): string[] => {
     const kindTools = BUILTIN_KINDS.filter((each) => !off.has(each.kind)).flatMap((each) => [...(KIND_TOOLS[each.kind] ?? [])]);
     const apps = ITEM_TYPES.some((each) => each.family === "app" && !off.has(each.kind)) ? APP_TOOLS : [];
-    return [...kindTools, ...apps, ...CODE_TOOLS, ...WORKBENCH_TOOLS, ...BOT_TOOLS, ...BOT_TELL_TOOLS, ...COUNCIL_TOOLS, ...DATASET_REVIEW_TOOLS, ...AREA_TOOLS, ...FLUID_THREAD_TOOLS, ...MESSAGE_REACTION_TOOLS, ...IMAGE_GEN_TOOLS, ...BOT_OWN_TOOLS, ...CONVERSATION_TOOLS, ...THEME_TOOLS, ...PRESENCE_TOOLS];
+    return [...kindTools, ...apps, ...CODE_TOOLS, ...WORKBENCH_TOOLS, ...BOT_TOOLS, ...BOT_TELL_TOOLS, ...WORKER_SPAWN_TOOLS, ...COUNCIL_TOOLS, ...DATASET_REVIEW_TOOLS, ...AREA_TOOLS, ...FLUID_THREAD_TOOLS, ...MESSAGE_REACTION_TOOLS, ...IMAGE_GEN_TOOLS, ...BOT_OWN_TOOLS, ...CONVERSATION_TOOLS, ...THEME_TOOLS, ...PRESENCE_TOOLS];
   };
   const configureStudio = (context: Parameters<Parameters<typeof bb.agents.configure>[0]>[0]) => {
     if (Date.now() - getRoutesCheckedAt() > 30_000) void refreshRoutes();
@@ -287,7 +291,7 @@ export async function setupAgentConfig({
     // A runner is told its job and how to report; it reports with runner_report only.
     const runner = bot ? null : runners.forThread(context.thread.id, context.pluginMetadata);
     const which = bot ? conversationNote(context.thread.id) : "";
-    const full = [...tools, ...BOT_TOOLS, ...BOT_TELL_TOOLS, ...COUNCIL_TOOLS, ...DATASET_REVIEW_TOOLS, ...AREA_TOOLS, ...FLUID_THREAD_TOOLS, ...MESSAGE_REACTION_TOOLS, ...IMAGE_GEN_TOOLS, ...(bot ? [...BOT_OWN_TOOLS, ...CONVERSATION_TOOLS, ...THEME_TOOLS, ...PRESENCE_TOOLS] : []), ...(own ? MAIN_TOOLS : []), ...(runner ? RUNNER_TOOLS : [])];
+    const full = [...tools, ...BOT_TOOLS, ...BOT_TELL_TOOLS, ...WORKER_SPAWN_TOOLS, ...COUNCIL_TOOLS, ...DATASET_REVIEW_TOOLS, ...AREA_TOOLS, ...FLUID_THREAD_TOOLS, ...MESSAGE_REACTION_TOOLS, ...IMAGE_GEN_TOOLS, ...(bot ? [...BOT_OWN_TOOLS, ...CONVERSATION_TOOLS, ...THEME_TOOLS, ...PRESENCE_TOOLS] : []), ...(own ? MAIN_TOOLS : []), ...(runner ? RUNNER_TOOLS : [])];
     const kind: ScopeKind = own ? "main" : runner ? "runner" : bot ? "conversation" : isLead(context.thread.id) ? "lead" : conversation?.kind === "worker" ? "worker" : "conversation";
     const lean = leanFor(leanModes.current, context.provider.id, context.provider.model);
     if (context.provider.id === CHATGPT_DOT_PROVIDER_ID) {
@@ -302,10 +306,11 @@ export async function setupAgentConfig({
     }
     // Short pointers for Pages, mini apps and the Next row; their long guidance is in the studio skill (src/agent-instructions.ts).
     // bot_needs_you is Main's and a conversation's; a lean session lists no Studio skill, so no pointer sends it to one.
+    const workerSpawn = kind !== "worker" && kind !== "runner" && !!getSettingValues && !!bots.resolveWorkerModel(bot?.id, getSettingValues());
     const instructions = studioInstructions({
       bot: bot ? bots.instructions(bot, { skillsSlot: true }) : "", conversation: which, runner: runner ? runners.instructions(runner) : "",
       pages: !off.has("page"), minis: false, appCards: getAppCards(), endOfReply: explore.endOfReply(), routing: routingInstructions(getKindRoutes(), kindSettings.current),
-      needsYou: kind === "main" || kind === "conversation", reactions: kind === "main" || kind === "conversation", skills: !lean,
+      needsYou: kind === "main" || kind === "conversation", reactions: kind === "main" || kind === "conversation", skills: !lean, workerSpawn,
     });
     // `extra`: tools a wrapper adds to this session's scope (none today; src/memory/service.ts adds instructions only).
     const build = (extra: readonly string[]) => {

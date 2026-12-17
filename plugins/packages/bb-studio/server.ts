@@ -36,6 +36,7 @@ import { createViewHelpers } from "./src/server/view-helpers";
 import { setupMessageReactions } from "./src/reactions/badges-server";
 import { registerImageGenTool } from "./src/image-gen";
 import { registerBotTellTools } from "./src/bot/tell-tools";
+import { registerWorkerSpawnTool } from "./src/bot/worker-spawn";
 import { setupDatasetReview } from "./src/dataset-review/server";
 import { setupCouncils } from "./src/councils/server";
 import { registerWindowRelay } from "./src/windows/server";
@@ -77,6 +78,7 @@ export default async function plugin(bb: BbPluginApi) {
     getBots: () => botsCore.bots,
     getRunners: () => runnersWiring.runners,
     getMemoryService: () => botCare.memoryService,
+    getSettingValues: () => builtins.getSettingValues() as Pick<import("./src/settings/schema").StudioSettingValues, "workerProviderId" | "workerModel" | "workerReasoning">,
   });
 
   // 3. Hub wiring (tags, stars, tabs, search index, thread links) -------------
@@ -130,7 +132,7 @@ export default async function plugin(bb: BbPluginApi) {
     bb, db, bots: botsCore.bots, projectLeads: botsCore.projectLeads,
     runners: runnersWiring.runners, automations: runnersWiring.automations, ownedThreads: runnersWiring.ownedThreads,
     scheduler, triggers, hostEvents: hubWiring.hostEvents, tagsChanged: hubWiring.tagsChanged, isDisposed,
-    getSettingValues: builtins.getSettingValues,
+    getSettingValues: () => builtins.getSettingValues() as Pick<import("./src/settings/schema").StudioSettingValues, "workerProviderId" | "workerModel" | "workerReasoning">,
     getBotThreads: () => botThreadsWiring.botThreads,
     getMoveHandoffs: () => botThreadsWiring.moveHandoffs,
   });
@@ -280,7 +282,7 @@ export default async function plugin(bb: BbPluginApi) {
   }));
   registerImageGenTool(bb, {
     artifacts: builtins.artifacts,
-    getSettings: builtins.getSettingValues,
+    getSettings: () => builtins.getSettingValues() as import("./src/bot/worker-spawn").WorkerSpawnSettings,
   });
   registerBotTellTools({
     bb,
@@ -289,6 +291,12 @@ export default async function plugin(bb: BbPluginApi) {
   });
   datasetReview.registerTool();
   setupCouncils({ bb, db });
+  registerWorkerSpawnTool({
+    bb,
+    bots: botsCore.bots,
+    getSettings: () => builtins.getSettingValues() as import("./src/bot/worker-spawn").WorkerSpawnSettings,
+    callerBotId: selfBot,
+  });
 
   agentConfig.registerMergedTools();
 

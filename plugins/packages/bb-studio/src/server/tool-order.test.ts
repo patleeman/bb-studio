@@ -89,6 +89,7 @@ const EXPECTED_TOOL_ORDER = [
   "council_message",
   "council_cross_check",
   "council_read",
+  "worker_spawn",
   "schedule",
   "talk",
   "bot_skill",

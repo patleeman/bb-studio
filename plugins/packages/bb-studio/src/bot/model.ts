@@ -148,7 +148,7 @@ export function skillMarkdown(skill: { name: string; description: string; body: 
   return `---\nname: ${skill.name}\ndescription: ${JSON.stringify(skill.description)}\n---\n\n${skill.body.trim()}\n`;
 }
 
-export type BotRow = { id: string; name: string; avatar: string; state: BotState; thread_id: string | null; heartbeat_was_on: number; memory_page_id: string | null; shape: string | null; color: string | null; role: string | null; router_role?: string | null; provider_id?: string | null; appearance_json?: string | null; presence_json?: string | null; default_provider_id?: string | null; default_model?: string | null; default_reasoning?: string | null; main_provider_id?: string | null; main_model?: string | null; main_reasoning?: string | null; sort_order?: number | null; archived_at?: number | null; created_at: number; updated_at: number };
+export type BotRow = { id: string; name: string; avatar: string; state: BotState; thread_id: string | null; heartbeat_was_on: number; memory_page_id: string | null; shape: string | null; color: string | null; role: string | null; router_role?: string | null; provider_id?: string | null; appearance_json?: string | null; presence_json?: string | null; default_provider_id?: string | null; default_model?: string | null; default_reasoning?: string | null; main_provider_id?: string | null; main_model?: string | null; main_reasoning?: string | null; worker_provider_id?: string | null; worker_model?: string | null; worker_reasoning?: string | null; worker_mode?: string | null; sort_order?: number | null; archived_at?: number | null; created_at: number; updated_at: number };
 
 export type PermissionMode = "accept-edits" | "auto" | "full";
 export type ReasoningLevel = "none" | "low" | "medium" | "high" | "xhigh" | "max" | "ultra" | "ultracode";
@@ -158,6 +158,15 @@ export const asReasoning = (value: string | null | undefined): ReasoningLevel | 
 export type DefaultModel = { providerId: string; model: string; reasoning: ReasoningLevel | null };
 export const storedDefault = (row: BotRow): DefaultModel | null =>
   row.default_provider_id && row.default_model ? { providerId: row.default_provider_id, model: row.default_model, reasoning: asReasoning(row.default_reasoning) } : null;
+/** Per-Bot worker model override mode: inherit Studio default, opt out to orchestrator, or pick a custom model. */
+export const WORKER_MODEL_MODES = ["inherit", "orchestrator", "custom"] as const;
+export type WorkerModelMode = (typeof WORKER_MODEL_MODES)[number];
+export const asWorkerMode = (value: string | null | undefined): WorkerModelMode =>
+  (WORKER_MODEL_MODES as readonly (string | null | undefined)[]).includes(value) ? value as WorkerModelMode : "inherit";
+export type WorkerModelChoice = DefaultModel;
+export const storedWorkerMode = (row: Pick<BotRow, "worker_mode">): WorkerModelMode => asWorkerMode(row.worker_mode);
+export const storedWorkerModel = (row: Pick<BotRow, "worker_provider_id" | "worker_model" | "worker_reasoning">): WorkerModelChoice | null =>
+  row.worker_provider_id && row.worker_model ? { providerId: row.worker_provider_id, model: row.worker_model, reasoning: asReasoning(row.worker_reasoning) } : null;
 /** What a thread runs on. */
 export type ThreadExecution = { providerId: string | null; model: string | null; reasoning?: ReasoningLevel | null };
 
@@ -218,6 +227,7 @@ export type ProfileField = SelfEditField | "avatarImage";
 export const USER_ONLY_FIELDS: Readonly<Record<string, string>> = {
   state: "pause, resume or stop a Bot", paused: "pause a Bot", stopped: "stop a Bot", archived: "archive or restore a Bot", archive: "archive a Bot", deleted: "delete a Bot", delete: "delete a Bot",
   model: "switch its model", providerId: "switch its provider", provider: "switch its provider", reasoning: "change its reasoning level",
+  workerModel: "change its worker model", workerProviderId: "change its worker model", workerReasoning: "change its worker model", workerMode: "change its worker model",
   permissionMode: "change its permission mode", permission: "change its permission mode", enabled: "turn its check-ins and automations on or off",
   threadId: "move it to another thread", primary: "change which Bot is primary",
 };

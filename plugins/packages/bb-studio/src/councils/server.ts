@@ -57,10 +57,11 @@ export function parseMentionTargets(
 ): string[] {
   if (explicitTargets && explicitTargets.length > 0) {
     const normalized = explicitTargets.map((t) => t.trim().toLowerCase()).filter(Boolean);
+    if (normalized.length === 0) return [];
     if (normalized.includes("all") || normalized.includes("@all")) {
       return members.map((m) => m.id);
     }
-    const matched = members
+    return members
       .filter((m) => {
         const lowerName = m.name.toLowerCase();
         const compactName = lowerName.replace(/\s+/gu, "");
@@ -70,7 +71,6 @@ export function parseMentionTargets(
         });
       })
       .map((m) => m.id);
-    if (matched.length > 0) return matched;
   }
 
   const mentions = [...text.matchAll(/@([A-Za-z0-9][A-Za-z0-9._-]{0,59})/gu)].map((match) => match[1]!.toLowerCase());
@@ -248,6 +248,7 @@ export interface SetupCouncilsDeps {
 
 export function setupCouncils({ bb, db }: SetupCouncilsDeps): { store: CouncilStore } {
   const store = new CouncilStore(db);
+  store.failStaleRunningSyntheses();
 
   const publishChanged = () => {
     try {
@@ -363,11 +364,16 @@ export function setupCouncils({ bb, db }: SetupCouncilsDeps): { store: CouncilSt
       memberSpecs = input.members;
       resolvedPresetId = input.presetId?.trim() || null;
     } else {
-      const preset = input.presetId?.trim()
-        ? store.findPresetByNameOrId(input.presetId.trim())
+      const requestedPreset = input.presetId?.trim();
+      const preset = requestedPreset
+        ? store.findPresetByNameOrId(requestedPreset)
         : store.defaultPreset();
       if (!preset) {
-        throw new Error(`Council preset "${input.presetId}" not found.`);
+        throw new Error(
+          requestedPreset
+            ? `Council preset "${requestedPreset}" not found.`
+            : "No council presets exist; save one first.",
+        );
       }
       resolvedPresetId = preset.id;
       memberSpecs = preset.members;
@@ -386,27 +392,36 @@ export function setupCouncils({ bb, db }: SetupCouncilsDeps): { store: CouncilSt
       members: memberSpecs,
     });
 
-    try {
-      await Promise.all(
-        members.map((member) =>
-          spawnMemberThread({
-            councilId: council.id,
-            councilTitle: title,
-            projectId,
-            member,
-            promptText: buildInitialPrompt(title, member, input.prompt, members),
-            rawInput: input.input,
-          }),
-        ),
-      );
-    } catch (error) {
+    const results = await Promise.allSettled(
+      members.map((member) =>
+        spawnMemberThread({
+          councilId: council.id,
+          councilTitle: title,
+          projectId,
+          member,
+          promptText: buildInitialPrompt(title, member, input.prompt, members),
+          rawInput: input.input,
+        }),
+      ),
+    );
+    const rejected = results.find((r): r is PromiseRejectedResult => r.status === "rejected");
+    if (rejected) {
       const created = store.deleteCouncil(council.id);
+      const threadIds = new Set<string>();
+      for (const r of results) {
+        if (r.status === "fulfilled" && r.value) {
+          threadIds.add(r.value);
+        }
+      }
+      for (const m of created) {
+        if (m.thread_id) {
+          threadIds.add(m.thread_id);
+        }
+      }
       await Promise.all(
-        created
-          .filter((m) => m.thread_id)
-          .map((m) => bb.sdk.threads.archive({ threadId: m.thread_id! }).catch(() => {})),
+        [...threadIds].map((threadId) => bb.sdk.threads.archive({ threadId }).catch(() => {})),
       );
-      throw error;
+      throw rejected.reason;
     }
 
     store.touchCouncil(council.id);
@@ -548,13 +563,18 @@ export function setupCouncils({ bb, db }: SetupCouncilsDeps): { store: CouncilSt
       allMembers,
     );
 
-    await spawnMemberThread({
-      councilId: council.id,
-      councilTitle: council.title,
-      projectId: council.project_id,
-      member: added,
-      promptText,
-    });
+    try {
+      await spawnMemberThread({
+        councilId: council.id,
+        councilTitle: council.title,
+        projectId: council.project_id,
+        member: added,
+        promptText,
+      });
+    } catch (error) {
+      store.removeMember(council.id, added.id);
+      throw error;
+    }
 
     store.touchCouncil(council.id);
     publishChanged();
@@ -590,6 +610,9 @@ export function setupCouncils({ bb, db }: SetupCouncilsDeps): { store: CouncilSt
     const existing = store.findSynthesisByRoundKey(council.id, roundKey);
     if (!force && existing && existing.status !== "error") {
       return buildDetail(council);
+    }
+    if (force) {
+      store.failRunningSynthesesForCouncil(council.id);
     }
 
     const synthRecord = store.createSynthesis({ councilId: council.id, roundKey, threadId: null });

@@ -28,6 +28,7 @@ import { parsePresence, type Presence } from "../presence/schema";
 import { ModelNames } from "../model-names";
 import { z } from "zod";
 import type { BotActivityView, BotProfileChangeView, BotScheduledView, BotSkillView, BotView, HeartbeatRun } from "../contract";
+import type { StudioSettingValues } from "../settings/schema";
 import { EXTERNAL_PROVIDERS, externalName, externalNote } from "../external-providers";
 
 export { EXTERNAL_AGENTS_PLUGIN_ID, EXTERNAL_PROVIDERS, externalNote } from "../external-providers";
@@ -46,6 +47,8 @@ export {
   SIGN_IN_FOR_MAIN,
   SKILL_NAME,
   USER_ONLY_FIELDS,
+  WORKER_MODEL_MODES,
+  asWorkerMode,
   botControlRefusal,
   botHeartbeat,
   botInstructions,
@@ -65,6 +68,8 @@ export {
   skillMarkdown,
   spawnedBy,
   startedBy,
+  storedWorkerMode,
+  storedWorkerModel,
   type BotDeps,
   type BotMemoryPages,
   type BotState,
@@ -76,6 +81,8 @@ export {
   type ReasoningLevel,
   type SelfEditField,
   type ThreadExecution,
+  type WorkerModelChoice,
+  type WorkerModelMode,
 } from "./model";
 import {
   asReasoning,
@@ -109,6 +116,8 @@ import {
   spawnedBy,
   startedBy,
   storedDefault,
+  storedWorkerMode,
+  storedWorkerModel,
   type ActivityThread,
   type AutomationRow,
   type BotDeps,
@@ -123,6 +132,8 @@ import {
   type ReasoningLevel,
   type Sdk,
   type SelfEditField,
+  type WorkerModelChoice,
+  type WorkerModelMode,
 } from "./model";
 import { BotSkillStore } from "./skills";
 import { addCheckinLine } from "../core-skill";
@@ -196,7 +207,7 @@ export class Bots {
     const primary = this.isPrimary(row);
     const threadId = primary ? this.deps.leads.storedLead(PERSONAL_PROJECT_ID) : row.thread_id;
     const memoryPageId = row.memory_page_id && this.deps.memory?.exists(row.memory_page_id) ? row.memory_page_id : null;
-    return { id: row.id, name: row.name, avatar: row.avatar, state: row.state, threadId, memoryPageId, shape: row.shape ?? null, color: row.color ?? null, role: row.role ?? null, primary, kind: botKind(row.provider_id), providerId: row.provider_id ?? null, model: (threadId ? this.models.get(threadId) : null) ?? null, modelName: this.modelName(row.provider_id, threadId), appearance: parseAppearance(row.appearance_json), presence: parsePresence(row.presence_json, row.id, primary), defaultModel: this.defaultModelView(row), inBb: this.inBb(row), ...this.mainProblem(row.id), archivedAt: row.archived_at ?? null, createdAt: row.created_at, updatedAt: row.updated_at };
+    return { id: row.id, name: row.name, avatar: row.avatar, state: row.state, threadId, memoryPageId, shape: row.shape ?? null, color: row.color ?? null, role: row.role ?? null, primary, kind: botKind(row.provider_id), providerId: row.provider_id ?? null, model: (threadId ? this.models.get(threadId) : null) ?? null, modelName: this.modelName(row.provider_id, threadId), appearance: parseAppearance(row.appearance_json), presence: parsePresence(row.presence_json, row.id, primary), defaultModel: this.defaultModelView(row), workerMode: storedWorkerMode(row), workerModel: this.workerModelView(row), inBb: this.inBb(row), ...this.mainProblem(row.id), archivedAt: row.archived_at ?? null, createdAt: row.created_at, updatedAt: row.updated_at };
   }
 
   /** Imported from bb by a BB Studio copy and not running here: made before the import and not active. */
@@ -335,6 +346,88 @@ export class Bots {
   private defaultModelView(row: BotRow): NonNullable<BotView["bot"]>["defaultModel"] {
     const value = storedDefault(row);
     return value ? { providerId: value.providerId, model: value.model, reasoningLevel: value.reasoning, modelName: this.modelNames.name(value.providerId, value.model) } : null;
+  }
+
+  /** A Bot's custom worker model as stored; null unless set. */
+  workerModel(botId?: string | null): WorkerModelChoice | null {
+    const row = this.row(botId);
+    return row && storedWorkerMode(row) === "custom" ? storedWorkerModel(row) : null;
+  }
+
+  /** A Bot's worker model mode: "inherit", "orchestrator", or "custom". */
+  workerMode(botId?: string | null): WorkerModelMode {
+    const row = this.row(botId);
+    return row ? storedWorkerMode(row) : "inherit";
+  }
+
+  private workerModelView(row: BotRow): NonNullable<BotView["bot"]>["workerModel"] {
+    const value = storedWorkerMode(row) === "custom" ? storedWorkerModel(row) : null;
+    return value ? { providerId: value.providerId, model: value.model, reasoningLevel: value.reasoning, modelName: this.modelNames.name(value.providerId, value.model) } : null;
+  }
+
+  /**
+   * Resolves the effective worker model for a Bot (or non-Bot thread when botId is null):
+   * 1) per-Bot "orchestrator" → null (use orchestrator model)
+   * 2) per-Bot "custom" → Bot's worker model
+   * 3) Studio-wide workerProviderId + workerModel → Studio default
+   * 4) otherwise → null
+   */
+  resolveWorkerModel(
+    botId: string | null | undefined,
+    studioSettings: Pick<StudioSettingValues, "workerProviderId" | "workerModel" | "workerReasoning">,
+  ): WorkerModelChoice | null {
+    if (botId) {
+      const row = this.row(botId);
+      if (row) {
+        const mode = storedWorkerMode(row);
+        if (mode === "orchestrator") return null;
+        if (mode === "custom") return storedWorkerModel(row);
+      }
+    }
+    const providerId = studioSettings.workerProviderId.trim();
+    const model = studioSettings.workerModel.trim();
+    if (providerId && model) {
+      return { providerId, model, reasoning: asReasoning(studioSettings.workerReasoning || null) };
+    }
+    return null;
+  }
+
+  /**
+   * Sets a Bot's worker model override ("inherit", "orchestrator", or "custom").
+   * Custom mode validates the provider and model catalog like setDefaultModel.
+   */
+  async setWorkerModel(input: {
+    botId: string;
+    mode: WorkerModelMode;
+    providerId?: string;
+    model?: string;
+    reasoning?: ReasoningLevel;
+  }): Promise<BotView> {
+    const row = this.need(input.botId);
+    if (input.mode === "inherit" || input.mode === "orchestrator") {
+      this.deps.db.prepare(
+        "UPDATE bots SET worker_mode = ?, worker_provider_id = NULL, worker_model = NULL, worker_reasoning = NULL, updated_at = ? WHERE id = ?",
+      ).run(input.mode, Date.now(), row.id);
+      this.deps.changed();
+      return this.get(row.id);
+    }
+    const providerId = input.providerId?.trim() ?? "";
+    const model = input.model?.trim() ?? "";
+    if (!providerId || !model) throw new Error("Choose a provider and model for the custom worker model.");
+    const provider = await this.provider(providerId);
+    if (!provider) throw new Error(`${providerId} isn't an agent provider BB has right now.`);
+    const external = botKind(providerId) === "external";
+    if (external) throw new Error(`${externalName(providerId)} is an external agent and can't be used as a worker model.`);
+    if (!await this.providerReady(providerId)) throw new Error(`${providerName(providerId)} isn't signed in, so it can't be the worker model. Sign in to it in Settings → Providers, or pick another model.`);
+    const catalog = await this.deps.sdk.providers.models({ providerId }).then((result) => (result.models as readonly { model: string }[]).map((each) => each.model), () => null);
+    if (catalog && catalog.length && !catalog.includes(model)) throw new Error(`${providerName(providerId)} doesn't offer ${model} any more. Pick another model.`);
+    const reasoning = input.reasoning && (!provider.levels.length || provider.levels.includes(input.reasoning)) ? input.reasoning : null;
+    this.deps.db.prepare(
+      "UPDATE bots SET worker_mode = 'custom', worker_provider_id = ?, worker_model = ?, worker_reasoning = ?, updated_at = ? WHERE id = ?",
+    ).run(providerId, model, reasoning, Date.now(), row.id);
+    void this.modelNames.warm(providerId);
+    this.deps.changed();
+    return this.get(row.id);
   }
 
   /**

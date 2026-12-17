@@ -69,6 +69,10 @@ export const STUDIO_SETTINGS = {
   snapshotsPerPage: { group: "threads", type: "number", label: "Page history", description: "Keep this many versions of each page, or 0 for all.", default: 50, min: 0, max: 1000, integer: true },
   exportDeletedThreads: { group: "threads", type: "boolean", label: "Export deleted threads", description: "If the file cannot be written, the thread is not deleted.", default: false },
   exportDeletedThreadsFolder: { group: "threads", type: "string", label: "Export folder", description: "An absolute folder path on this computer, such as /Users/you/bb-thread-exports. One .jsonl file per thread.", default: "", maxLength: 500 },
+  workerProviderId: { group: "threads", type: "string", label: "Worker provider", description: "Provider for worker-tier subtasks spawned with worker_spawn. Empty uses the orchestrator's model.", default: "", maxLength: 100 },
+  workerModel: { group: "threads", type: "string", label: "Worker model", description: "Model for worker-tier subtasks spawned with worker_spawn. Empty uses the orchestrator's model.", default: "", maxLength: 200 },
+  workerReasoning: { group: "threads", type: "string", label: "Worker reasoning", description: "Reasoning level for worker-tier subtasks. Empty uses the provider default.", default: "", maxLength: 40 },
+  workerOfflineFallback: { group: "threads", type: "select", label: "If worker model is offline", description: "What worker_spawn does when the worker model fails or is cooling down.", options: ["frontier", "fail"], optionLabels: { frontier: "Fall back to orchestrator model", fail: "Return an error" }, default: "frontier" },
 
   // Windows (only a BB with plugin windows uses them; src/launcher)
   launcherHotkey: { group: "windows", type: "string", label: "Launcher shortcut", description: "Written like Alt+Space or Control+Shift+L. Empty for none.", default: "Alt+Space", maxLength: 40 },
