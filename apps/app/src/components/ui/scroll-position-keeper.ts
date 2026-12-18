@@ -157,6 +157,7 @@ export class ScrollPositionKeeper {
   private settleTimeout: number | null = null;
   private clampFrame: number | null = null;
   private attachFrame: number | null = null;
+  private remeasureFrame: number | null = null;
   private floorHeight = 0;
   private windowFindOpen = false;
   private readonly lists = new Set<ScrollWindowList>();
@@ -321,6 +322,10 @@ export class ScrollPositionKeeper {
     let observer: ResizeObserver | undefined;
     if (typeof ResizeObserver !== "undefined") {
       observer = new ResizeObserver(() => {
+        if (this.remeasureFrame !== null) {
+          window.cancelAnimationFrame(this.remeasureFrame);
+          this.remeasureFrame = null;
+        }
         this.remeasure();
       });
       observer.observe(scrollElement);
@@ -336,12 +341,16 @@ export class ScrollPositionKeeper {
     if (content !== null && typeof MutationObserver !== "undefined") {
       let contentHeight = content.getBoundingClientRect().height;
       const onContentMutation = () => {
-        const height = content.getBoundingClientRect().height;
-        if (height === contentHeight) {
-          return;
-        }
-        contentHeight = height;
-        this.remeasure();
+        if (this.remeasureFrame !== null) return;
+        this.remeasureFrame = window.requestAnimationFrame(() => {
+          this.remeasureFrame = null;
+          const height = content.getBoundingClientRect().height;
+          if (height === contentHeight) {
+            return;
+          }
+          contentHeight = height;
+          this.remeasure();
+        });
       };
       mutationObserver = new MutationObserver(onContentMutation);
       mutationObserver.observe(content, CONTENT_MUTATIONS);
@@ -384,9 +393,12 @@ export class ScrollPositionKeeper {
         window.cancelAnimationFrame(this.clampFrame);
       if (this.attachFrame !== null)
         window.cancelAnimationFrame(this.attachFrame);
+      if (this.remeasureFrame !== null)
+        window.cancelAnimationFrame(this.remeasureFrame);
       this.settleTimeout = null;
       this.clampFrame = null;
       this.attachFrame = null;
+      this.remeasureFrame = null;
       this.setDeferred(0);
     };
   }
@@ -1043,6 +1055,7 @@ export class ScrollPositionKeeper {
     const floor = this.options.getFloorElement();
     const height = this.naturalFloorHeight();
     if (floor === null || height === null) return;
+    if (Math.abs(height - this.floorHeight) < 1) return;
     this.floorHeight = height;
     floor.style.height = `${height}px`;
     floor.style.marginBottom = `${-height}px`;
