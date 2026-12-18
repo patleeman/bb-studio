@@ -1117,7 +1117,8 @@ export class NotificationHub implements DbNotifier {
     metadata?: ThreadChangeMetadata,
   ): void {
     if (changes.includes("events-appended")) emitPluginThreadEvents(threadId);
-    if (changes.includes("events-appended")) announceThreadFilesChanged(threadId);
+    if (changes.includes("events-appended"))
+      announceThreadFilesChanged(threadId, metadata?.eventTypes);
     if (changes.includes("read-state-changed")) emitPluginThreadRead(threadId);
     const message: ThreadChangedMessage = {
       type: "changed",
@@ -1331,14 +1332,15 @@ export class NotificationHub implements DbNotifier {
     threadId: string,
     message: ThreadChangedMessage,
   ): string | null {
-    const payload = serializeServerMessage(message);
-    if (payload === null) {
-      return null;
-    }
     const detailSockets = this.clientSocketsByKey.get(
       subscriptionKey({ kind: "thread-detail", threadId }),
     );
-    if (detailSockets) {
+    let payload: string | null = null;
+    if (detailSockets && detailSockets.size > 0) {
+      payload = serializeServerMessage(message);
+      if (payload === null) {
+        return null;
+      }
       this.notifyClientsByKeySet(detailSockets, payload);
     }
     this.notifyChangedMessageListeners(message);
@@ -1350,7 +1352,10 @@ export class NotificationHub implements DbNotifier {
     message: ThreadChangedMessage,
   ): void {
     const payload = this.notifyThreadDetailSubscribers(threadId, message);
-    if (payload === null) {
+    const listSockets = this.clientSocketsByKey.get(
+      subscriptionKey({ kind: "thread-list" }),
+    );
+    if (!listSockets || listSockets.size === 0) {
       return;
     }
 
@@ -1370,7 +1375,11 @@ export class NotificationHub implements DbNotifier {
       return;
     }
 
-    this.notifyThreadListOnlySockets(threadId, payload);
+    const listPayload = payload ?? serializeServerMessage(message);
+    if (listPayload === null) {
+      return;
+    }
+    this.notifyThreadListOnlySockets(threadId, listPayload);
     const timeout = setTimeout(() => {
       this.flushPendingThreadListEventsAppended(threadId);
     }, THREAD_LIST_EVENTS_APPENDED_COALESCE_MS);
@@ -1447,6 +1456,10 @@ export class NotificationHub implements DbNotifier {
       for (const socket of specificSockets) {
         sockets.add(socket);
       }
+    }
+    if (sockets.size === 0) {
+      this.notifyChangedMessageListeners(message);
+      return;
     }
 
     const payload = serializeServerMessage(message);

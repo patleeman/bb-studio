@@ -1,5 +1,6 @@
 import { createHash, randomBytes } from "node:crypto";
 import {
+  BbRequestTimeoutError,
   createNodeBbSdk,
   createNodeWebsocketFactory,
   createRequestTimeoutFetch,
@@ -7,6 +8,10 @@ import {
   type BbSdk,
 } from "@bb/sdk";
 import type { ExperimentalPluginRpcCaller } from "@get-bb/plugin-sdk";
+
+export type InProcessFetch = (
+  request: Request,
+) => Response | Promise<Response>;
 
 export const PLUGIN_RPC_CALLER_HEADER = "x-bb-plugin-caller";
 
@@ -55,16 +60,38 @@ export function createPluginRpcCallerRegistry(): PluginRpcCallerRegistry {
 export function createPluginRpcCallerSdk(args: {
   baseUrl: string;
   token: string;
+  inProcessFetch?: InProcessFetch;
 }): BbSdk {
-  const timeoutFetch = createRequestTimeoutFetch({
-    timeoutMs: DEFAULT_BB_REQUEST_TIMEOUT_MS,
-  });
+  const inProcessFetch = args.inProcessFetch;
+  const timeoutFetch =
+    inProcessFetch === undefined
+      ? createRequestTimeoutFetch({
+          timeoutMs: DEFAULT_BB_REQUEST_TIMEOUT_MS,
+        })
+      : null;
   return createNodeBbSdk({
     baseUrl: args.baseUrl,
     fetch: (input, init) => {
       const headers = new Headers(init?.headers);
       headers.set(PLUGIN_RPC_CALLER_HEADER, args.token);
-      return timeoutFetch(input, { ...init, headers });
+      if (inProcessFetch !== undefined) {
+        headers.set("accept-encoding", "identity");
+        const timeoutSignal = AbortSignal.timeout(
+          DEFAULT_BB_REQUEST_TIMEOUT_MS,
+        );
+        const signal = init?.signal
+          ? AbortSignal.any([init.signal, timeoutSignal])
+          : timeoutSignal;
+        return Promise.resolve(
+          inProcessFetch(new Request(input, { ...init, headers, signal })),
+        ).catch((error) => {
+          if (timeoutSignal.aborted && !init?.signal?.aborted) {
+            throw new BbRequestTimeoutError(DEFAULT_BB_REQUEST_TIMEOUT_MS);
+          }
+          throw error;
+        });
+      }
+      return timeoutFetch!(input, { ...init, headers });
     },
     websocket: createNodeWebsocketFactory({
       headers: () => ({ [PLUGIN_RPC_CALLER_HEADER]: args.token }),

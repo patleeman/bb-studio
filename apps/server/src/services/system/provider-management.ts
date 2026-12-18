@@ -11,10 +11,11 @@ import type { PluginService } from "../plugins/plugin-service.js";
 
 export function providerManagementCatalog(
   deps: Pick<ServerAppDeps, "providerRegistry">,
-  plugins: Pick<PluginService, "list" | "providerCatalog">,
+  plugins: Pick<PluginService, "listProviderCatalogMeta">,
 ): SystemProviderCatalogEntry[] {
+  const catalogMeta = plugins.listProviderCatalogMeta();
   const installed = new Map(
-    plugins.list().map((plugin) => [plugin.id, plugin]),
+    catalogMeta.plugins.map((plugin) => [plugin.id, plugin]),
   );
   const disabled = deps.providerRegistry.disabledProviderIds();
   const declared = new Map(
@@ -27,7 +28,7 @@ export function providerManagementCatalog(
       },
     ]),
   );
-  for (const provider of plugins.providerCatalog()) {
+  for (const provider of catalogMeta.providers) {
     if (!declared.has(provider.id)) declared.set(provider.id, provider);
   }
   return [...declared.values()].flatMap((entry) => {
@@ -50,7 +51,7 @@ export function providerManagementCatalog(
 
 export async function setProviderEnabled(
   deps: Pick<ServerAppDeps, "db" | "providerRegistry" | "hub">,
-  plugins: Pick<PluginService, "list" | "providerCatalog" | "setEnabled">,
+  plugins: Pick<PluginService, "listProviderCatalogMeta" | "setEnabled">,
   id: string,
   enabled: boolean,
 ): Promise<SystemProviderCatalogEntry[]> {

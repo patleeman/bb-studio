@@ -109,6 +109,7 @@ import {
   captureTrustedRemoteAddress,
   getRequestSource,
   getTrustedRemoteAddress,
+  memoizePluginCallerResolution,
   resolveRequestAccessRoute,
   resolveRequestAppSurface,
 } from "./request-context.js";
@@ -539,20 +540,23 @@ export function createApp(
   });
   app.use("*", async (context, next) => {
     captureTrustedRemoteAddress(context);
+    const resolvePluginCaller = memoizePluginCallerResolution(
+      pluginService.resolveRpcCaller,
+    );
     await resolveRequestAccess(
       context,
       {
         ...deps,
         requireSignIn: () => isSignInRequired(deps.db),
         isPluginCallerToken: (token) => {
-          const resolution = pluginService.resolveRpcCaller(token);
+          const resolution = resolvePluginCaller(token);
           return resolution.ok && resolution.caller.kind === "plugin";
         },
       },
       getTrustedRemoteAddress(context),
     );
     captureRequestSource(context, {
-      resolvePluginCaller: pluginService.resolveRpcCaller,
+      resolvePluginCaller,
       threadTokens: deps.threadTokens,
     });
     captureRequestUser(context, deps.db);
