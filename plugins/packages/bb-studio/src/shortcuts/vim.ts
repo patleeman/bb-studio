@@ -959,6 +959,25 @@ function scrollPane(pane: VimPane, amount: number | "top" | "bottom" | "half-up"
   return true;
 }
 
+function pageScrollEditor(target: HTMLElement, down: boolean): boolean {
+  if (target.isContentEditable) {
+    const sel = window.getSelection() as (Selection & { modify?: (a: string, d: string, g: string) => void }) | null;
+    if (sel && typeof sel.modify === "function") {
+      const scroller = state.pane === "workbench" ? findWorkbenchScrollContainer() : findChatScrollContainer();
+      const viewH = scroller?.clientHeight || (typeof window !== "undefined" ? window.innerHeight : 720);
+      const lh = parseFloat(window.getComputedStyle(target).lineHeight || "24") || 24;
+      const lines = Math.max(5, Math.min(30, Math.round((viewH * 0.5) / lh)));
+      const alter = state.mode === "visual" || state.mode === "visual-line" ? "extend" : "move";
+      const dir = down ? "forward" : "backward";
+      for (let i = 0; i < lines; i++) sel.modify(alter, dir, "line");
+    }
+    const scrolled = scrollPane(state.pane, down ? "half-down" : "half-up");
+    scheduleBlockCaretUpdate(target);
+    return scrolled || Boolean(sel);
+  }
+  return scrollPane(state.pane, down ? "half-down" : "half-up");
+}
+
 function findVisibleWorkbenchInput(): HTMLElement | null {
   const pageEd = findPageEditorElement("workbench");
   if (pageEd) return pageEd;
@@ -1299,6 +1318,21 @@ export function installVimMode(): () => void {
         jumpVimAlternateThread();
         return;
       }
+      if ((event.key === "u" || event.key === "d" || event.key === "U" || event.key === "D") && state.pane !== "sidebar" && state.mode !== "insert") {
+        const down = event.key.toLowerCase() === "d";
+        if (state.inComposer && event.target instanceof HTMLElement) {
+          if (pageScrollEditor(event.target, down)) {
+            event.preventDefault();
+            event.stopPropagation();
+            return;
+          }
+        }
+        if (scrollPane(state.pane, down ? "half-down" : "half-up")) {
+          event.preventDefault();
+          event.stopPropagation();
+          return;
+        }
+      }
       if (!event.shiftKey) {
         if (event.key === "o" && state.mode !== "insert") {
           event.preventDefault();
@@ -1325,31 +1359,6 @@ export function installVimMode(): () => void {
           event.preventDefault();
           event.stopPropagation();
           return;
-        }
-        if ((event.key === "u" || event.key === "d" || event.key === "U" || event.key === "D") && state.pane !== "sidebar" && state.mode !== "insert") {
-          const down = event.key.toLowerCase() === "d";
-          if (state.inComposer && event.target instanceof HTMLElement && event.target.isContentEditable) {
-            const sel = window.getSelection() as (Selection & { modify?: (a: string, d: string, g: string) => void }) | null;
-            if (sel && typeof sel.modify === "function") {
-              const scroller = state.pane === "workbench" ? findWorkbenchScrollContainer() : findChatScrollContainer();
-              const viewH = scroller?.clientHeight || (typeof window !== "undefined" ? window.innerHeight : 720);
-              const lh = parseFloat(window.getComputedStyle(event.target).lineHeight || "24") || 24;
-              const lines = Math.max(5, Math.min(30, Math.round((viewH * 0.5) / lh)));
-              const alter = state.mode === "visual" || state.mode === "visual-line" ? "extend" : "move";
-              const dir = down ? "forward" : "backward";
-              for (let i = 0; i < lines; i++) sel.modify(alter, dir, "line");
-              scrollPane(state.pane, down ? "half-down" : "half-up");
-              scheduleBlockCaretUpdate(event.target);
-              event.preventDefault();
-              event.stopPropagation();
-              return;
-            }
-          }
-          if (scrollPane(state.pane, down ? "half-down" : "half-up")) {
-            event.preventDefault();
-            event.stopPropagation();
-            return;
-          }
         }
         // Universal LazyVim 2D pane hopping from ANY mode (Normal, Insert, Visual):
         //   Ctrl+h / Ctrl+l (and Ctrl+← / Ctrl+→): horizontal (Sidebar ↔ Chat/Composer ↔ Workbench)
@@ -1481,8 +1490,15 @@ export function installVimMode(): () => void {
       return;
     }
 
-    // Editor Normal / Visual mode (Chat composer OR Workbench plain textarea)
+    // Editor Normal / Visual mode (Chat composer, Workbench editor, OR Studio Page editor)
     if (state.inComposer && inEd && event.target instanceof HTMLElement) {
+      if ((event.key === "U" || event.key === "D") && !getEditorVimPendingDisplay() && isPageEditorTarget(event.target)) {
+        if (pageScrollEditor(event.target, event.key === "D")) {
+          event.preventDefault();
+          event.stopPropagation();
+          return;
+        }
+      }
       if (state.mode === "normal" && event.key === "*" && !getEditorVimPendingDisplay()) {
         const word = getWordUnderCursor(event.target);
         if (word) {

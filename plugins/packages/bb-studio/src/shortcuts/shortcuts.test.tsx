@@ -948,7 +948,7 @@ it("Vim mode applies to full-screen Studio Pages (Insert, Normal, Visual, o/O, E
     expect(document.activeElement).toBe(pm);
     expect(getVimState().inComposer).toBe(true);
 
-    // Ctrl+d / Ctrl+u in Page Normal mode moves the cursor by multiple lines (not just scrolling)
+    // Ctrl+d / Ctrl+u AND bare D / U in Page Normal mode move the cursor by multiple lines (not just scrolling)
     const beforeLines = modifyCalls.filter((c) => c[2] === "line").length;
     pm.dispatchEvent(new KeyboardEvent("keydown", { key: "d", ctrlKey: true, bubbles: true, cancelable: true }));
     const afterDown = modifyCalls.filter((c) => c[2] === "line" && c[1] === "forward").length;
@@ -956,6 +956,13 @@ it("Vim mode applies to full-screen Studio Pages (Insert, Normal, Visual, o/O, E
     pm.dispatchEvent(new KeyboardEvent("keydown", { key: "u", ctrlKey: true, bubbles: true, cancelable: true }));
     const afterUp = modifyCalls.filter((c) => c[2] === "line" && c[1] === "backward").length;
     expect(afterUp).toBeGreaterThan(beforeLines);
+
+    const beforeShiftDown = modifyCalls.filter((c) => c[2] === "line" && c[1] === "forward").length;
+    const beforeShiftUp = modifyCalls.filter((c) => c[2] === "line" && c[1] === "backward").length;
+    pm.dispatchEvent(new KeyboardEvent("keydown", { key: "D", shiftKey: true, bubbles: true, cancelable: true }));
+    expect(modifyCalls.filter((c) => c[2] === "line" && c[1] === "forward").length).toBeGreaterThanOrEqual(beforeShiftDown + 5);
+    pm.dispatchEvent(new KeyboardEvent("keydown", { key: "U", shiftKey: true, bubbles: true, cancelable: true }));
+    expect(modifyCalls.filter((c) => c[2] === "line" && c[1] === "backward").length).toBeGreaterThanOrEqual(beforeShiftUp + 5);
 
     // `o` dispatches a real Enter keydown to ProseMirror/BlockNote (so it splits the block) and enters Insert mode
     let enterReceivedByPm = false;
