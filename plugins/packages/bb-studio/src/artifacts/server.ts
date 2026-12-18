@@ -30,7 +30,7 @@ import { LiveStore } from "./live/store";
 import { importedFile } from "./server/import-file";
 import { mentionContext } from "./server/mention";
 import { pageMarkdown } from "./server/page";
-import { TEXT_SCAN_BYTES, artifactProvider, artifactText, clearArtifactTextCache } from "./server/provider";
+import { TEXT_SCAN_BYTES, artifactProvider, artifactText, evictArtifactTextCache } from "./server/provider";
 import {
   ArtifactStore,
   displayTitle,
@@ -325,8 +325,9 @@ export function registerArtifacts(bb: BbPluginApi, db: Database.Database, servic
       return { ok: true };
     },
     "artifacts.delete"({ id }) {
+      const versionIds = store.versions(id).map((version) => version.id);
       if (store.delete(id)) {
-        clearArtifactTextCache(store);
+        evictArtifactTextCache(store, versionIds);
         changed(id);
       }
       return { ok: true };
@@ -624,8 +625,9 @@ export function registerArtifacts(bb: BbPluginApi, db: Database.Database, servic
         case "delete": {
           const id = flags.positional[0];
           if (!id) return { exitCode: 1, stderr: "usage: bb studio artifacts delete <id>\n" };
+          const versionIds = store.versions(id).map((version) => version.id);
           if (!store.delete(id)) return { exitCode: 1, stderr: `Artifact ${id} not found\n` };
-          clearArtifactTextCache(store);
+          evictArtifactTextCache(store, versionIds);
           changed(id);
           return { exitCode: 0, stdout: `deleted ${id}\n` };
         }

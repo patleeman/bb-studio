@@ -425,31 +425,40 @@ public enum BotSpacesSupport: String, Codable, Sendable {
 public enum BotSpacesCache {
     static let spacesKey = "bot-spaces"
     static func viewKey(_ botId: String) -> String { "bot-threads-view-\(botId)" }
+    private static let queue = DispatchQueue(label: "nyc.plee.bbgo.bot-spaces-cache", qos: .utility)
 
     public static func loadSpaces(serverURL: URL) -> BotSpaces? {
-        DiskCache.load(BotSpaces.self, key: spacesKey, serverURL: serverURL)
+        queue.sync { DiskCache.load(BotSpaces.self, key: spacesKey, serverURL: serverURL) }
     }
 
     public static func saveSpaces(_ spaces: BotSpaces, serverURL: URL) {
-        DiskCache.save(spaces, as: spacesKey, serverURL: serverURL)
+        queue.async { DiskCache.save(spaces, as: spacesKey, serverURL: serverURL) }
     }
 
     public static func loadView(_ botId: String, serverURL: URL) -> BotThreadsView? {
-        DiskCache.load(BotThreadsView.self, key: viewKey(botId), serverURL: serverURL)
+        queue.sync { DiskCache.load(BotThreadsView.self, key: viewKey(botId), serverURL: serverURL) }
     }
 
     public static func saveView(_ view: BotThreadsView, botId: String, serverURL: URL) {
-        DiskCache.save(view, as: viewKey(botId), serverURL: serverURL)
+        let key = viewKey(botId)
+        queue.async { DiskCache.save(view, as: key, serverURL: serverURL) }
     }
 
     public static func removeView(_ botId: String, serverURL: URL) {
-        DiskCache.remove(viewKey(botId), serverURL: serverURL)
+        let key = viewKey(botId)
+        queue.async { DiskCache.remove(key, serverURL: serverURL) }
     }
 
     public static func clear(botIds: [String], serverURL: URL) {
-        DiskCache.remove(spacesKey, serverURL: serverURL)
-        for botId in botIds { DiskCache.remove(viewKey(botId), serverURL: serverURL) }
+        let keys = botIds.map(viewKey)
+        queue.async {
+            DiskCache.remove(spacesKey, serverURL: serverURL)
+            for key in keys { DiskCache.remove(key, serverURL: serverURL) }
+        }
     }
+
+    /// Waits for any queued writes to finish (for tests).
+    public static func flush() { queue.sync {} }
 }
 
 extension BBClient {

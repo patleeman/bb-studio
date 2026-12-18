@@ -842,29 +842,61 @@ describe("MessageReactionBar and MessageReactionAction", () => {
     expect(pill.getAttribute("aria-pressed")).toBe("false");
   });
 
-  it("evicts thread cache entries when the last subscriber unmounts", async () => {
-    host.reactionsByThread.thr_evict = {
+  it("retains unmounted threads in the LRU cache and invalidates them on realtime updates", async () => {
+    host.reactionsByThread.thr_cached = {
       m1: [{ emoji: "👍", count: 1, actors: ["user"], userReacted: true }],
     };
 
     await render(
-      <MessageReactionBar
-        message={{ id: "m1", threadId: "thr_evict", createdAt: 1, turnId: null, role: "assistant" }}
-      />,
+      <div>
+        <MessageReactionsRealtimeBridge />
+        <MessageReactionBar
+          message={{ id: "m1", threadId: "thr_cached", createdAt: 1, turnId: null, role: "assistant" }}
+        />
+      </div>,
     );
     await settle();
-    expect(host.listCalls).toEqual(["thr_evict"]);
+    expect(host.listCalls).toEqual(["thr_cached"]);
 
-    // Unmount all subscribers for thr_evict -> cache entry should be evicted
-    await render(null);
+    // Unmount thread subscribers while keeping the realtime bridge -> cache entry stays warm
+    await render(<MessageReactionsRealtimeBridge />);
 
-    // Remounting fetches fresh data because the entry was evicted
+    // Remounting an untouched thread reuses the cache without another RPC
     await render(
-      <MessageReactionBar
-        message={{ id: "m1", threadId: "thr_evict", createdAt: 1, turnId: null, role: "assistant" }}
-      />,
+      <div>
+        <MessageReactionsRealtimeBridge />
+        <MessageReactionBar
+          message={{ id: "m1", threadId: "thr_cached", createdAt: 1, turnId: null, role: "assistant" }}
+        />
+      </div>,
     );
     await settle();
-    expect(host.listCalls).toEqual(["thr_evict", "thr_evict"]);
+    expect(host.listCalls).toEqual(["thr_cached"]);
+
+    // Unmount again and deliver a realtime update for the unmounted thread -> cache entry is invalidated
+    await render(<MessageReactionsRealtimeBridge />);
+    host.reactionsByThread.thr_cached = {
+      m1: [{ emoji: "🎉", count: 1, actors: ["bot_main"], userReacted: false }],
+    };
+    const listeners = host.realtimeListeners.get(MESSAGE_REACTIONS_CHANNEL);
+    expect(listeners?.size).toBeGreaterThan(0);
+    await act(async () => {
+      for (const listener of listeners!) listener({ threadId: "thr_cached" });
+    });
+    await settle();
+    expect(host.listCalls).toEqual(["thr_cached"]);
+
+    // Remounting now fetches fresh data because the unmounted entry was invalidated
+    await render(
+      <div>
+        <MessageReactionsRealtimeBridge />
+        <MessageReactionBar
+          message={{ id: "m1", threadId: "thr_cached", createdAt: 1, turnId: null, role: "assistant" }}
+        />
+      </div>,
+    );
+    await settle();
+    expect(host.listCalls).toEqual(["thr_cached", "thr_cached"]);
+    expect(container.querySelector('[data-studio-reaction-pill="🎉"]')).not.toBeNull();
   });
 });

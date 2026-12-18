@@ -40,6 +40,7 @@ const sampleSituation: Situation = {
 
 const recentLimit = 30;
 const watchIntervalMs = 1000;
+const idleWatchIntervalMs = 15_000;
 /** The standalone Smart Queue plugin decides the same messages; only one may. */
 const standaloneQueueId = "smart-queue";
 const standaloneCheckMs = 30_000;
@@ -405,8 +406,13 @@ export async function registerDecisions(bb: BbPluginApi, settings: { get(): Prom
     warn: (message) => bb.log.warn(message),
   });
 
+  let wakeWatch: (() => void) | null = null;
+
   bb.experimental_hooks.on("message.dispatch", async (context) => (await before?.(context)) ?? queue.dispatch(context));
-  bb.events.on("message.queued", ({ entry }) => queue.queued(entry));
+  bb.events.on("message.queued", ({ entry }) => {
+    queue.queued(entry);
+    wakeWatch?.();
+  });
   bb.events.on("message.dispatched", ({ entry }) => queue.gone(entry));
   bb.events.on("message.cancelled", ({ entry }) => queue.gone(entry));
   bb.events.on("thread.idle", ({ thread }) => queue.settled(thread.id));
@@ -419,16 +425,26 @@ export async function registerDecisions(bb: BbPluginApi, settings: { get(): Prom
     async start(signal) {
       while (!signal.aborted) {
         const listedAt = Date.now();
+        let listedNonEmpty = false;
         try {
           await refreshStandaloneQueue();
           if (await queueEnabled()) {
-            queue.sync(await bb.sdk.threads.queue.list({ signal }), listedAt);
+            const listed = await bb.sdk.threads.queue.list({ signal });
+            listedNonEmpty = listed.length > 0;
+            queue.sync(listed, listedAt);
             await queue.releaseFinished();
           }
         } catch (error) {
           if (!signal.aborted) bb.log.warn(`Studio Decisions could not read queued messages: ${String(error)}`);
         }
-        await sleep(watchIntervalMs, undefined, { signal }).catch(() => {});
+        const intervalMs = queue.entries.size === 0 && !listedNonEmpty ? idleWatchIntervalMs : watchIntervalMs;
+        const wake = new AbortController();
+        wakeWatch = () => wake.abort();
+        try {
+          await sleep(intervalMs, undefined, { signal: AbortSignal.any([signal, wake.signal]) }).catch(() => {});
+        } finally {
+          wakeWatch = null;
+        }
       }
     },
   });

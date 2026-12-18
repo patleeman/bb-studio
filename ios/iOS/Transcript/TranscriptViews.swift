@@ -41,11 +41,17 @@ final class TranscriptCollectionView: UICollectionView {
     var didLayout: (() -> Void)?
     /// Inside UIKit's own layout pass (cells sizing themselves).
     private(set) var isLayingOut = false
+    /// Last laid-out bounds width, so scroll-offset passes don't trigger full cell re-measurement.
+    private(set) var lastLayoutWidth: CGFloat = 0
+    private(set) var widthChangedInLastLayout = false
 
     override func layoutSubviews() {
+        let nextWidth = bounds.width
+        widthChangedInLastLayout = nextWidth != lastLayoutWidth
         isLayingOut = true
         super.layoutSubviews()
         isLayingOut = false
+        lastLayoutWidth = nextWidth
         didLayout?()
     }
 }

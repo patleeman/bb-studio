@@ -8,7 +8,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "
 import { STUDIO_REALTIME_CHANNEL } from "../../kit/contract";
 import { visiblePoll } from "../../kit/app/visible-poll";
 import { errorMessage } from "../../kit/format";
-import { useCall } from "../../ui/live";
+import { shouldRefreshForSignal, useCall } from "../../ui/live";
 import { TASKS_GET_MANY_MAX } from "../limits";
 import type { TaskView } from "../rpc-contract";
 
@@ -162,7 +162,11 @@ export function useTaskView(id: string, active = true): TaskViewState & { refres
   const held = last.current?.id === id ? last.current.state : LOADING;
   const state = useSyncExternalStore(subscribe, () => (active ? shared.get(id) : held), () => LOADING);
   last.current = { id, state };
-  useRealtime(STUDIO_REALTIME_CHANNEL, () => shared.signal());
+  const onSignal = useCallback((payload?: unknown) => {
+    if (!active || !shouldRefreshForSignal("tasks.getMany", payload)) return;
+    shared.signal();
+  }, [active]);
+  useRealtime(STUDIO_REALTIME_CHANNEL, onSignal);
   // Signals are not replayed after a socket reconnect; read again then.
   const connection = useRealtimeConnectionState();
   const previous = useRef(connection);

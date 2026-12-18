@@ -183,6 +183,10 @@ final class TranscriptController: UIViewController, UICollectionViewDelegate, UI
     var simulatedTouch = false
     var lastGeometry = ""
     var remeasureScheduled = false
+    /// Row ids configured since the last layout pass, waiting to be measured.
+    var newlyConfigured: Set<AnyHashable> = []
+    /// Row ids queued for the next-turn remeasure.
+    var pendingRemeasure: Set<AnyHashable> = []
     /// Inside a re-measure's offset adjustment.
     var adjusting = false
     /// The reader's scroll began and hasn't been seen to come to rest yet.

@@ -62,6 +62,7 @@ const EMPTY_THREAD_REACTIONS: Record<string, MessageReactionBadge[]> = {};
 const EMPTY_BUFO_ENTRIES: readonly BufoPackEntry[] = [];
 const EMPTY_BUFO_MAP: ReadonlyMap<string, BufoPackEntry> = new Map();
 const REALTIME_COALESCE_MS = 16;
+const MAX_CACHED_THREADS = 64;
 
 interface ThreadReactionsEntry {
   reactions: Record<string, MessageReactionBadge[]>;
@@ -265,6 +266,16 @@ function filterBufoEntries(
   return entries.filter((entry) => entry.tags.some((tag) => tag.toLowerCase() === tagFilter));
 }
 
+function pruneThreadCache(): void {
+  if (threadCache.size <= MAX_CACHED_THREADS) return;
+  for (const [id, entry] of threadCache) {
+    if (threadCache.size <= MAX_CACHED_THREADS) break;
+    if (entry.listeners.size === 0) {
+      evictEntry(id, entry);
+    }
+  }
+}
+
 function getEntry(threadId: string): ThreadReactionsEntry {
   let entry = threadCache.get(threadId);
   if (!entry) {
@@ -277,16 +288,24 @@ function getEntry(threadId: string): ThreadReactionsEntry {
       listeners: new Set(),
     };
     threadCache.set(threadId, entry);
+    pruneThreadCache();
+  } else {
+    threadCache.delete(threadId);
+    threadCache.set(threadId, entry);
   }
   return entry;
 }
 
-function evictEntry(threadId: string, entry: ThreadReactionsEntry): void {
+function clearEntryTimer(entry: ThreadReactionsEntry): void {
   if (entry.refetchTimer) {
     clearTimeout(entry.refetchTimer);
     entry.refetchTimer = null;
   }
   entry.refetchAgain = false;
+}
+
+function evictEntry(threadId: string, entry: ThreadReactionsEntry): void {
+  clearEntryTimer(entry);
   if (threadCache.get(threadId) === entry) {
     threadCache.delete(threadId);
   }
@@ -408,18 +427,31 @@ function scheduleThreadRefresh(
   }, REALTIME_COALESCE_MS);
 }
 
-/** Handle an incoming `message-reactions` realtime payload for any mounted thread. */
+function handleThreadUpdate(
+  threadId: string,
+  listRpc: ListReactionsRpc,
+): void {
+  const entry = threadCache.get(threadId);
+  if (!entry) return;
+  if (entry.listeners.size === 0) {
+    evictEntry(threadId, entry);
+    return;
+  }
+  scheduleThreadRefresh(threadId, listRpc);
+}
+
+/** Handle an incoming `message-reactions` realtime payload for any mounted or cached thread. */
 export function onMessageReactionsEvent(
   payload: unknown,
   listRpc: ListReactionsRpc,
 ): void {
   const event = payload as MessageReactionsChangedEvent | null | undefined;
   if (event?.threadId) {
-    scheduleThreadRefresh(event.threadId, listRpc);
+    handleThreadUpdate(event.threadId, listRpc);
     return;
   }
-  for (const threadId of threadCache.keys()) {
-    scheduleThreadRefresh(threadId, listRpc);
+  for (const threadId of [...threadCache.keys()]) {
+    handleThreadUpdate(threadId, listRpc);
   }
 }
 
@@ -468,7 +500,12 @@ function useHasCachedMessageReactions(threadId: string, messageId: string): bool
       return () => {
         entry.listeners.delete(listener);
         if (entry.listeners.size === 0) {
-          evictEntry(threadId, entry);
+          clearEntryTimer(entry);
+          if (!entry.loaded && !entry.inflight) {
+            evictEntry(threadId, entry);
+          } else {
+            pruneThreadCache();
+          }
         }
       };
     },
@@ -500,7 +537,12 @@ function useThreadMessageReactions(threadId: string, messageId: string) {
       return () => {
         entry.listeners.delete(listener);
         if (entry.listeners.size === 0) {
-          evictEntry(threadId, entry);
+          clearEntryTimer(entry);
+          if (!entry.loaded && !entry.inflight) {
+            evictEntry(threadId, entry);
+          } else {
+            pruneThreadCache();
+          }
         }
       };
     },
@@ -556,6 +598,8 @@ function useToggleMessageReaction(threadId: string, messageId: string) {
                 (id) => call("reactions.list", { threadId: id }),
                 true,
               );
+            } else if (liveEntry) {
+              evictEntry(threadId, liveEntry);
             }
           }
         });

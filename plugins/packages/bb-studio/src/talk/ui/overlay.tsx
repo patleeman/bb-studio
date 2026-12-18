@@ -140,10 +140,10 @@ function LevelMeter({ live }: { live: boolean }) {
       {[0.55, 0.8, 1, 0.8, 0.55].map((weight, i) => (
         <span
           key={i}
-          className={cn("w-[3px] rounded-full", live ? "bg-red-500" : "bg-muted-foreground/60")}
+          className={cn("h-4 w-[3px] origin-center rounded-full will-change-transform", live ? "bg-red-500" : "bg-muted-foreground/60")}
           style={{
-            height: `calc(3px + 13px * min(1, var(--talk-level, 0) * ${weight * 1.4}))`,
-            transition: "height 60ms linear",
+            transform: `scaleY(calc(0.1875 + 0.8125 * min(1, var(--talk-level, 0) * ${weight * 1.4})))`,
+            transition: "transform 60ms linear",
           }}
         />
       ))}

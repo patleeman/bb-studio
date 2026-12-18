@@ -5,6 +5,7 @@
 // before anything reaches the agent.
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
+import { useRetainedActive } from "../../kit/app/index";
 import { composerFor } from "../../kit/composer";
 import { errorMessage } from "../../kit/format";
 import { useDarkMode } from "../../kit/ui/dark-mode";
@@ -45,6 +46,9 @@ export function LiveHtmlFrame({
   fit?: boolean;
 }) {
   const [height, setHeight] = useState<number | null>(null);
+  const active = useRetainedActive();
+  const activeRef = useRef(active);
+  activeRef.current = active;
   const rpc = useRpc<typeof liveContract>();
   const frame = useRef<HTMLIFrameElement>(null);
   const [clientId] = useState(() => crypto.randomUUID());
@@ -73,7 +77,7 @@ export function LiveHtmlFrame({
           break;
         case "expose":
           actions.current = message.actions.slice(0, 100);
-          rpc.call("artifacts.live.open", { id: artifactId, clientId, actions: actions.current }).catch(report);
+          if (activeRef.current) rpc.call("artifacts.live.open", { id: artifactId, clientId, actions: actions.current }).catch(report);
           break;
         case "touch": {
           const now = Date.now();
@@ -109,15 +113,23 @@ export function LiveHtmlFrame({
       }
     }
     window.addEventListener("message", onMessage);
+    return () => {
+      window.removeEventListener("message", onMessage);
+    };
+  }, [rpc, artifactId, clientId, threadId]);
+
+  useEffect(() => {
+    if (!active) return;
+    const report = (error: unknown) => console.warn("[studio] live artifact:", errorMessage(error));
+    if (actions.current) rpc.call("artifacts.live.open", { id: artifactId, clientId, actions: actions.current }).catch(report);
     const heartbeat = setInterval(() => {
       if (actions.current) rpc.call("artifacts.live.open", { id: artifactId, clientId, actions: actions.current }).catch(report);
     }, HEARTBEAT);
     return () => {
-      window.removeEventListener("message", onMessage);
       clearInterval(heartbeat);
       rpc.call("artifacts.live.close", { id: artifactId, clientId }).catch(() => undefined);
     };
-  }, [rpc, artifactId, clientId, threadId]);
+  }, [rpc, artifactId, clientId, active]);
 
   useRealtime(LIVE_CHANNEL, (payload) => {
     const event = payload as LiveEventPayload | null;

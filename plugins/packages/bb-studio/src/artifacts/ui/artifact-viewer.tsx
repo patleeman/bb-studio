@@ -17,6 +17,7 @@ import {
   ItemDeleteConfirm,
   ItemMenu,
   cn,
+  useRetainedActive,
 } from "../../kit/app/index";
 
 import { copyPngToClipboard } from "../../kit/app/clipboard";
@@ -48,6 +49,7 @@ export function ArtifactViewer({
 }) {
   const rpc = useRpc<typeof rpcContract>();
   const open = useStudioOpen();
+  const active = useRetainedActive();
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [error, setError] = useState<string | null>(null);
   /** An older version being looked at; null follows the newest. */
@@ -59,7 +61,7 @@ export function ArtifactViewer({
   /** Writing a note for the pick, which then stays put. */
   const [writing, setWriting] = useState(false);
   const shownVersion = loaded?.versions.find((each) => each.id === versionId) ?? loaded?.artifact?.version;
-  const [picked, setPicked] = useSelectionPick(body, `version ${shownVersion?.number ?? 1}`, !writing);
+  const [picked, setPicked] = useSelectionPick(body, `version ${shownVersion?.number ?? 1}`, !writing && active);
   const pickArea = useCallback((area: Picked) => {
     setPicked(area);
     setWriting(true);
@@ -74,10 +76,14 @@ export function ArtifactViewer({
   onBackRef.current = onBack;
   /** Deleting here: remove() says so and goes back, not the realtime reload. */
   const deleting = useRef(false);
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  const dirty = useRef(false);
 
   const load = useCallback(
-    () =>
-      rpc.call("artifacts.get", { id: artifactId }).then(
+    () => {
+      dirty.current = false;
+      return rpc.call("artifacts.get", { id: artifactId }).then(
         (result) => {
           if (!result.artifact) {
             if (deleting.current) return;
@@ -89,15 +95,21 @@ export function ArtifactViewer({
           setError(null);
         },
         (failure) => setError(errorMessage(failure)),
-      ),
+      );
+    },
     [rpc, artifactId],
   );
   useEffect(() => {
     void load();
   }, [load]);
+  useEffect(() => {
+    if (active && dirty.current) void load();
+  }, [active, load]);
   useRealtime(REALTIME_CHANNEL, (payload) => {
     const event = payload as { type?: string; artifactId?: string } | null;
-    if (event?.type === ARTIFACT_UPDATE_TYPE && event.artifactId === artifactId) void load();
+    if (event?.type !== ARTIFACT_UPDATE_TYPE || event.artifactId !== artifactId) return;
+    if (activeRef.current) void load();
+    else dirty.current = true;
   });
 
   if (!loaded?.artifact) {

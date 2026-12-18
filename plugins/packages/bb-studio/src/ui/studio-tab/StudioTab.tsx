@@ -14,7 +14,7 @@ import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRe
 import { toast } from "sonner";
 import type { ProviderView, rpcContract } from "../../contract";
 import type { rpcContract as pagesContract } from "../../pages/contract";
-import { REALTIME_CHANNEL as ARTIFACTS_CHANNEL } from "../../artifacts/shared";
+import { ARTIFACT_UPDATE_TYPE, REALTIME_CHANNEL as ARTIFACTS_CHANNEL } from "../../artifacts/shared";
 import { REALTIME_CHANNEL as DESIGN_CHANNEL } from "../../design/shared";
 import { REALTIME_CHANNEL as DRAW_CHANNEL } from "../../draw/shared";
 import { REALTIME_CHANNEL as PAGES_CHANNEL } from "../../pages/constants";
@@ -189,14 +189,62 @@ function useViewMemory(key: string, target: TabTarget, filter: string | null, re
   return { ref, onScroll, onUser };
 }
 
+const KIND_CHANGE_COALESCE_MS = 250;
+
 /** Refetch when any shown kind changes. A fixed hook per kind, so the count never changes. */
 function useKindChanges(onChange: () => void) {
-  useRealtime(PAGES_CHANNEL, onChange);
-  useRealtime(DRAW_CHANNEL, onChange);
-  useRealtime(DESIGN_CHANNEL, onChange);
+  const onChangeRef = useRef(onChange);
+  onChangeRef.current = onChange;
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingHiddenRef = useRef(false);
+
+  const schedule = useCallback(() => {
+    if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+      pendingHiddenRef.current = true;
+      return;
+    }
+    if (timerRef.current) return;
+    timerRef.current = setTimeout(() => {
+      timerRef.current = null;
+      if (typeof document !== "undefined" && document.visibilityState === "hidden") {
+        pendingHiddenRef.current = true;
+        return;
+      }
+      onChangeRef.current();
+    }, KIND_CHANGE_COALESCE_MS);
+  }, []);
+
+  const onArtifactEvent = useCallback((payload: unknown) => {
+    if (payload && typeof payload === "object" && "type" in payload && (payload as { type?: unknown }).type !== ARTIFACT_UPDATE_TYPE) {
+      return;
+    }
+    schedule();
+  }, [schedule]);
+
+  useEffect(() => {
+    if (typeof document === "undefined") return;
+    const onVisibility = () => {
+      if (document.visibilityState === "visible" && pendingHiddenRef.current) {
+        pendingHiddenRef.current = false;
+        schedule();
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      document.removeEventListener("visibilitychange", onVisibility);
+      if (timerRef.current) {
+        clearTimeout(timerRef.current);
+        timerRef.current = null;
+      }
+    };
+  }, [schedule]);
+
+  useRealtime(PAGES_CHANNEL, schedule);
+  useRealtime(DRAW_CHANNEL, schedule);
+  useRealtime(DESIGN_CHANNEL, schedule);
   // Mini apps also stream state and records here; only item changes matter.
-  useRealtime(ARTIFACTS_CHANNEL, onChange);
-  useRealtime(RECORDING_CHANGED, onChange);
+  useRealtime(ARTIFACTS_CHANNEL, onArtifactEvent);
+  useRealtime(RECORDING_CHANGED, schedule);
 }
 
 /**

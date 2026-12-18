@@ -25,6 +25,17 @@ function Row({ label, description, children }: { label: string; description?: Re
   );
 }
 
+const FOCUS_REFRESH_FRESH_MS = 15_000;
+
+function decisionsSettingsKey(values: Record<string, unknown> | null): string {
+  if (!values) return "";
+  return JSON.stringify(
+    Object.entries(values)
+      .filter(([key]) => key.startsWith("decisions_"))
+      .sort(([a], [b]) => a.localeCompare(b)),
+  );
+}
+
 /** Which Jev providers Studio will call, in order, and a connection test. Part of Studio's Jev settings section. */
 export function JevConnection({ bare = false }: { bare?: boolean }) {
   const rpc = useRpc<typeof rpcContract>();
@@ -35,17 +46,24 @@ export function JevConnection({ bare = false }: { bare?: boolean }) {
   const [check, setCheck] = useState<{ state: "idle" | "running" } | { state: "done"; text: string; ok: boolean }>({
     state: "idle",
   });
+  const lastFetchedAtRef = useRef(0);
 
   // Secret keys are not in `values`, so also refresh after a check and on focus.
   const refresh = useCallback(() => {
+    lastFetchedAtRef.current = Date.now();
     setLoading(true);
     setError(null);
     void rpc.call("decisions.jev.status", null).then(setStatus, (cause) => setError(errorText(cause))).finally(() => setLoading(false));
   }, [rpc]);
-  useEffect(refresh, [refresh, JSON.stringify(values)]);
+  const decisionsKey = decisionsSettingsKey(values as Record<string, unknown> | null);
+  useEffect(refresh, [refresh, decisionsKey]);
   useEffect(() => {
-    window.addEventListener("focus", refresh);
-    return () => window.removeEventListener("focus", refresh);
+    const onFocus = () => {
+      if (Date.now() - lastFetchedAtRef.current < FOCUS_REFRESH_FRESH_MS) return;
+      refresh();
+    };
+    window.addEventListener("focus", onFocus);
+    return () => window.removeEventListener("focus", onFocus);
   }, [refresh]);
 
   const test = async () => {

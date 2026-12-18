@@ -49,7 +49,7 @@ final class TranscriptListLayout: UICollectionViewLayout {
     private(set) var contentHeight: CGFloat = 0
     private var heights: [AnyHashable: CGFloat] = [:]
     /// Measured at another width: their heights are estimates until they measure again.
-    private var stale: Set<AnyHashable> = []
+    private(set) var stale: Set<AnyHashable> = []
     private var width: CGFloat = 0
     private var needsIDs = true
     private var needsFrames = true
@@ -120,6 +120,12 @@ final class TranscriptListLayout: UICollectionViewLayout {
         guard let height = heights[old] else { return }
         heights[new] = height
         if stale.contains(old) { stale.insert(new) }
+    }
+
+    /// Records that `id` was measured at the current width without needing a resize.
+    func markMeasured(_ id: AnyHashable, height: CGFloat) {
+        if heights[id] == nil { heights[id] = height }
+        stale.remove(id)
     }
 
     /// Drops heights for rows that are gone, so a long session doesn't keep them all.

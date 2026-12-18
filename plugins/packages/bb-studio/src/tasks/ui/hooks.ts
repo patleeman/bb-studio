@@ -1,8 +1,9 @@
 // What a to-do's tab (TodoTab.tsx) and card (src/tasks/ui/TaskCard.tsx)
 // read besides the to-do: the people it can belong to, and its actions.
 import { useSdk } from "@get-bb/plugin-sdk/app";
+import { visiblePoll } from "../../kit/app/visible-poll";
 import { useStudioSettings } from "../../settings/ui/use-settings";
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useSyncExternalStore } from "react";
 import { useLive } from "../../ui/live";
 
 const PERSONAL_PROJECT_ID = "proj_personal";
@@ -12,9 +13,56 @@ export function useTodosZone(): string | undefined {
   return timeZone ?? undefined;
 }
 
-let projectNames: Promise<Map<string, string>> | null = null;
-let projectNamesAt = 0;
 const PROJECT_NAMES_MS = 30_000;
+const EMPTY_PROJECTS: ReadonlyMap<string, string> = new Map();
+
+let projectsSnapshot: ReadonlyMap<string, string> = EMPTY_PROJECTS;
+let projectsJson = "[]";
+let projectsAt = 0;
+let projectsInflight = false;
+let projectsFetch: (() => Promise<unknown>) | null = null;
+let stopProjectsPoll: (() => void) | null = null;
+const projectListeners = new Set<() => void>();
+
+function loadProjects(force = false): void {
+  if (!projectsFetch || !projectListeners.size || projectsInflight) return;
+  if (!force && projectsAt > 0 && Date.now() - projectsAt < PROJECT_NAMES_MS) return;
+  projectsInflight = true;
+  void projectsFetch()
+    .then((list) => {
+      projectsAt = Date.now();
+      const entries = (list as { id: string; name: string }[]).map(({ id, name }) => [id, name] as const);
+      const nextJson = JSON.stringify(entries);
+      if (nextJson === projectsJson) return;
+      projectsJson = nextJson;
+      projectsSnapshot = new Map(entries);
+      for (const listener of projectListeners) listener();
+    })
+    .catch(() => {
+      // Keep the existing snapshot and retry on the next poll or mount.
+    })
+    .finally(() => {
+      projectsInflight = false;
+    });
+}
+
+function useProjectNames(): ReadonlyMap<string, string> {
+  const sdk = useSdk();
+  const subscribe = useCallback((listener: () => void) => {
+    projectsFetch = () => sdk.projects.list({ includePersonal: true });
+    projectListeners.add(listener);
+    stopProjectsPoll ??= visiblePoll(() => loadProjects(true), PROJECT_NAMES_MS);
+    loadProjects(false);
+    return () => {
+      projectListeners.delete(listener);
+      if (projectListeners.size) return;
+      stopProjectsPoll?.();
+      stopProjectsPoll = null;
+      projectsFetch = null;
+    };
+  }, [sdk]);
+  return useSyncExternalStore(subscribe, () => projectsSnapshot, () => EMPTY_PROJECTS);
+}
 
 export interface LoopPeople {
   /** The primary Bot: todos belong to it (the Chief of Staff). */
@@ -30,21 +78,9 @@ export interface LoopPeople {
 
 /** The Bot and the active project leads, named. */
 export function useLoopPeople(): LoopPeople {
-  const sdk = useSdk();
   const bot = useLive("bot_get", {}, { pollMs: 120_000 }).data?.bot ?? null;
   const leads = useLive("project_leads", {}, { pollMs: 120_000 }).data?.leads ?? [];
-  const [projects, setProjects] = useState<Map<string, string>>(new Map());
-  const [tick, setTick] = useState(0);
-  useEffect(() => { const timer = setInterval(() => setTick((n) => n + 1), PROJECT_NAMES_MS); return () => clearInterval(timer); }, []);
-  useEffect(() => {
-    let live = true;
-    if (Date.now() - projectNamesAt > PROJECT_NAMES_MS) { projectNames = null; projectNamesAt = Date.now(); }
-    projectNames ??= sdk.projects.list({ includePersonal: true })
-      .then((list) => new Map((list as { id: string; name: string }[]).map(({ id, name }) => [id, name])))
-      .catch(() => { projectNames = null; return new Map<string, string>(); });
-    void projectNames.then((names) => { if (live) setProjects(names); });
-    return () => { live = false; };
-  }, [sdk, tick]);
+  const projects = useProjectNames();
   return useMemo(() => {
     const botName = bot?.name ?? "Chief of Staff";
     const named = leads

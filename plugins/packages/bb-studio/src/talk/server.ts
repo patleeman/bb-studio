@@ -122,7 +122,7 @@ export async function registerTalk(bb: BbPluginApi, db: Database.Database, setti
       {
         transcript: store.transcript(id),
         recordingId: id,
-        createdAt: store.recording(id)!.createdAt,
+        createdAt: store.meta(id)!.createdAt,
         modelSelection,
       },
       lifetime.signal,
@@ -243,7 +243,11 @@ export async function registerTalk(bb: BbPluginApi, db: Database.Database, setti
   bb.rpc.register(rpcContract, {
     ...models.handlers,
     "recordings.recordings_list": ({ query, limit }) => ({ recordings: store.list({ query, limit }) }),
-    "recordings.recording_get": ({ id }) => ({ recording: mustGet(id), segments: store.segments(id) }),
+    "recordings.recording_get": ({ id }) => {
+      const result = store.recordingWithSegments(id);
+      if (!result) throw new Error(`No recording ${id}.`);
+      return result;
+    },
     "recordings.recording_create": async ({ kind, projectId, threadId }) => {
       if (threadId) projectId = (await bb.sdk.threads.get({ threadId })).projectId;
       const recording = store.create({ id: newId("rec_"), kind, projectId, threadId });
@@ -269,20 +273,21 @@ export async function registerTalk(bb: BbPluginApi, db: Database.Database, setti
       return recording;
     },
     "recordings.recording_heartbeat": ({ id }) => {
-      const before = store.recording(id)?.status;
+      const before = store.meta(id)?.status;
       const status = store.heartbeat(id);
       if (status !== before) changed(id);
       return { status };
     },
     "recordings.segment_put": async (input) => {
-      const recording = mustGet(input.recordingId);
+      const recording = store.meta(input.recordingId);
+      if (!recording) throw new Error(`No recording ${input.recordingId}.`);
       const bytes = Buffer.from(input.audioBase64, "base64");
       if (bytes.length === 0) throw new Error("Empty audio segment.");
       const segmentId = `${input.sessionId}-${input.index}`;
       if (store.hasSegment(recording.id, segmentId)) return { stored: false };
       // Permanent: the client sets the piece aside instead of retrying.
       if (recording.audioRemoved) throw Object.assign(new Error("This recording's audio was deleted."), { code: "invalid_input" });
-      const file = await files.write(recording.id, segmentId, input.mimeType, bytes, () => store.recording(recording.id) !== null);
+      const file = await files.write(recording.id, segmentId, input.mimeType, bytes, () => store.meta(recording.id) !== null);
       let stored: boolean;
       try {
         stored = store.addSegment({
@@ -327,7 +332,8 @@ export async function registerTalk(bb: BbPluginApi, db: Database.Database, setti
       return { ...result, recording: mustGet(id) };
     },
     "recordings.dictation_cleanup": async ({ id }) => {
-      const recording = mustGet(id);
+      const recording = store.meta(id);
+      if (!recording) throw new Error(`No recording ${id}.`);
       if (recording.kind !== "dictation") return { text: null };
       const signal = AbortSignal.any([lifetime.signal, AbortSignal.timeout(CLEANUP_TIMEOUT_MS)]);
       return { text: await cleanTranscript(bb, { recordingId: id, transcript: store.transcript(id), modelSelection: await models.get("cleanup") }, signal) };
@@ -379,7 +385,7 @@ export async function registerTalk(bb: BbPluginApi, db: Database.Database, setti
   });
   bb.http.route("GET", `/${PANEL_PATH}/transcript`, (context) => {
     const id = context.req.query("recording") ?? "";
-    const recording = store.recording(id);
+    const recording = store.meta(id);
     if (!recording || recording.status !== "done") return context.text("Not found", 404);
     const markdown = context.req.query("format") === "markdown";
     const cleaned = context.req.query("version") === "cleaned";
@@ -395,7 +401,7 @@ export async function registerTalk(bb: BbPluginApi, db: Database.Database, setti
   });
   bb.http.route("GET", `/${PANEL_PATH}/audio-export`, async (context) => {
     const id = context.req.query("recording") ?? "";
-    const recording = store.recording(id);
+    const recording = store.meta(id);
     // Recovery can download the durable prefix before a recording finishes.
     // Taking a segment snapshot excludes any segment still being uploaded.
     if (!recording) return context.text("Not found", 404);
@@ -478,12 +484,15 @@ export async function registerTalk(bb: BbPluginApi, db: Database.Database, setti
       if (!listed.length) return "No recordings match.";
       // Each line is rendered once, when the part measures it: at most the part's recordings and one more.
       const rendered = new Map<string, string>();
+      const needle = query.toLowerCase();
       const line = (r: (typeof listed)[number]) => {
         const known = rendered.get(r.id);
         if (known !== undefined) return known;
-        const transcript = store.transcript(r.id);
-        const at = transcript.toLowerCase().indexOf(query.toLowerCase());
-        const excerpt = at < 0 ? r.preview : transcript.slice(safeStart(transcript, Math.max(0, at - 80)), safeEnd(transcript, at + query.length + 120));
+        const source = r.preview.toLowerCase().includes(needle) || (r.preview.length < 240 && !r.preview.startsWith("…"))
+          ? r.preview
+          : store.transcript(r.id);
+        const at = source.toLowerCase().indexOf(needle);
+        const excerpt = at < 0 ? r.preview : source.slice(safeStart(source, Math.max(0, at - 80)), safeEnd(source, at + query.length + 120));
         const text = `- ${r.title} (${r.id}): ${excerpt.replace(/\s+/g, " ")}`;
         rendered.set(r.id, text);
         return text;
@@ -560,7 +569,7 @@ export async function registerTalk(bb: BbPluginApi, db: Database.Database, setti
       }
       case "transcript": {
         if (!id || !Number.isFinite(offset) || !Number.isFinite(limit) || offset < 0 || limit < 1) break;
-        if (!store.recording(id)) return missing(id);
+        if (!store.meta(id)) return missing(id);
         const text = cleaned ? store.cleanedTranscript(id) : store.transcript(id);
         if (text === null) return { exitCode: 1, stderr: "No complete cleaned transcript yet." };
         const page = text.slice(offset, offset + limit);
@@ -572,7 +581,7 @@ export async function registerTalk(bb: BbPluginApi, db: Database.Database, setti
       }
       case "notes": {
         if (!id) break;
-        if (!store.recording(id)) return missing(id);
+        if (!store.meta(id)) return missing(id);
         try {
           const { pageId, created } = await notes.run(id);
           if (json) return { exitCode: 0, stdout: JSON.stringify({ pageId, created, path: notesPagePath(pageId) }) };

@@ -121,17 +121,25 @@ final class PresenceStills {
         self.cache = LookStillCache(directory: directory, format: .png, totalCostLimit: 16 << 20)
     }
 
+    func memoryCached(_ spec: PresenceSpec) -> UIImage? {
+        cache.memoryCached(spec.stillKey)
+    }
+
+    func loadCached(_ spec: PresenceSpec) async -> UIImage? {
+        await cache.loadCached(spec.stillKey, scale: spec.scale)
+    }
+
     func cached(_ spec: PresenceSpec) -> UIImage? {
         cache.cached(spec.stillKey, scale: spec.scale)
     }
 
     /// Renders one at a time; a failing agent-made form falls back to the tesseract, as on desktop.
     func still(_ spec: PresenceSpec) async -> UIImage? {
-        if let image = cached(spec) { return image }
+        if let image = await loadCached(spec) { return image }
         let previous = queue
         let task = Task { @MainActor () -> UIImage? in
             await previous?.value
-            if let image = self.cached(spec) { return image }
+            if let image = await self.loadCached(spec) { return image }
             return await self.render(spec)
         }
         queue = Task { _ = await task.value }
@@ -166,15 +174,36 @@ final class PresenceStills {
     /// Live Activity: `Look/presence/<botId>/<state>.png`, plus `workers` for working.
     func exportForWidgets(bot: BotSpace, look: Look, custom: PresenceCatalog.Entry?, size: CGFloat = 40, scale: CGFloat = 3) async {
         let folder = Self.widgetFolder(botId: bot.id)
-        try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
-        for state in [BotPresenceState.idle, .thinking, .working, .needs] {
+        let states: [BotPresenceState] = [.idle, .thinking, .working, .needs]
+        let items = states.map { state -> (spec: PresenceSpec, stillKey: String, target: URL, marker: URL) in
             let spec = PresenceSpec(bot: bot, state: state, workers: 2, look: look, size: size, scale: scale, custom: custom)
-            let target = folder.appending(path: state.rawValue + ".png")
-            let marker = folder.appending(path: state.rawValue + ".key")
-            if (try? String(contentsOf: marker, encoding: .utf8)) == spec.stillKey, FileManager.default.fileExists(atPath: target.path) { continue }
-            guard let image = await still(spec), let data = image.pngData() else { continue }
-            try? data.write(to: target, options: .atomic)
-            try? spec.stillKey.write(to: marker, atomically: true, encoding: .utf8)
+            return (
+                spec: spec,
+                stillKey: spec.stillKey,
+                target: folder.appending(path: state.rawValue + ".png"),
+                marker: folder.appending(path: state.rawValue + ".key")
+            )
+        }
+        let checkItems = items.map { (stillKey: $0.stillKey, target: $0.target, marker: $0.marker) }
+        let upToDate = await Task.detached(priority: .utility) { () -> [Bool] in
+            try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            return checkItems.map { item in
+                (try? String(contentsOf: item.marker, encoding: .utf8)) == item.stillKey
+                    && FileManager.default.fileExists(atPath: item.target.path)
+            }
+        }.value
+
+        for (item, skip) in zip(items, upToDate) {
+            if skip { continue }
+            guard let image = await still(item.spec) else { continue }
+            let target = item.target
+            let marker = item.marker
+            let stillKey = item.stillKey
+            await Task.detached(priority: .utility) {
+                guard let data = image.pngData() else { return }
+                try? data.write(to: target, options: .atomic)
+                try? stillKey.write(to: marker, atomically: true, encoding: .utf8)
+            }.value
         }
     }
 
@@ -220,7 +249,7 @@ struct PresenceView: View {
 
     var body: some View {
         let spec = spec
-        let still = PresenceStills.shared.cached(spec) ?? image
+        let still = PresenceStills.shared.memoryCached(spec) ?? image
         let covered = live && liveShown
         ZStack {
             if let still {
@@ -237,7 +266,14 @@ struct PresenceView: View {
         .frame(width: size * max(1, room), height: size * max(1, room))
         .onChange(of: live) { _, _ in liveShown = false }
         .task(id: spec) {
-            guard PresenceStills.shared.cached(spec) == nil else { return }
+            if let hit = PresenceStills.shared.memoryCached(spec) {
+                image = hit
+                return
+            }
+            if let disk = await PresenceStills.shared.loadCached(spec) {
+                image = disk
+                return
+            }
             let rendered = await PresenceStills.shared.still(spec)
             withAnimation(.easeOut(duration: 0.25)) { image = rendered }
         }

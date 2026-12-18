@@ -1,7 +1,8 @@
 // Recordings as a Studio kind: the same `studio_*` provider methods the Talk
 // add-on published over RPC, called in-process by Studio's hub (src/hub.ts).
 import { eachId, type StudioItem, type StudioKind } from "../../kit/contract";
-import { mustGet as requireItem, storeActions, storeSearch, type StudioProviderHandlers } from "../../kit/server/index";
+import { snippets } from "../../kit/format";
+import { mustGet as requireItem, storeActions, type StudioProviderHandlers } from "../../kit/server/index";
 import type { Recording } from "../shared/contract";
 import { NEW_RECORDING_EVENT, PLUGIN_ID, TALK_ICON, formatLength, recordingBadge, recordingHref } from "../shared/format";
 import type { TalkStore } from "./store";
@@ -49,7 +50,7 @@ export const RECORDING_KINDS: StudioKind[] = [
 
 const PREVIEW_CHARS = 140;
 
-export function toStudioItem(recording: Recording, transcript: string): StudioItem {
+export function toStudioItem(recording: Recording, transcript: string = recording.preview): StudioItem {
   const text = transcript.replace(/\s+/g, " ").trim();
   return {
     id: recording.id,
@@ -115,9 +116,9 @@ export function recordingProvider(
     studio_instantiate: unsupported,
     // No panel of its own: the kind's collection is Studio's library filtered to it.
     studio_describe: () => ({ pluginId: PLUGIN_ID, version: 2, panel: null, kinds: RECORDING_KINDS }),
-    studio_get: ({ ids }) => ({ items: ids.flatMap((id) => { const row = store.recording(id); return row ? [toStudioItem(row, store.transcript(id))] : []; }) }),
+    studio_get: ({ ids }) => ({ items: ids.flatMap((id) => { const row = store.recording(id); return row ? [toStudioItem(row)] : []; }) }),
     studio_read: ({ id }) => {
-      const recording = store.recording(id);
+      const recording = store.meta(id);
       if (!recording) return { content: null };
       const notes = recording.meetingNotes;
       return { content: [notes?.summary, store.transcript(id)].filter(Boolean).join("\n\n") };
@@ -125,7 +126,7 @@ export function recordingProvider(
     studio_list: () => {
       const rows = store.list({ includeArchived: true, limit: LIST_LIMIT });
       return {
-        items: rows.map((recording) => toStudioItem(recording, store.transcript(recording.id))),
+        items: rows.map((recording) => toStudioItem(recording)),
         truncated: rows.length === LIST_LIMIT,
       };
     },
@@ -181,9 +182,17 @@ export function recordingProvider(
         await deleteRecording(deps, id);
       },
     }),
-    studio_search: storeSearch({
-      find: (query) => store.list({ query, limit: 200 }),
-      text: (recording) => store.transcript(recording.id),
-    }),
+    studio_search: ({ query }) => {
+      const found = store.list({ query, limit: 200 });
+      const needle = query.trim().toLowerCase();
+      return {
+        ids: found.map((recording) => recording.id),
+        snippets: snippets(found, query, (recording) =>
+          recording.preview.toLowerCase().includes(needle) || (recording.preview.length < 240 && !recording.preview.startsWith("…"))
+            ? recording.preview
+            : store.transcript(recording.id),
+        ),
+      };
+    },
   };
 }

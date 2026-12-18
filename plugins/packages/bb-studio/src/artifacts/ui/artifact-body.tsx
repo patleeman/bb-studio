@@ -2,8 +2,8 @@
 // frame with an opaque origin (the content route also sends a sandbox CSP);
 // images, PDFs and text use the browser's and BB's own viewers. Dragging over
 // an image picks an area to send to the artifact's thread.
-import { useEffect, useState } from "react";
-import { EmptyState, Icon, OUTLINE_BUTTON, cn } from "../../kit/app/index";
+import { useEffect, useRef, useState } from "react";
+import { EmptyState, Icon, OUTLINE_BUTTON, cn, useRetainedActive } from "../../kit/app/index";
 import { errorMessage } from "../../kit/format";
 import { Markdown, experimental_SourceCode as SourceCode, useRpc } from "@get-bb/plugin-sdk/app";
 import type { rpcContract } from "../contract";
@@ -63,6 +63,12 @@ export function ArtifactBody({
   threadId?: string | null;
 }) {
   const src = contentUrl(artifactId, version.id);
+  const active = useRetainedActive();
+  const mediaRef = useRef<HTMLMediaElement | null>(null);
+  const setMediaRef = (node: HTMLMediaElement | null) => { mediaRef.current = node; };
+  useEffect(() => {
+    if (!active) mediaRef.current?.pause();
+  }, [active]);
   const [retry, setRetry] = useState(0);
   const [failedImage, setFailedImage] = useState<string | null>(null);
   const showText = isTextType(version.type) && (version.type !== "html" || view === "source");
@@ -112,14 +118,14 @@ export function ArtifactBody({
     return (
       <div className={cn("flex h-full flex-col items-center justify-center gap-3", dense ? "p-3" : "p-6")}>
         {dense ? null : <p className="max-w-full truncate text-sm font-medium">{version.name}</p>}
-        <audio key={version.id} controls preload="metadata" src={src} aria-label={`Play ${version.name}`} className="w-full max-w-xl" />
+        <audio ref={setMediaRef} key={version.id} controls preload="metadata" src={src} aria-label={`Play ${version.name}`} className="w-full max-w-xl" />
       </div>
     );
   }
   if (version.type === "video") {
     return (
       <div className="flex h-full min-h-0 items-center justify-center bg-black">
-        <video key={version.id} controls preload="metadata" playsInline src={src} aria-label={`Play ${version.name}`} className="max-h-full max-w-full" />
+        <video ref={setMediaRef} key={version.id} controls preload="metadata" playsInline src={src} aria-label={`Play ${version.name}`} className="max-h-full max-w-full" />
       </div>
     );
   }

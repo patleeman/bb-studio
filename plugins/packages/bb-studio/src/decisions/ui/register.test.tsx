@@ -83,3 +83,34 @@ it("disables choices while suggesting a model", async () => {
   expect(document.querySelector("select")!.disabled).toBe(false);
   expect(document.body.textContent).toContain("No available provider has a model");
 });
+
+it("keys JevConnection refreshes on decisions_* settings only and throttles focus refetches by 15s", async () => {
+  vi.useFakeTimers();
+  try {
+    settings.values = { decisions_jevProvider: "auto", autoTitle: false };
+    rpc.call.mockResolvedValue({ provider: "auto", routes: [], problems: [] });
+    await mount("decisions-jev-connection");
+    expect(rpc.call).toHaveBeenCalledTimes(1);
+
+    // Unrelated setting change does not refetch.
+    settings.values = { decisions_jevProvider: "auto", autoTitle: true };
+    await act(async () => { root!.render(<JevConnection />); });
+    expect(rpc.call).toHaveBeenCalledTimes(1);
+
+    // Immediate focus within 15s is throttled.
+    await act(async () => { window.dispatchEvent(new Event("focus")); });
+    expect(rpc.call).toHaveBeenCalledTimes(1);
+
+    // Focus after 15s refetches.
+    await act(async () => { vi.advanceTimersByTime(15_000); window.dispatchEvent(new Event("focus")); });
+    expect(rpc.call).toHaveBeenCalledTimes(2);
+
+    // decisions_* setting change refetches immediately.
+    settings.values = { decisions_jevProvider: "openrouter", autoTitle: true };
+    await act(async () => { root!.render(<JevConnection />); });
+    expect(rpc.call).toHaveBeenCalledTimes(3);
+  } finally {
+    settings.values = {};
+    vi.useRealTimers();
+  }
+});

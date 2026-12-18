@@ -34,41 +34,76 @@ export const TEXT_SCAN_BYTES = 1024 * 1024;
 const TEXT_CACHE_CHARS = 32 * 1024 * 1024;
 const TEXT_CACHE_ENTRIES = 10_000;
 
-type TextCache = { entries: Map<string, string | null>; chars: number };
+type CacheEntry = {
+  text: string | null;
+  htmlText?: string;
+  preview?: { title: string; value: string | null };
+};
+type TextCache = { entries: Map<string, CacheEntry>; chars: number };
 const texts = new WeakMap<ArtifactStore, TextCache>();
 
-/** Drop a store's cached versions when its artifacts are deleted. */
-export function clearArtifactTextCache(store: ArtifactStore): void {
-  texts.delete(store);
+function entryChars(entry: CacheEntry): number {
+  return (entry.text?.length ?? 0) + (entry.htmlText?.length ?? 0);
 }
 
-/** A version's text, for text types under the scan limit. Cached by version. */
-export function artifactText(store: ArtifactStore, artifact: ArtifactWithVersion): string | null {
+function getCache(store: ArtifactStore): TextCache {
   let cache = texts.get(store);
   if (!cache) {
     cache = { entries: new Map(), chars: 0 };
     texts.set(store, cache);
   }
+  return cache;
+}
+
+function trimCache(cache: TextCache): void {
+  while (cache.entries.size > TEXT_CACHE_ENTRIES || cache.chars > TEXT_CACHE_CHARS) {
+    const oldest = cache.entries.entries().next().value as [string, CacheEntry] | undefined;
+    if (!oldest) break;
+    cache.entries.delete(oldest[0]);
+    cache.chars -= entryChars(oldest[1]);
+  }
+}
+
+/** Drop a store's cached versions. */
+export function clearArtifactTextCache(store: ArtifactStore): void {
+  texts.delete(store);
+}
+
+/** Evict only the specified version IDs (e.g. a deleted artifact's versions) from the cache. */
+export function evictArtifactTextCache(store: ArtifactStore, versionIds: readonly string[]): void {
+  const cache = texts.get(store);
+  if (!cache) return;
+  for (const id of versionIds) {
+    const entry = cache.entries.get(id);
+    if (!entry) continue;
+    cache.entries.delete(id);
+    cache.chars -= entryChars(entry);
+  }
+}
+
+function getOrLoadEntry(store: ArtifactStore, artifact: ArtifactWithVersion): CacheEntry {
+  const cache = getCache(store);
   const { version } = artifact;
-  if (cache.entries.has(version.id)) {
-    const text = cache.entries.get(version.id)!;
+  const existing = cache.entries.get(version.id);
+  if (existing) {
     cache.entries.delete(version.id);
-    cache.entries.set(version.id, text);
-    return text;
+    cache.entries.set(version.id, existing);
+    return existing;
   }
   let text: string | null = null;
   if (isTextType(versionType(version)) && version.size <= TEXT_SCAN_BYTES) {
     text = store.bytes(version.sha256)?.toString("utf8") ?? null;
   }
-  cache.entries.set(version.id, text);
-  cache.chars += text?.length ?? 0;
-  while (cache.entries.size > TEXT_CACHE_ENTRIES || cache.chars > TEXT_CACHE_CHARS) {
-    const oldest = cache.entries.entries().next().value as [string, string | null] | undefined;
-    if (!oldest) break;
-    cache.entries.delete(oldest[0]);
-    cache.chars -= oldest[1]?.length ?? 0;
-  }
-  return text;
+  const entry: CacheEntry = { text };
+  cache.entries.set(version.id, entry);
+  cache.chars += entryChars(entry);
+  trimCache(cache);
+  return entry;
+}
+
+/** A version's text, for text types under the scan limit. Cached by version. */
+export function artifactText(store: ArtifactStore, artifact: ArtifactWithVersion): string | null {
+  return getOrLoadEntry(store, artifact).text;
 }
 
 const ENTITIES: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'", nbsp: " " };
@@ -82,26 +117,59 @@ export function htmlText(html: string): string {
     .replace(/&(amp|lt|gt|quot|#39|nbsp);/g, (_, name: string) => ENTITIES[name]!);
 }
 
-/** What search matches and excerpts: the text, with HTML reduced to its words. */
-function searchText(store: ArtifactStore, artifact: ArtifactWithVersion): string | null {
-  const text = artifactText(store, artifact);
-  return text && versionType(artifact.version) === "html" ? htmlText(text) : text;
+function cachedHtmlText(store: ArtifactStore, artifact: ArtifactWithVersion): string | null {
+  const entry = getOrLoadEntry(store, artifact);
+  if (entry.text === null) return null;
+  if (entry.htmlText === undefined) {
+    entry.htmlText = htmlText(entry.text);
+    const cache = texts.get(store);
+    if (cache && cache.entries.get(artifact.version.id) === entry) {
+      cache.chars += entry.htmlText.length;
+      trimCache(cache);
+    }
+  }
+  return entry.htmlText;
 }
 
-function preview(store: ArtifactStore, artifact: ArtifactWithVersion): string | null {
-  const source = artifact.description.trim() || firstLine(artifactText(store, artifact), displayTitle(artifact));
+/** What search matches and excerpts: the text, with HTML reduced to its words. */
+function searchText(store: ArtifactStore, artifact: ArtifactWithVersion): string | null {
+  return versionType(artifact.version) === "html" ? cachedHtmlText(store, artifact) : artifactText(store, artifact);
+}
+
+function formatPreview(source: string | null): string | null {
   if (!source) return null;
   const line = source.replace(/\s+/g, " ").trim();
   return line.length > PREVIEW_CHARS ? `${line.slice(0, PREVIEW_CHARS - 1).trimEnd()}…` : line;
 }
 
+function preview(store: ArtifactStore, artifact: ArtifactWithVersion): string | null {
+  const description = artifact.description.trim();
+  if (description) return formatPreview(description);
+  const title = displayTitle(artifact);
+  const entry = getOrLoadEntry(store, artifact);
+  if (entry.preview && entry.preview.title === title) return entry.preview.value;
+  const value = formatPreview(firstLine(entry.text, title));
+  entry.preview = { title, value };
+  return value;
+}
+
+const FIRST_LINE_SCAN_CHARS = 4096;
+
 /** The first line with words in it that doesn't just repeat the title. */
 function firstLine(text: string | null, title: string): string | null {
   if (!text) return null;
-  for (const line of text.split("\n")) {
+  const limit = Math.min(text.length, FIRST_LINE_SCAN_CHARS);
+  const titleLower = title.trim().toLowerCase();
+  let start = 0;
+  while (start < limit) {
+    const nl = text.indexOf("\n", start);
+    const end = nl === -1 || nl > limit ? limit : nl;
+    const line = text.slice(start, end);
     // Skip markup-only lines like "<!doctype html>" or "---".
     const clean = line.replace(/<[^>]*>/g, "").replace(/^[#>*\-\s`]+/, "").trim();
-    if (clean && clean.toLowerCase() !== title.trim().toLowerCase()) return clean;
+    if (clean && clean.toLowerCase() !== titleLower) return clean;
+    if (nl === -1 || nl >= limit) break;
+    start = nl + 1;
   }
   return null;
 }
@@ -145,7 +213,11 @@ export function artifactProvider(deps: { store: ArtifactStore; changed(id: strin
     // No panel of its own: the kind's collection is Studio's library filtered to it.
     studio_describe: () => ({ pluginId: PLUGIN_ID, version: 2, panel: null, kinds: [ARTIFACT_KIND] }),
     studio_get: ({ ids }) => ({ items: ids.flatMap((id) => { const row = store.get(id); return row ? [toStudioItem(store, row)] : []; }) }),
-    studio_read: ({ id, format }) => { const row = store.get(id); const content = row ? artifactText(store, row) : null; return { content: content && format === "text" && versionType(row!.version) === "html" ? htmlText(content) : content }; },
+    studio_read: ({ id, format }) => {
+      const row = store.get(id);
+      if (!row) return { content: null };
+      return { content: format === "text" && versionType(row.version) === "html" ? cachedHtmlText(store, row) : artifactText(store, row) };
+    },
     studio_list: () => {
       const rows = store.list({ includeArchived: true, limit: LIST_LIMIT });
       return { items: rows.map((a) => toStudioItem(store, a)), truncated: rows.length === LIST_LIMIT };
@@ -198,8 +270,9 @@ export function artifactProvider(deps: { store: ArtifactStore; changed(id: strin
     }),
     studio_delete: each((id) => {
       mustGet(id);
+      const versionIds = store.versions(id).map((version) => version.id);
       store.delete(id);
-      clearArtifactTextCache(store);
+      evictArtifactTextCache(store, versionIds);
       deps.changed(id);
     }),
     studio_search: storeSearch<ArtifactWithVersion>({

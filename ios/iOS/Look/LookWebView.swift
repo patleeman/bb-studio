@@ -161,6 +161,22 @@ final class LookSchemeHandler: NSObject, WKURLSchemeHandler {
         "/presence.html": ("presence", "html", "text/html"),
     ]
 
+    private struct CachedFile: Sendable {
+        let data: Data
+        let type: String
+    }
+
+    private static let cachedFiles: [String: CachedFile] = {
+        var result: [String: CachedFile] = [:]
+        for (path, file) in files {
+            if let resource = Bundle.main.url(forResource: file.name, withExtension: file.ext),
+               let data = try? Data(contentsOf: resource) {
+                result[path] = CachedFile(data: data, type: file.type)
+            }
+        }
+        return result
+    }()
+
     /// The RPC method a request path names, if the page may call it.
     static func rpcMethod(path: String, page: LookPage) -> String? {
         let prefix = "/api/v1/plugins/studio/rpc/"
@@ -173,9 +189,8 @@ final class LookSchemeHandler: NSObject, WKURLSchemeHandler {
         let id = ObjectIdentifier(task)
         live.insert(id)
         guard let url = task.request.url, url.host == "look" else { return finish(task, status: 404, data: Data(), type: "text/plain") }
-        if let file = Self.files[url.path], let resource = Bundle.main.url(forResource: file.name, withExtension: file.ext),
-           let data = try? Data(contentsOf: resource) {
-            return finish(task, status: 200, data: data, type: file.type)
+        if let cached = Self.cachedFiles[url.path] {
+            return finish(task, status: 200, data: cached.data, type: cached.type)
         }
         if let method = Self.rpcMethod(path: url.path, page: page), task.request.httpMethod == "POST", let rpc {
             let body = task.request.httpBody ?? Data("{}".utf8)

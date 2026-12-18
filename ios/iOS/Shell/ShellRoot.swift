@@ -66,7 +66,7 @@ struct ShellRoot: View {
         .dynamicTypeSize(posture.largeType ? .xLarge ... .accessibility5 : .xSmall ... .accessibility5)
         .lookRoot(bot: bot, theme: bot.map(theme))
         .background(ShellGeometryReader { geometry = $0 }.accessibilityHidden(true))
-        .task(id: store.spaces) { await LookExport.run(store: store, client: app.client) }
+        .task(id: LookExport.taskKey(for: store.spaces)) { await LookExport.run(store: store, client: app.client) }
         .onAppear { land() }
         .onChange(of: store.spaces) { _, _ in land() }
         .onChange(of: store.views) { _, _ in land() }

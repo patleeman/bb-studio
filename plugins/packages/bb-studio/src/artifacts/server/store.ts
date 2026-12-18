@@ -71,6 +71,63 @@ export interface SaveResult {
   restored?: boolean;
 }
 
+type JoinedArtifactRow = ArtifactRow & {
+  v_id: string;
+  v_artifact_id: string;
+  v_number: number;
+  v_name: string;
+  v_mime: string;
+  v_size: number;
+  v_sha256: string;
+  v_created_at: number;
+  versions: number;
+};
+
+const SELECT_WITH_VERSION = `
+  SELECT a.*,
+         v.id AS v_id,
+         v.artifact_id AS v_artifact_id,
+         v.number AS v_number,
+         v.name AS v_name,
+         v.mime AS v_mime,
+         v.size AS v_size,
+         v.sha256 AS v_sha256,
+         v.created_at AS v_created_at,
+         s.versions AS versions
+  FROM artifacts a
+  JOIN (
+    SELECT artifact_id, MAX(number) AS max_number, COUNT(*) AS versions
+    FROM artifact_versions
+    GROUP BY artifact_id
+  ) s ON s.artifact_id = a.id
+  JOIN artifact_versions v ON v.artifact_id = a.id AND v.number = s.max_number`;
+
+function toArtifactWithVersion(row: JoinedArtifactRow): ArtifactWithVersion {
+  return {
+    id: row.id,
+    title: row.title,
+    description: row.description,
+    project_id: row.project_id,
+    source_thread_id: row.source_thread_id,
+    source_path: row.source_path,
+    created_at: row.created_at,
+    updated_at: row.updated_at,
+    updated_by: row.updated_by,
+    archived_at: row.archived_at,
+    versions: row.versions,
+    version: {
+      id: row.v_id,
+      artifact_id: row.v_artifact_id,
+      number: row.v_number,
+      name: row.v_name,
+      mime: row.v_mime,
+      size: row.v_size,
+      sha256: row.v_sha256,
+      created_at: row.v_created_at,
+    },
+  };
+}
+
 export class ArtifactStore {
   constructor(
     private readonly db: Database.Database,
@@ -80,30 +137,33 @@ export class ArtifactStore {
   }
 
   get(id: string): ArtifactWithVersion | null {
-    const row = this.db.prepare("SELECT * FROM artifacts WHERE id = ?").get(id) as ArtifactRow | undefined;
-    return row ? this.withVersion(row) : null;
+    const row = this.db
+      .prepare(`${SELECT_WITH_VERSION} WHERE a.id = ?`)
+      .get(id) as JoinedArtifactRow | undefined;
+    return row ? toArtifactWithVersion(row) : null;
   }
 
   list(options: { includeArchived?: boolean; limit?: number; threadId?: string } = {}): ArtifactWithVersion[] {
     const where = [
-      options.includeArchived ? null : "archived_at IS NULL",
-      options.threadId ? "source_thread_id = @threadId" : null,
+      options.includeArchived ? null : "a.archived_at IS NULL",
+      options.threadId ? "a.source_thread_id = @threadId" : null,
     ].filter(Boolean);
     const rows = this.db
       .prepare(
-        `SELECT * FROM artifacts ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
-         ORDER BY updated_at DESC LIMIT @limit`,
+        `${SELECT_WITH_VERSION}
+         ${where.length ? `WHERE ${where.join(" AND ")}` : ""}
+         ORDER BY a.updated_at DESC LIMIT @limit`,
       )
-      .all({ threadId: options.threadId ?? null, limit: options.limit ?? -1 }) as ArtifactRow[];
-    return rows.map((row) => this.withVersion(row));
+      .all({ threadId: options.threadId ?? null, limit: options.limit ?? -1 }) as JoinedArtifactRow[];
+    return rows.map(toArtifactWithVersion);
   }
 
   /** The artifact saved from this file in this thread, if any. */
   findBySource(threadId: string, path: string): ArtifactWithVersion | null {
     const row = this.db
-      .prepare("SELECT * FROM artifacts WHERE source_thread_id = ? AND source_path = ?")
-      .get(threadId, path) as ArtifactRow | undefined;
-    return row ? this.withVersion(row) : null;
+      .prepare(`${SELECT_WITH_VERSION} WHERE a.source_thread_id = ? AND a.source_path = ?`)
+      .get(threadId, path) as JoinedArtifactRow | undefined;
+    return row ? toArtifactWithVersion(row) : null;
   }
 
   versions(id: string): VersionRow[] {
@@ -219,16 +279,6 @@ export class ArtifactStore {
       }
       return removed;
     })();
-  }
-
-  private withVersion(row: ArtifactRow): ArtifactWithVersion {
-    const version = this.db
-      .prepare("SELECT * FROM artifact_versions WHERE artifact_id = ? ORDER BY number DESC LIMIT 1")
-      .get(row.id) as VersionRow;
-    const { versions } = this.db
-      .prepare("SELECT COUNT(*) AS versions FROM artifact_versions WHERE artifact_id = ?")
-      .get(row.id) as { versions: number };
-    return { ...row, version, versions };
   }
 
   /** Two saves in the same millisecond still get distinct revisions. */

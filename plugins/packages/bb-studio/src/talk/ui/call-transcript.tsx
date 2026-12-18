@@ -1,6 +1,7 @@
 // A call recorded before Studio dropped call capture: its transcript as
 // Me / Them turns. Studio no longer records calls; this only reads the ones
 // already saved.
+import { useMemo } from "react";
 import { cn, Icon } from "../../kit/ui/index";
 import type { Segment, Speaker } from "../shared/contract";
 import { formatClock, speakerLabel } from "../shared/format";
@@ -44,8 +45,8 @@ export function callTurns(segments: readonly Segment[]): CallTurn[] {
 }
 
 export function CallTranscript({ segments, onPlay }: { segments: readonly Segment[]; onPlay?: (offsetMs: number) => void }) {
-  const turns = callTurns(segments);
-  const echoes = segments.filter((segment) => segment.echo).length;
+  const turns = useMemo(() => callTurns(segments), [segments]);
+  const echoes = useMemo(() => segments.reduce((count, segment) => count + (segment.echo ? 1 : 0), 0), [segments]);
   if (!turns.length) return <p className="mt-4 text-sm text-muted-foreground">No transcript</p>;
   return (
     <div className="mt-4 flex flex-col gap-3" aria-label="Call transcript">

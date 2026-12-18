@@ -126,6 +126,14 @@ final class SceneStills {
         UserDefaults.standard.string(forKey: "look.sceneMode." + key).flatMap(LookTheme.Mode.init(rawValue:))
     }
 
+    func memoryCached(_ key: String) -> UIImage? {
+        cache.memoryCached(key)
+    }
+
+    func loadCached(_ key: String) async -> UIImage? {
+        await cache.loadCached(key)
+    }
+
     func cached(_ key: String) -> UIImage? {
         cache.cached(key)
     }
@@ -133,7 +141,7 @@ final class SceneStills {
     func still(theme: LookTheme, mode: LookTheme.Mode, size: CGSize, scale: CGFloat, now: Date = Date(), light: SceneLight? = nil) async -> UIImage? {
         guard theme.kind == .scene, size.width > 1, size.height > 1 else { return nil }
         let key = Self.key(theme: theme, mode: mode, size: size, scale: scale, now: now, light: light)
-        if let image = cached(key) { return image }
+        if let image = await loadCached(key) { return image }
         if let running = inFlight[key] { return await running.value }
         let task = Task { @MainActor in await self.render(theme: theme, mode: mode, size: size, scale: scale, light: light, key: key) }
         inFlight[key] = task
@@ -223,7 +231,7 @@ struct SceneBackdrop: View {
         GeometryReader { geo in
             let size = Self.stillSize(geo.size)
             let spot = light?.shifted(by: Self.parallax)
-            let shown = theme.kind == .scene ? SceneStills.shared.cached(SceneStills.key(theme: theme, mode: look.mode, size: size, scale: min(2, scale), light: spot)) ?? image : image
+            let shown = theme.kind == .scene ? SceneStills.shared.memoryCached(SceneStills.key(theme: theme, mode: look.mode, size: size, scale: min(2, scale), light: spot)) ?? image : image
             ZStack {
                 Color(lookHex: theme.scene?.fallback ?? look.tokens.canvas)
                 if !stillOnly, store.liveSceneRuns(foreground: phase == .active) {
@@ -238,7 +246,7 @@ struct SceneBackdrop: View {
             .task(id: "\(theme.id)|\(look.mode)|\(Int(size.width))x\(Int(size.height))|\(hour)\(spot?.key ?? "")") {
                 let key = SceneStills.key(theme: theme, mode: look.mode, size: size, scale: min(2, scale), light: spot)
                 if let chosen = SceneStills.chosenMode(key: key), store.sceneModes[theme.id] != chosen { store.sceneModes[theme.id] = chosen }
-                if let cached = SceneStills.shared.cached(key) {
+                if let cached = await SceneStills.shared.loadCached(key) {
                     image = cached
                 } else {
                     let rendered = await SceneStills.shared.still(theme: theme, mode: look.mode, size: size, scale: min(2, scale), light: spot)
@@ -326,7 +334,7 @@ struct LiveSceneView: UIViewRepresentable {
 
     func updateUIView(_ container: UIView, context: Context) {
         let coordinator = context.coordinator
-        let key = "\(theme)|\(mode.rawValue)|\(Int(size.width))x\(Int(size.height))\(light?.key ?? "")"
+        let key = "\(theme)|\(mode.rawValue)\(light?.key ?? "")"
         let scale = min(2, container.window?.screen.scale ?? 2)
         if coordinator.key != key {
             coordinator.key = key

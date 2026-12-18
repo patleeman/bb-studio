@@ -1,4 +1,5 @@
 // Shared live RPC data. Each active entry owns its polling and visibility work.
+import { useRetainedActive } from "../kit/app/index";
 import { errorMessage } from "../kit/format";
 import { requestGeneration } from "../kit/ui/request-generation";
 import { STUDIO_REALTIME_CHANNEL } from "../kit/contract";
@@ -237,11 +238,14 @@ export function shouldRefreshForSignal(method: string, payload: unknown): boolea
 export function useLive<M extends Method>(method: M, input: RpcInput<M>, options: { enabled?: boolean; pollMs?: number; realtime?: boolean } = {}) {
   const call = useCall();
   const { enabled = true, pollMs = 60_000, realtime = true } = options;
+  const panelActive = useRetainedActive();
+  const active = enabled && panelActive;
   const json = JSON.stringify(input ?? null);
   const key = `${method}:${json}`;
   const freshMs = Math.max(2_000, Math.min(pollMs || 15_000, 15_000));
+  const lastState = useRef<{ key: string; state: LiveState<unknown> } | null>(null);
   const subscribe = useCallback((listener: () => void) => {
-    if (!enabled) return () => {};
+    if (!active) return () => {};
     const entry = liveEntry(key);
     if (entry.evictTimer) {
       clearTimeout(entry.evictTimer);
@@ -282,25 +286,39 @@ export function useLive<M extends Method>(method: M, input: RpcInput<M>, options
         pruneIdleEntries();
       }
     };
-  }, [enabled, key, call, method, json, pollMs]);
-  const getSnapshot = useCallback(
-    () => (enabled ? (liveEntries.get(key)?.state ?? LOADING) : DISABLED),
-    [enabled, key],
-  );
+  }, [active, key, call, method, json, pollMs]);
+  const getSnapshot = useCallback(() => {
+    if (!enabled) return DISABLED;
+    const cached = liveEntries.get(key)?.state;
+    if (cached) return cached;
+    if (!panelActive && lastState.current?.key === key) return lastState.current.state;
+    return LOADING;
+  }, [enabled, panelActive, key]);
   // The erased cache is private; method and input determine the public result.
   const state = useSyncExternalStore(subscribe, getSnapshot, () => DISABLED) as LiveState<PluginRpcResult<Contract[M]>>;
+  if (enabled) lastState.current = { key, state };
   const refresh = useCallback(() => {
-    if (!enabled) return;
+    if (!active) return;
     const entry = liveEntries.get(key);
     if (entry) loadLive(entry);
-  }, [enabled, key]);
+  }, [active, key]);
   const soon = useCallback((payload?: unknown) => {
-    if (!enabled || !realtime) return;
+    if (!active || !realtime) return;
     if (payload !== undefined && !shouldRefreshForSignal(method, payload)) return;
     const entry = liveEntries.get(key);
     if (entry) scheduleLive(entry);
-  }, [enabled, realtime, method, key]);
+  }, [active, realtime, method, key]);
   useRealtime(STUDIO_REALTIME_CHANNEL, soon);
+  // Reconcile when a retained panel returns from parking, since polling and realtime were paused.
+  const previousPanelActive = useRef(panelActive);
+  useEffect(() => {
+    const returned = panelActive && !previousPanelActive.current;
+    previousPanelActive.current = panelActive;
+    if (returned && enabled) {
+      const entry = liveEntries.get(key);
+      if (entry && !entry.inflight) scheduleLive(entry);
+    }
+  }, [panelActive, enabled, key]);
   // Signals are not replayed after a socket reconnect. Reconcile anything
   // created, changed or deleted while this window was disconnected.
   const connection = useRealtimeConnectionState();

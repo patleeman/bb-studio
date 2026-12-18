@@ -4,7 +4,7 @@
 // device kept because the server refused it. The list of recordings is
 // Studio's library filtered to them, with the unsent-audio banner
 // (unsent-notice.tsx).
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { toast } from "sonner";
 import {
   BarCrumb,
@@ -23,6 +23,7 @@ import {
   PAGE_TITLE,
   SECTION_TITLE,
   openAppPath,
+  useRetainedActive,
   WORKSPACE_PATH,
   wantsAlternate,
 } from "../../kit/app/index";
@@ -184,13 +185,17 @@ function toRecordings(replace: boolean): void {
 }
 
 // ── One recording ────────────────────────────────────────────────────────
-function useRecording(id: string) {
+function useRecording(id: string, active: boolean) {
   const rpc = useRpc<TalkRpcContract>();
   const [data, setData] = useState<{ recording: Recording; segments: Segment[] } | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Only the latest request may land; an older one can answer after a newer one.
   const latest = useRef(0);
+  const activeRef = useRef(active);
+  activeRef.current = active;
+  const dirty = useRef(false);
   const refetch = useCallback(() => {
+    dirty.current = false;
     const request = ++latest.current;
     rpc.call("recordings.recording_get", { id }).then(
       (result) => {
@@ -207,20 +212,76 @@ function useRecording(id: string) {
     setData(null);
     refetch();
   }, [refetch]);
+  useEffect(() => {
+    if (active && dirty.current) refetch();
+  }, [active, refetch]);
   useChangedSignal((changed) => {
-    if (changed === id) refetch();
+    if (changed !== id) return;
+    if (activeRef.current) refetch();
+    else dirty.current = true;
   });
   return { rpc, data, error, refetch };
 }
 
 function usePlayer(recordingId: string, segments: readonly Segment[]) {
-  const [state, setState] = useState<PlaybackState>({ positionMs: 0, segmentId: null, playing: false, rate: 1, volume: 1 });
-  const player = useMemo(() => new RecordingPlayer(recordingId, setState,
-    (cause) => toast.error(`Could not play audio: ${errorMessage(cause)}`)), [recordingId]);
+  const listeners = useRef(new Set<() => void>());
+  // Only `playing` and `segmentId` affect the transcript list; `positionMs` ticks at 4 Hz stay inside PlaybackBar.
+  const [status, setStatus] = useState<{ playing: boolean; segmentId: string | null }>({ playing: false, segmentId: null });
+  const player = useMemo(() => new RecordingPlayer(recordingId, (next) => {
+    setStatus((prev) => prev.playing === next.playing && prev.segmentId === next.segmentId ? prev : { playing: next.playing, segmentId: next.segmentId });
+    for (const listener of listeners.current) listener();
+  }, (cause) => toast.error(`Could not play audio: ${errorMessage(cause)}`)), [recordingId]);
   player.segments = segments;
-  useEffect(() => { setState(player.state); return () => player.dispose(); }, [player]);
-  return { ...state, durationMs: player.durationMs, seek: (ms: number, play?: boolean) => player.seek(ms, play),
-    toggle: () => player.toggle(), pause: () => player.pause(), setRate: (rate: number) => player.setRate(rate), setVolume: (volume: number) => player.setVolume(volume) };
+  useEffect(() => {
+    setStatus({ playing: player.state.playing, segmentId: player.state.segmentId });
+    return () => player.dispose();
+  }, [player]);
+  const subscribe = useCallback((listener: () => void) => {
+    listeners.current.add(listener);
+    return () => { listeners.current.delete(listener); };
+  }, []);
+  const getSnapshot = useCallback(() => player.state, [player]);
+  const seek = useCallback((ms: number, play?: boolean) => player.seek(ms, play), [player]);
+  const pause = useCallback(() => player.pause(), [player]);
+  return { player, subscribe, getSnapshot, playing: status.playing, segmentId: status.segmentId, durationMs: player.durationMs, seek, pause };
+}
+
+function PlaybackBar({
+  player,
+  subscribe,
+  getSnapshot,
+  durationMs,
+  follow,
+  onFollowChange,
+}: {
+  player: RecordingPlayer;
+  subscribe: (listener: () => void) => () => void;
+  getSnapshot: () => PlaybackState;
+  durationMs: number;
+  follow: boolean;
+  onFollowChange: (follow: boolean) => void;
+}) {
+  const state = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  return (
+    <section aria-label="Audio playback" className="sticky top-14 z-10 mt-6 border-y border-border bg-background py-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <button type="button" className={OUTLINE_BUTTON} aria-label={state.playing ? "Pause playback" : "Play recording"} onClick={() => player.toggle()}>
+          <Icon name={state.playing ? "Pause" : "Play"} /> {state.playing ? "Pause" : "Play"}
+        </button>
+        <button type="button" className={OUTLINE_BUTTON} aria-label="Back 10 seconds" title="Back 10 seconds" onClick={() => player.seek(state.positionMs - 10_000)}>−10s</button>
+        <button type="button" className={OUTLINE_BUTTON} aria-label="Forward 10 seconds" title="Forward 10 seconds" onClick={() => player.seek(state.positionMs + 10_000)}>+10s</button>
+        <span className="ml-auto text-sm tabular-nums">{formatClock(state.positionMs)} / {formatClock(durationMs)}</span>
+        <select aria-label="Playback speed" className="rounded border border-border bg-background px-1 py-1 text-sm" value={state.rate} onChange={(event) => player.setRate(Number(event.target.value))}>
+          {[0.75, 1, 1.25, 1.5, 2].map((rate) => <option key={rate} value={rate}>{rate}×</option>)}
+        </select>
+      </div>
+      <input type="range" aria-label="Recording position" aria-valuetext={`${formatClock(state.positionMs)} of ${formatClock(durationMs)}`} min={0} max={durationMs} step={100} value={state.positionMs} onChange={(event) => player.seek(Number(event.target.value))} className="mt-3 block w-full cursor-pointer accent-primary" />
+      <div className="mt-2 flex flex-wrap items-center justify-between gap-3 text-xs text-muted-foreground">
+        <label className="flex items-center gap-2"><input type="checkbox" checked={follow} onChange={(event) => onFollowChange(event.target.checked)} /> Follow transcript</label>
+        <label className="flex items-center gap-2">Volume <input type="range" aria-label="Playback volume" min={0} max={1} step={0.05} value={state.volume} onChange={(event) => player.setVolume(Number(event.target.value))} className="w-24 accent-primary" /></label>
+      </div>
+    </section>
+  );
 }
 
 // ── Notes page ───────────────────────────────────────────────────────────
@@ -283,7 +344,8 @@ function NotesRow({ recording, notes }: { recording: Recording; notes: ReturnTyp
 
 /** `onBack` replaces going to Studio's collection, as in a thread's Studio tab. */
 export function RecordingDetail({ id, onBack }: { id: string; onBack?: () => void }) {
-  const { rpc, data, error, refetch } = useRecording(id);
+  const active = useRetainedActive();
+  const { rpc, data, error, refetch } = useRecording(id, active);
   const navigate = useBbNavigate();
   const state = useTalkState();
   const segments = data?.segments ?? [];
@@ -325,9 +387,9 @@ export function RecordingDetail({ id, onBack }: { id: string; onBack?: () => voi
   }, [follow, player.playing, player.segmentId]);
   // Tells the recording pill this page is where the recording lives.
   useEffect(() => {
-    talk.setViewing(id);
+    talk.setViewing(active ? id : null);
     return () => talk.setViewing(null);
-  }, [id]);
+  }, [id, active]);
   // The collection is Studio's.
   const toCollection = useCallback((replace = false) => (onBack ? onBack() : toRecordings(replace)), [onBack]);
   // The recording went away while open: deleted elsewhere, or discarded
@@ -541,24 +603,14 @@ export function RecordingDetail({ id, onBack }: { id: string; onBack?: () => voi
         </div>
 
         {segments.length > 0 && !recording.audioRemoved ? (
-          <section aria-label="Audio playback" className="sticky top-14 z-10 mt-6 border-y border-border bg-background py-3">
-            <div className="flex flex-wrap items-center gap-2">
-              <button type="button" className={OUTLINE_BUTTON} aria-label={player.playing ? "Pause playback" : "Play recording"} onClick={player.toggle}>
-                <Icon name={player.playing ? "Pause" : "Play"} /> {player.playing ? "Pause" : "Play"}
-              </button>
-              <button type="button" className={OUTLINE_BUTTON} aria-label="Back 10 seconds" title="Back 10 seconds" onClick={() => player.seek(player.positionMs - 10_000)}>−10s</button>
-              <button type="button" className={OUTLINE_BUTTON} aria-label="Forward 10 seconds" title="Forward 10 seconds" onClick={() => player.seek(player.positionMs + 10_000)}>+10s</button>
-              <span className="ml-auto text-sm tabular-nums">{formatClock(player.positionMs)} / {formatClock(player.durationMs)}</span>
-              <select aria-label="Playback speed" className="rounded border border-border bg-background px-1 py-1 text-sm" value={player.rate} onChange={(event) => player.setRate(Number(event.target.value))}>
-                {[0.75, 1, 1.25, 1.5, 2].map((rate) => <option key={rate} value={rate}>{rate}×</option>)}
-              </select>
-            </div>
-            <input type="range" aria-label="Recording position" aria-valuetext={`${formatClock(player.positionMs)} of ${formatClock(player.durationMs)}`} min={0} max={player.durationMs} step={100} value={player.positionMs} onChange={(event) => player.seek(Number(event.target.value))} className="mt-3 block w-full cursor-pointer accent-primary" />
-            <div className="mt-2 flex flex-wrap items-center justify-between gap-3 text-xs text-muted-foreground">
-              <label className="flex items-center gap-2"><input type="checkbox" checked={follow} onChange={(event) => setFollow(event.target.checked)} /> Follow transcript</label>
-              <label className="flex items-center gap-2">Volume <input type="range" aria-label="Playback volume" min={0} max={1} step={0.05} value={player.volume} onChange={(event) => player.setVolume(Number(event.target.value))} className="w-24 accent-primary" /></label>
-            </div>
-          </section>
+          <PlaybackBar
+            player={player.player}
+            subscribe={player.subscribe}
+            getSnapshot={player.getSnapshot}
+            durationMs={player.durationMs}
+            follow={follow}
+            onFollowChange={setFollow}
+          />
         ) : null}
 
         <div className="mt-8 flex flex-wrap items-center gap-2">

@@ -44,6 +44,26 @@ final class LookStillCache {
         Int(image.size.width * image.size.height * image.scale * image.scale * 4)
     }
 
+    /// Memory-only lookup, safe to call synchronously from SwiftUI `body`.
+    func memoryCached(_ key: String) -> UIImage? {
+        memory.object(forKey: key as NSString)
+    }
+
+    /// Memory lookup, falling back to an off-main-thread disk read and decode.
+    func loadCached(_ key: String, scale: CGFloat? = nil) async -> UIImage? {
+        let cacheKey = key as NSString
+        if let image = memory.object(forKey: cacheKey) { return image }
+        let url = directory.appending(path: "\(key).\(format.fileExtension)")
+        let image = await Task.detached(priority: .userInitiated) { () -> UIImage? in
+            guard let data = try? Data(contentsOf: url) else { return nil }
+            return scale.map { UIImage(data: data, scale: $0) } ?? UIImage(data: data)
+        }.value
+        if let image {
+            memory.setObject(image, forKey: cacheKey, cost: Self.imageCost(image))
+        }
+        return image
+    }
+
     func cached(_ key: String, scale: CGFloat? = nil) -> UIImage? {
         let cacheKey = key as NSString
         if let image = memory.object(forKey: cacheKey) { return image }

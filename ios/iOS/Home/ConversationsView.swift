@@ -117,6 +117,10 @@ struct ConversationsView: View {
         let isCollapsed = collapse.isCollapsed(sectionBot.id)
         let lines = BotShell.lines(sectionView).filter { !removed.contains($0.threadId) }
         let nests = BotWorkerNests.make(conversations: lines.map(\.threadId), workers: sectionView?.workers ?? [])
+        let conversationsById = Dictionary(
+            (sectionView?.conversations ?? []).map { ($0.threadId, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
         Section {
             BotGroupHeaderRow(
                 bot: sectionBot,
@@ -139,6 +143,7 @@ struct ConversationsView: View {
             }
             if !isCollapsed {
                 ForEach(lines) { line in
+                    let conversation = conversationsById[line.threadId]
                     let nest = nests.nests[line.threadId]
                     let summary = nest.map { WorkerNestSummary.from($0.nodes) }
                     let isExpanded = nest != nil && expandedWorkers.contains(line.threadId)
@@ -156,12 +161,12 @@ struct ConversationsView: View {
                             reparent(draggedId, under: line.threadId)
                             return true
                         }
-                        .swipeActions(edge: .trailing, allowsFullSwipe: true) { archiveAction(line.threadId, in: sectionView) }
+                        .swipeActions(edge: .trailing, allowsFullSwipe: true) { archiveAction(line.threadId, conversation: conversation) }
                         .swipeActions(edge: .leading, allowsFullSwipe: true) { clearNeedsYouAction(line) }
                         .contextMenu {
                             clearNeedsYouAction(line)
-                            moveMenu(for: line, currentBotId: sectionBot.id, in: sectionView)
-                            archiveAction(line.threadId, in: sectionView)
+                            moveMenu(for: line, currentBotId: sectionBot.id, conversation: conversation)
+                            archiveAction(line.threadId, conversation: conversation)
                         }
                     if let nest, isExpanded {
                         HomeExpandedWorkerRows(nest: nest, parent: line.threadId) { open($0, botId: sectionBot.id) }
@@ -178,8 +183,13 @@ struct ConversationsView: View {
         let sectionView = store.view(for: sectionBot.id)
         let lines = BotShell.lines(sectionView).filter { !removed.contains($0.threadId) }
         let nests = BotWorkerNests.make(conversations: lines.map(\.threadId), workers: sectionView?.workers ?? [])
+        let conversationsById = Dictionary(
+            (sectionView?.conversations ?? []).map { ($0.threadId, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
         Section {
             ForEach(lines) { line in
+                let conversation = conversationsById[line.threadId]
                 let nest = nests.nests[line.threadId]
                 let summary = nest.map { WorkerNestSummary.from($0.nodes) }
                 let isExpanded = nest != nil && expandedWorkers.contains(line.threadId)
@@ -197,12 +207,12 @@ struct ConversationsView: View {
                         reparent(draggedId, under: line.threadId)
                         return true
                     }
-                    .swipeActions(edge: .trailing, allowsFullSwipe: true) { archiveAction(line.threadId, in: sectionView) }
+                    .swipeActions(edge: .trailing, allowsFullSwipe: true) { archiveAction(line.threadId, conversation: conversation) }
                     .swipeActions(edge: .leading, allowsFullSwipe: true) { clearNeedsYouAction(line) }
                     .contextMenu {
                         clearNeedsYouAction(line)
-                        moveMenu(for: line, currentBotId: sectionBot.id, in: sectionView)
-                        archiveAction(line.threadId, in: sectionView)
+                        moveMenu(for: line, currentBotId: sectionBot.id, conversation: conversation)
+                        archiveAction(line.threadId, conversation: conversation)
                     }
                 // Its workers are rows of their own when expanded: the conversation's Archive isn't theirs.
                 if let nest, isExpanded {
@@ -243,8 +253,8 @@ struct ConversationsView: View {
 
     /// Archive is the row's trailing action, behind a swipe or a long press. Delete
     /// is only in the conversation's ⋯ menu, behind a confirm with a pause.
-    @ViewBuilder private func archiveAction(_ threadId: String, in sectionView: BotThreadsView?) -> some View {
-        if let conversation = sectionView?.conversations.first(where: { $0.threadId == threadId }), ConversationFinish.canRemove(conversation) {
+    @ViewBuilder private func archiveAction(_ threadId: String, conversation: BotConversation?) -> some View {
+        if let conversation, ConversationFinish.canRemove(conversation) {
             Button { archive(threadId) } label: { Label("Archive", systemImage: "archivebox") }
                 .tint(.indigo)
                 .accessibilityIdentifier("homeArchive-\(threadId)")
@@ -265,8 +275,8 @@ struct ConversationsView: View {
         }
     }
 
-    @ViewBuilder private func moveMenu(for line: BotConversationLine, currentBotId: String, in sectionView: BotThreadsView?) -> some View {
-        if let conversation = sectionView?.conversations.first(where: { $0.threadId == line.threadId }), !conversation.isMain {
+    @ViewBuilder private func moveMenu(for line: BotConversationLine, currentBotId: String, conversation: BotConversation?) -> some View {
+        if let conversation, !conversation.isMain {
             let otherBots = assignableBots.filter { $0.id != currentBotId }
             Menu {
                 Button {

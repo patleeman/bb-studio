@@ -202,6 +202,19 @@ describe("TalkStore", () => {
     expect(store.setKind(REC, "dictation")).toBe(true);
     expect(store.recording(REC)!.kind).toBe("dictation");
   });
+
+  it("returns lightweight metadata via meta() and matches recording() via recordingWithSegments()", () => {
+    const { store } = setup();
+    addSegment(store, REC, "sessiona", 0, 100, 12_000);
+    addSegment(store, REC, "sessiona", 1, 200, 8_000);
+    store.markTranscribed(REC, "sessiona-0", "hello world");
+    expect(store.meta(REC)).toMatchObject({ id: REC, kind: "recording", status: "recording", audioRemoved: false });
+    expect(store.meta("rec_missingmissing")).toBeNull();
+    const combined = store.recordingWithSegments(REC)!;
+    expect(combined.recording).toEqual(store.recording(REC));
+    expect(combined.segments).toEqual(store.segments(REC));
+    expect(store.recordingWithSegments("rec_missingmissing")).toBeNull();
+  });
 });
 
 

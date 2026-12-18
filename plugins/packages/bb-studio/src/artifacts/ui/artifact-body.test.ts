@@ -9,6 +9,7 @@ vi.mock("@get-bb/plugin-sdk/app", () => ({ useRpc: () => rpc, Markdown: ({ conte
 vi.mock("../../kit/app/index", () => ({
   EmptyState: ({ title, children, actions }: { title: string; children: ReactNode; actions: ReactNode }) => createElement("section", {}, title, children, actions),
   Icon: () => null, OUTLINE_BUTTON: "button", cn: (...parts: unknown[]) => parts.filter(Boolean).join(" "),
+  useRetainedActive: () => true,
 }));
 vi.mock("./artifact-quote", () => ({ AreaBox: () => null, useImageArea: () => ({ imgProps: {}, box: null }) }));
 let container: HTMLDivElement;

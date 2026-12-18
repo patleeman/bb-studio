@@ -133,6 +133,24 @@ describe("the Artifacts Studio provider", () => {
     });
     expect(await call("studio_action", { action: "copy-text", ids: [image.id] })).toMatchObject({ text: null });
   });
+
+  it("evicts only the deleted artifact's versions from the text cache and caches derived preview/htmlText", async () => {
+    const { store, call, save } = setup();
+    const kept = save("kept.html", "<h1>Title</h1>\n<p>Keep me cached</p>", { title: "Title" });
+    const doomed = save("doomed.md", "Goodbye", { title: "Doomed" });
+    // Populate cache via list & search.
+    await call("studio_list", null);
+    await call("studio_search", { query: "cached" });
+    // Spy on store.bytes to verify kept stays cached after deleting doomed.
+    const originalBytes = store.bytes.bind(store);
+    let reads = 0;
+    store.bytes = (sha) => { reads++; return originalBytes(sha); };
+    await call("studio_delete", { ids: [doomed.id] });
+    const { items } = await call("studio_list", null);
+    expect(items.find((item: { id: string }) => item.id === kept.id)?.preview).toBe("Keep me cached");
+    expect((await call("studio_search", { query: "cached" })).ids).toEqual([kept.id]);
+    expect(reads).toBe(0);
+  });
 });
 
 describe("htmlText", () => {

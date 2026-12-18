@@ -209,8 +209,11 @@ final class AppModel: ObservableObject {
         _ = realtime.listen { event in
             switch event {
             case .connected,
-                 .pluginSignal("studio", Studio.Channel.bot_threads_changed, _),
-                 .changed(entity: "thread", _, _):
+                 .pluginSignal("studio", Studio.Channel.bot_threads_changed, _):
+                AppBadge.refresh(client)
+            case .changed(entity: "thread", _, let changes):
+                // Streaming text deltas don't change unread or needs-you counts.
+                if !changes.isEmpty && changes.allSatisfy({ $0 == "events-appended" }) { break }
                 AppBadge.refresh(client)
             default: break
             }

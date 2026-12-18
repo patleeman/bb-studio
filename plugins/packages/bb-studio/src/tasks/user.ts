@@ -69,18 +69,70 @@ export class UserTasks {
 
   /** Several task cards' views in one call; a task that is gone reads null. */
   async views(ids: readonly string[]): Promise<{ views: { id: string; view: TaskView | null }[] }> {
-    const views = await Promise.all([...new Set(ids)].map(async (id) => {
-      try { return { id, view: await this.view(id) }; } catch (error) {
-        if (error instanceof Error && error.message === `Task ${id} not found`) return { id, view: null };
-        throw error;
+    const uniqueIds = [...new Set(ids)];
+    if (!uniqueIds.length) return { views: [] };
+    const placeholders = uniqueIds.map(() => "?").join(", ");
+    const foundTasks = this.store.rows(`SELECT record FROM tasks WHERE id IN (${placeholders})`, ...uniqueIds);
+    const taskById = new Map(foundTasks.map((t) => [t.id, t]));
+    const foundIds = [...taskById.keys()];
+
+    const historyById = new Map<string, TaskEvent[]>();
+    if (foundIds.length) {
+      const eventPlaceholders = foundIds.map(() => "?").join(", ");
+      const eventRows = this.store.db
+        .prepare(`SELECT task_id, type, at, data FROM task_events WHERE task_id IN (${eventPlaceholders}) ORDER BY seq`)
+        .all(...foundIds) as ({ task_id: string } & TaskEvent)[];
+      for (const row of eventRows) {
+        let list = historyById.get(row.task_id);
+        if (!list) {
+          list = [];
+          historyById.set(row.task_id, list);
+        }
+        list.push({ type: row.type, at: row.at, data: row.data });
       }
+    }
+
+    const scheduleIds = foundTasks.filter((t) => t.automation?.role === "schedule").map((t) => t.id);
+    const runsById = new Map<string, Task[]>();
+    if (scheduleIds.length) {
+      const schedulePlaceholders = scheduleIds.map(() => "?").join(", ");
+      const runRows = this.store.rows(
+        `SELECT record FROM (SELECT record, parent_id, ROW_NUMBER() OVER (PARTITION BY parent_id ORDER BY created_at DESC, id) AS rn FROM tasks WHERE parent_id IN (${schedulePlaceholders})) WHERE rn <= 10 ORDER BY parent_id, rn`,
+        ...scheduleIds,
+      );
+      for (const run of runRows) {
+        if (!run.parentId) continue;
+        let list = runsById.get(run.parentId);
+        if (!list) {
+          list = [];
+          runsById.set(run.parentId, list);
+        }
+        list.push(run);
+      }
+    }
+
+    const views = await Promise.all(uniqueIds.map(async (id) => {
+      const task = taskById.get(id);
+      if (!task) return { id, view: null };
+      const history = historyById.get(id) ?? [];
+      const runs = task.automation?.role === "schedule" ? (runsById.get(id) ?? []) : null;
+      const view: TaskView = {
+        task,
+        history,
+        todo: inLoopView(task),
+        threads: await this.names([task, ...(runs ?? [])], history),
+        ...(runs ? { runs } : {}),
+      };
+      return { id, view };
     }));
     return { views };
   }
 
   async list() {
     const since = this.store.now() - DONE_LIST_MS;
-    const tasks = this.store.all().filter((t) => t.state !== "dropped" && (!isClosed(t) || (t.closedAt ?? 0) > since) && !(t.automation?.role === "run" && t.owner !== USER_OWNER));
+    const tasks = this.store
+      .rows("SELECT record FROM tasks WHERE state != 'dropped' AND (closed_at IS NULL OR closed_at > ?) ORDER BY rowid", since)
+      .filter((t) => (!isClosed(t) || (t.closedAt ?? 0) > since) && !(t.automation?.role === "run" && t.owner !== USER_OWNER));
     return { tasks, threads: await this.names(tasks), held: this.deps.held() };
   }
 

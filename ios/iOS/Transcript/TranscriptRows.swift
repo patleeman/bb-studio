@@ -63,18 +63,21 @@ extension TranscriptController {
     /// pick up their content when they show.
     func reconfigure(_ changed: [AnyHashable]) {
         var updated: [TranscriptCell] = []
+        var updatedIds: [AnyHashable] = []
         for id in changed {
             guard let indexPath = dataSource.indexPath(for: TranscriptRowID(id)),
                   let cell = collectionView.cellForItem(at: indexPath) as? TranscriptCell else { continue }
             configure(cell, id)
             updated.append(cell)
+            updatedIds.append(id)
         }
         guard !updated.isEmpty else { return }
+        newlyConfigured.subtract(updatedIds)
         measure(updated)
         // A reconfigured row measured before SwiftUI applied it keeps its old
         // height, and nothing else lays out while the reader is still: a
         // photo arriving on a shown message stood over the rows below it.
-        remeasureNextTurn()
+        remeasureNextTurn(for: updatedIds)
     }
 
     /// "Row A is now row B": it keeps its measured height, so the swap that
@@ -85,6 +88,7 @@ extension TranscriptController {
 
     func configure(_ cell: TranscriptCell, _ id: AnyHashable) {
         counters.configures += 1
+        newlyConfigured.insert(id)
         let view = content(id)
         // Its ideal height, as a lazy stack proposes: a row with a flexible
         // `frame(maxHeight:)` (a clamped long message) otherwise grows to
@@ -145,25 +149,63 @@ extension TranscriptController {
     /// UIKit sizes a cell when it shows and when it asks to, not when only
     /// the width changes, and a measure taken before SwiftUI applied a new
     /// configuration is the old size: rows kept heights 20 to 60 pt off
-    /// (a short bubble stood 140 pt tall). After each transcript layout pass
-    /// the rows on screen measure again, and any that changed by more than
-    /// 1 pt go through the layout's own invalidation.
-    /// About ten rows, only when something laid out; nothing at rest.
+    /// (a short bubble stood 140 pt tall). Measure only on width changes,
+    /// when `layout.stale` has visible rows, or for newly configured cells —
+    /// pure scroll-offset `layoutSubviews()` passes skip measuring entirely.
     private func measureStaleCells() {
         guard collectionView.bounds.width > 0 else { return }
-        measure(collectionView.visibleCells)
-        remeasureNextTurn()
+        let widthChanged = collectionView.widthChangedInLastLayout
+        let pending = newlyConfigured
+        newlyConfigured.removeAll()
+        guard widthChanged || !pending.isEmpty || !layout.stale.isEmpty else { return }
+
+        let targets: [UICollectionViewCell]
+        let targetIds: [AnyHashable]
+        if widthChanged {
+            targets = collectionView.visibleCells
+            targetIds = targets.compactMap { cell in
+                guard let indexPath = collectionView.indexPath(for: cell),
+                      layout.ids.indices.contains(indexPath.item) else { return nil }
+                return layout.ids[indexPath.item]
+            }
+        } else {
+            var matchedCells: [UICollectionViewCell] = []
+            var matchedIds: [AnyHashable] = []
+            for cell in collectionView.visibleCells {
+                guard let indexPath = collectionView.indexPath(for: cell),
+                      layout.ids.indices.contains(indexPath.item) else { continue }
+                let id = layout.ids[indexPath.item]
+                if pending.contains(id) || layout.stale.contains(id) {
+                    matchedCells.append(cell)
+                    matchedIds.append(id)
+                }
+            }
+            targets = matchedCells
+            targetIds = matchedIds
+        }
+        guard !targets.isEmpty else { return }
+        measure(targets)
+        remeasureNextTurn(for: targetIds)
     }
 
     /// SwiftUI can apply a new configuration after a measure; look once
-    /// more on the next turn. Nothing changed, nothing is written.
-    private func remeasureNextTurn() {
+    /// more on the next turn for only the rows that changed. Nothing changed, nothing is written.
+    private func remeasureNextTurn(for ids: [AnyHashable]) {
+        guard !ids.isEmpty else { return }
+        pendingRemeasure.formUnion(ids)
         guard !remeasureScheduled else { return }
         remeasureScheduled = true
         DispatchQueue.main.async { [weak self] in
             guard let self else { return }
             self.remeasureScheduled = false
-            self.measure(self.collectionView.visibleCells)
+            let ids = self.pendingRemeasure
+            self.pendingRemeasure.removeAll()
+            let cells = self.collectionView.visibleCells.filter { cell in
+                guard let indexPath = self.collectionView.indexPath(for: cell),
+                      self.layout.ids.indices.contains(indexPath.item) else { return false }
+                return ids.contains(self.layout.ids[indexPath.item])
+            }
+            if !cells.isEmpty { self.measure(cells) }
         }
     }
 
@@ -177,8 +219,13 @@ extension TranscriptController {
             guard let cell = cell as? TranscriptCell, let indexPath = collectionView.indexPath(for: cell),
                   layout.ids.indices.contains(indexPath.item),
                   let original = layout.layoutAttributesForItem(at: indexPath), original.size.width > 0 else { continue }
+            let id = layout.ids[indexPath.item]
             let fitted = cell.preferredLayoutAttributesFitting(original).size.height
-            if abs(fitted - original.size.height) > 1 { sizes.append((indexPath.item, fitted)) }
+            if abs(fitted - original.size.height) > 1 {
+                sizes.append((indexPath.item, fitted))
+            } else {
+                layout.markMeasured(id, height: original.size.height)
+            }
         }
         guard !sizes.isEmpty else { return }
         let before = layout.collectionViewContentSize.height

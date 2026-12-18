@@ -82,6 +82,50 @@ export interface NewSegment {
   file: string;
 }
 
+export type RecordingMeta = Pick<
+  Recording,
+  | "id"
+  | "title"
+  | "titleSource"
+  | "kind"
+  | "status"
+  | "projectId"
+  | "threadId"
+  | "createdAt"
+  | "updatedAt"
+  | "endedAt"
+  | "archived"
+  | "audioRemoved"
+  | "meetingNotes"
+  | "notesPageId"
+  | "call"
+>;
+
+interface RecordingWithStatsRow extends RecordingRow {
+  seg_count: number;
+  seg_duration: number;
+  seg_span: number;
+  seg_pending: number;
+  seg_failed: number;
+}
+
+function summarizeText(segments: readonly { sessionId: string; text: string | null; speaker?: Speaker | null }[]): { wordCount: number; preview: string } {
+  let wordCount = 0;
+  for (const segment of segments) {
+    if (segment.text) wordCount += countWords(segment.text);
+  }
+  if (segments.length === 0) return { wordCount: 0, preview: "" };
+  // Only join enough trailing segments to cover the 240-char preview tail.
+  let start = segments.length;
+  let chars = 0;
+  while (start > 0 && chars < 300) {
+    start--;
+    const text = segments[start]!.text?.trim();
+    if (text) chars += text.length + 1;
+  }
+  return { wordCount, preview: tail(joinTranscript(segments.slice(start)), 240) };
+}
+
 /** A piece the old call helper was transcribing itself: the queue skipped it until it was released. */
 const HELD_UNTIL = 8_640_000_000_000_000;
 
@@ -120,9 +164,51 @@ export class TalkStore {
     return this.recording(input.id)!;
   }
 
+  /** Lightweight metadata lookup: single recordings query with no segment scans. */
+  meta(id: string): RecordingMeta | null {
+    const row = this.row(id);
+    return row ? this.toMeta(row) : null;
+  }
+
   recording(id: string): Recording | null {
     const row = this.row(id);
     return row ? this.toRecording(row) : null;
+  }
+
+  /** Fetches a recording and its segments in two queries, deriving stats from the fetched segments. */
+  recordingWithSegments(id: string): { recording: Recording; segments: Segment[] } | null {
+    const row = this.row(id);
+    if (!row) return null;
+    const segments = this.segments(id);
+    let duration = 0;
+    let pending = 0;
+    let failed = 0;
+    let minStart = Infinity;
+    let maxEnd = -Infinity;
+    const done: Segment[] = [];
+    for (const segment of segments) {
+      duration += segment.durationMs;
+      if (segment.status === "pending") pending++;
+      else if (segment.status === "failed") failed++;
+      else if (segment.status === "done" && !segment.echo) done.push(segment);
+      if (segment.startedAt < minStart) minStart = segment.startedAt;
+      const end = segment.startedAt + segment.durationMs;
+      if (end > maxEnd) maxEnd = end;
+    }
+    const span = segments.length > 0 ? maxEnd - minStart : 0;
+    const { wordCount, preview } = summarizeText(done);
+    return {
+      recording: {
+        ...this.toMeta(row),
+        durationMs: row.call ? span : duration,
+        segmentCount: segments.length,
+        pendingCount: pending,
+        failedCount: failed,
+        wordCount,
+        preview,
+      },
+      segments,
+    };
   }
 
   /**
@@ -133,21 +219,83 @@ export class TalkStore {
     const limit = options.limit ?? 50;
     const query = options.query?.trim();
     const live = options.includeArchived ? "" : "AND r.archived_at IS NULL";
-    const order = options.order === "created" ? "r.created_at DESC, r.id DESC" : "r.updated_at DESC";
+    const rOrder = options.order === "created" ? "r.created_at DESC, r.id DESC" : "r.updated_at DESC";
+    const mOrder = options.order === "created" ? "m.created_at DESC, m.id DESC" : "m.updated_at DESC";
+    const statsSelect = `
+      SELECT m.*,
+             COALESCE(s.seg_count, 0) AS seg_count,
+             COALESCE(s.seg_duration, 0) AS seg_duration,
+             COALESCE(s.seg_span, 0) AS seg_span,
+             COALESCE(s.seg_pending, 0) AS seg_pending,
+             COALESCE(s.seg_failed, 0) AS seg_failed
+      FROM matched m
+      LEFT JOIN (
+        SELECT recording_id,
+               COUNT(*) AS seg_count,
+               COALESCE(SUM(duration_ms), 0) AS seg_duration,
+               COALESCE(MAX(started_at + duration_ms) - MIN(started_at), 0) AS seg_span,
+               COALESCE(SUM(status = 'pending'), 0) AS seg_pending,
+               COALESCE(SUM(status = 'failed'), 0) AS seg_failed
+        FROM segments
+        WHERE recording_id IN (SELECT id FROM matched)
+        GROUP BY recording_id
+      ) s ON s.recording_id = m.id
+      ORDER BY ${mOrder}`;
     const rows = query
       ? (this.db
           .prepare(
-            `SELECT r.* FROM recordings r
-             WHERE (r.title LIKE @like ESCAPE '\\'
-                OR EXISTS (SELECT 1 FROM segments s
-                           WHERE s.recording_id = r.id AND s.text LIKE @like ESCAPE '\\')) ${live}
-             ORDER BY ${order} LIMIT @limit`,
+            `WITH matched AS (
+               SELECT r.* FROM recordings r
+               WHERE (r.title LIKE @like ESCAPE '\\'
+                  OR EXISTS (SELECT 1 FROM segments s
+                             WHERE s.recording_id = r.id AND s.text LIKE @like ESCAPE '\\')) ${live}
+               ORDER BY ${rOrder} LIMIT @limit
+             )
+             ${statsSelect}`,
           )
-          .all({ like: `%${query.replace(/[\\%_]/g, "\\$&")}%`, limit }) as RecordingRow[])
+          .all({ like: `%${query.replace(/[\\%_]/g, "\\$&")}%`, limit }) as RecordingWithStatsRow[])
       : (this.db
-          .prepare(`SELECT * FROM recordings r WHERE 1 ${live} ORDER BY ${order} LIMIT ?`)
-          .all(limit) as RecordingRow[]);
-    return rows.map((row) => this.toRecording(row));
+          .prepare(
+            `WITH matched AS (
+               SELECT r.* FROM recordings r WHERE 1 ${live} ORDER BY ${rOrder} LIMIT ?
+             )
+             ${statsSelect}`,
+          )
+          .all(limit) as RecordingWithStatsRow[]);
+    if (rows.length === 0) return [];
+    const textByRecording = new Map<string, { sessionId: string; text: string | null; speaker: Speaker | null }[]>();
+    const CHUNK = 500;
+    for (let i = 0; i < rows.length; i += CHUNK) {
+      const ids = rows.slice(i, i + CHUNK).map((row) => row.id);
+      const placeholders = ids.map(() => "?").join(", ");
+      const segRows = this.db
+        .prepare(
+          `SELECT recording_id, session_id AS sessionId, text, speaker FROM segments
+           WHERE recording_id IN (${placeholders}) AND status = 'done' AND echo = 0
+           ORDER BY recording_id, started_at, session_id, idx`,
+        )
+        .all(...ids) as { recording_id: string; sessionId: string; text: string | null; speaker: Speaker | null }[];
+      for (const seg of segRows) {
+        let list = textByRecording.get(seg.recording_id);
+        if (!list) {
+          list = [];
+          textByRecording.set(seg.recording_id, list);
+        }
+        list.push(seg);
+      }
+    }
+    return rows.map((row) => {
+      const { wordCount, preview } = summarizeText(textByRecording.get(row.id) ?? []);
+      return {
+        ...this.toMeta(row),
+        durationMs: row.call ? row.seg_span : row.seg_duration,
+        segmentCount: row.seg_count,
+        pendingCount: row.seg_pending,
+        failedCount: row.seg_failed,
+        wordCount,
+        preview,
+      };
+    });
   }
 
   segments(recordingId: string): Segment[] {
@@ -566,18 +714,7 @@ export class TalkStore {
       | undefined;
   }
 
-  private toRecording(row: RecordingRow): Recording {
-    const stats = this.db
-      .prepare(
-        `SELECT COUNT(*) AS count,
-                COALESCE(SUM(duration_ms), 0) AS duration,
-                COALESCE(MAX(started_at + duration_ms) - MIN(started_at), 0) AS span,
-                COALESCE(SUM(status = 'pending'), 0) AS pending,
-                COALESCE(SUM(status = 'failed'), 0) AS failed
-         FROM segments WHERE recording_id = ?`,
-      )
-      .get(row.id) as { count: number; duration: number; span: number; pending: number; failed: number };
-    const transcript = this.transcript(row.id);
+  private toMeta(row: RecordingRow): RecordingMeta {
     return {
       id: row.id,
       title: row.title,
@@ -589,19 +726,41 @@ export class TalkStore {
       createdAt: row.created_at,
       updatedAt: row.updated_at,
       endedAt: row.ended_at,
-      // A call's sides overlap: its length is the time it ran.
-      durationMs: row.call ? stats.span : stats.duration,
-      segmentCount: stats.count,
-      pendingCount: stats.pending,
-      failedCount: stats.failed,
-      // A call's "Me:" and "Them:" labels aren't words anyone said.
-      wordCount: countWords(row.call ? transcript.replace(/(^|\n\n)(?:Me|Them): /g, "$1") : transcript),
-      preview: tail(transcript, 240),
       archived: row.archived_at !== null,
       audioRemoved: row.audio_removed_at !== null,
       meetingNotes: row.meeting_notes ? JSON.parse(row.meeting_notes) as MeetingNotes : null,
       notesPageId: row.notes_page_id ?? null,
       call: row.call ? knownCallInfo(JSON.parse(row.call) as CallInfo) : null,
+    };
+  }
+
+  private toRecording(row: RecordingRow): Recording {
+    const stats = this.db
+      .prepare(
+        `SELECT COUNT(*) AS count,
+                COALESCE(SUM(duration_ms), 0) AS duration,
+                COALESCE(MAX(started_at + duration_ms) - MIN(started_at), 0) AS span,
+                COALESCE(SUM(status = 'pending'), 0) AS pending,
+                COALESCE(SUM(status = 'failed'), 0) AS failed
+         FROM segments WHERE recording_id = ?`,
+      )
+      .get(row.id) as { count: number; duration: number; span: number; pending: number; failed: number };
+    const textRows = this.db
+      .prepare(
+        `SELECT session_id AS sessionId, text, speaker FROM segments
+         WHERE recording_id = ? AND status = 'done' AND echo = 0 ${ORDER}`,
+      )
+      .all(row.id) as { sessionId: string; text: string | null; speaker: Speaker | null }[];
+    const { wordCount, preview } = summarizeText(textRows);
+    return {
+      ...this.toMeta(row),
+      // A call's sides overlap: its length is the time it ran.
+      durationMs: row.call ? stats.span : stats.duration,
+      segmentCount: stats.count,
+      pendingCount: stats.pending,
+      failedCount: stats.failed,
+      wordCount,
+      preview,
     };
   }
 }

@@ -123,18 +123,24 @@ export class TaskStore {
 
   list(filter: TaskListInput & { owner?: string } = {}): Task[] {
     const want = filter.state ?? "open";
-    const out = this.all().filter((t) => {
-      if (filter.owner && t.owner !== filter.owner) return false;
-      if (filter.conversation && t.conversation !== filter.conversation) return false;
-      if (filter.area && t.area?.trim() !== filter.area.trim()) return false;
-      if (filter.project && t.project !== filter.project) return false;
-      if (filter.parentId && t.parentId !== filter.parentId) return false;
-      if (want === "open") return !isClosed(t);
-      if (want === "closed") return isClosed(t);
-      return t.state === want;
-    });
-    out.sort((a, b) => (b.updatedAt - a.updatedAt) || a.id.localeCompare(b.id));
-    return out.slice(0, filter.limit ?? 50);
+    const where: string[] = [];
+    const params: unknown[] = [];
+    if (filter.owner) { where.push("owner = ?"); params.push(filter.owner); }
+    if (filter.conversation) { where.push("conversation = ?"); params.push(filter.conversation); }
+    if (filter.area) { where.push("trim(json_extract(record, '$.area')) = ?"); params.push(filter.area.trim()); }
+    if (filter.project) { where.push("json_extract(record, '$.project') = ?"); params.push(filter.project); }
+    if (filter.parentId) { where.push("parent_id = ?"); params.push(filter.parentId); }
+    if (want === "open") {
+      where.push("state NOT IN ('done', 'dropped', 'failed')");
+    } else if (want === "closed") {
+      where.push("state IN ('done', 'dropped', 'failed')");
+    } else {
+      where.push("state = ?");
+      params.push(want);
+    }
+    params.push(filter.limit ?? 50);
+    const clause = where.length ? `WHERE ${where.join(" AND ")}` : "";
+    return this.rows(`SELECT record FROM tasks ${clause} ORDER BY updated_at DESC, id ASC LIMIT ?`, ...params);
   }
 
   write(task: Task): Task {

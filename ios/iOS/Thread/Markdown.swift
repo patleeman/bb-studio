@@ -410,17 +410,33 @@ struct Directive {
         self.attributes = attributes
     }
 
+    private enum CachedDirective {
+        case none
+        case some(Directive)
+
+        var value: Directive? {
+            switch self {
+            case .none: nil
+            case .some(let directive): directive
+            }
+        }
+    }
+
+    private static let lastCache = StringKeyedCache<CachedDirective>(countLimit: 500)
+
     /// The directive on the reply's last non-empty line, outside code blocks.
     static func last(in text: String) -> Directive? {
         guard text.contains("::") else { return nil }
-        var inCode = false
-        var last: String?
-        for line in text.components(separatedBy: "\n") {
-            let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
-            if trimmed.hasPrefix("```") { inCode.toggle() }
-            if !trimmed.isEmpty { last = inCode ? nil : trimmed }
-        }
-        return last.flatMap(Directive.init(line:))
+        return lastCache.getOrInsert(text) {
+            var inCode = false
+            var last: String?
+            for line in text.components(separatedBy: "\n") {
+                let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
+                if trimmed.hasPrefix("```") { inCode.toggle() }
+                if !trimmed.isEmpty { last = inCode ? nil : trimmed }
+            }
+            return last.flatMap(Directive.init(line:)).map(CachedDirective.some) ?? .none
+        }.value
     }
 
     /// The last line can offer up to five short "emoji label" replies.
