@@ -166,13 +166,13 @@ describe("AiServicesSettingsSection", () => {
     render(<AiServicesSettingsSection />, { wrapper });
 
     fireEvent.click(
-      await screen.findByRole("button", { name: "Test thread titles" }),
+      await screen.findByRole("button", { name: "Test conversation titles" }),
     );
     expect(
       await screen.findByText(/Test failed: .*The sample prompt is empty/u),
     ).toBeTruthy();
     expect(
-      screen.getByRole("button", { name: "Test thread titles" }).textContent,
+      screen.getByRole("button", { name: "Test conversation titles" }).textContent,
     ).toBe("Test");
   });
 });

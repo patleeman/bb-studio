@@ -120,7 +120,7 @@ export function ProjectSelector({
       fallback?.name ??
       (allProjectsSelected ? "All projects" : undefined) ??
       (noProjectSelected
-        ? (noProjectLabel ?? "No project")
+        ? (noProjectLabel ?? "Personal workspace")
         : "Work in a project"));
   const compactTriggerLabel = isLoading
     ? "Loading…"
@@ -130,7 +130,7 @@ export function ProjectSelector({
         ? "All projects"
         : noProjectSelected && noProjectLabel !== undefined
           ? noProjectLabel
-          : "No project"));
+          : "Personal workspace"));
   const triggerIcon =
     isLoading || selected || fallback || allProjectsSelected
       ? "Folder"
