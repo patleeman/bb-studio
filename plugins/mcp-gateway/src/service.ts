@@ -443,19 +443,19 @@ export function createConnectionService(
       return list().filter((connection) => on.has(connection.id));
     },
     access(scope) {
+      const connections = store.list();
+      if (connections.length === 0) return [];
       const rows = new Map(
         switches.rows(scope).map((row) => [row.connectionId, row]),
       );
       const signIns = access.oauth.summaries();
       const needs = access.oauth.needsSignIn();
       const machines = access.oauth.machines();
-      const ordered = store
-        .list()
-        .sort(
-          (a, b) =>
-            connectionNameCollator.compare(a.name, b.name) ||
-            a.slug.localeCompare(b.slug),
-        );
+      const ordered = connections.sort(
+        (a, b) =>
+          connectionNameCollator.compare(a.name, b.name) ||
+          a.slug.localeCompare(b.slug),
+      );
       return ordered.flatMap((connection) => {
         const row = rows.get(connection.id);
         if (row === undefined) return [];
