@@ -184,12 +184,33 @@ export function createViewHelpers({
     return records.map((rec) => ({ threadId: rec.threadId, kind: rec.kind, title: rec.title?.trim() || titles.get(rec.threadId) || "", updatedAt: rec.updatedAt, isMain: rec.isMain === true }));
   };
   const botRows = () => bots.list().map((bot) => ({ id: bot.id, name: bot.name, updatedAt: bot.updatedAt ?? 0 }));
-  const automationTableFor = async (botId?: string) => {
+  const AUTOMATIONS_OVERVIEW_TTL_MS = 5_000;
+  let automationsOverviewCache: { value: { value: unknown } | null; expiresAt: number } | null = null;
+  let automationsOverviewInFlight: Promise<{ value: unknown } | null> | null = null;
+  const readAutomationsOverview = (): Promise<{ value: unknown } | null> => {
+    const now = Date.now();
+    if (automationsOverviewCache && automationsOverviewCache.expiresAt > now) {
+      return Promise.resolve(automationsOverviewCache.value);
+    }
+    if (automationsOverviewInFlight) return automationsOverviewInFlight;
+    const promise = bb.sdk.plugins
+      .callRpc({ pluginId: "automations", method: "automations_overview", input: null as never, outputSchema: z.unknown() })
+      .then((value) => ({ value }), () => null)
+      .then((result) => {
+        automationsOverviewCache = { value: result, expiresAt: Date.now() + AUTOMATIONS_OVERVIEW_TTL_MS };
+        return result;
+      })
+      .finally(() => {
+        if (automationsOverviewInFlight === promise) automationsOverviewInFlight = null;
+      });
+    automationsOverviewInFlight = promise;
+    return promise;
+  };
+  const buildAutomationTable = (botId: string | undefined, overview: { value: unknown } | null) => {
     const bot = bots.stored(botId);
     if (!bot) throw new Error(botId ? `No Bot "${botId}".` : "Make your Bot first.");
     const all = bots.list();
     const dataDir = bb.server.experimental_dataDir;
-    const overview = await bb.sdk.plugins.callRpc({ pluginId: "automations", method: "automations_overview", input: null as never, outputSchema: z.unknown() }).then((value) => ({ value }), () => null);
     const scheduleStatus = (id: string) => { const key = scheduleKey(id); if (!key || !scheduler.has(key)) return null; const status = scheduler.status(key); return { lastRunAt: status.lastRunAt, lastRunStatus: status.lastRunStatus }; };
     return automationTable({
       botId: bot.id,
@@ -202,17 +223,27 @@ export function createViewHelpers({
       bbPlugin: overview ? "on" : "off",
     });
   };
+  const automationTableFor = async (botId?: string) => buildAutomationTable(botId, await readAutomationsOverview());
   const entryTitle = async (kind: "automation" | "todo", id: string): Promise<string | null> => {
     if (kind === "todo") return taskTitle(db, id);
     const ref = parseAutomationRefId(id);
     if (!ref || !bots.list().some((bot) => bot.id === ref.botId)) return null;
     return (await automationTableFor(ref.botId)).rows.find((row) => row.id === ref.rowId)?.name ?? null;
   };
-  const entryRows = async (_query: string, _limit: number): Promise<EntryRow[]> => {
+  const entryRows = async (query: string, _limit: number): Promise<EntryRow[]> => {
+    if (!query.trim()) return [];
     const all = bots.list();
+    if (!all.length) return [];
+    const overview = await readAutomationsOverview();
     const todos: EntryRow[] = [];
-    const tables = await Promise.all(all.map((bot) => automationTableFor(bot.id).catch(() => null)));
-    const rows = tables.flatMap((table) => (table?.rows ?? []).map((row): EntryRow => ({ kind: "automation", id: automationRefId(table!.botId, row.id), title: row.name, updatedAt: row.lastRunAt ?? 0 })));
+    const rows = all.flatMap((bot) => {
+      try {
+        const table = buildAutomationTable(bot.id, overview);
+        return table.rows.map((row): EntryRow => ({ kind: "automation", id: automationRefId(table.botId, row.id), title: row.name, updatedAt: row.lastRunAt ?? 0 }));
+      } catch {
+        return [];
+      }
+    });
     return [...todos, ...rows];
   };
   const newTabSources: NewTabSources = {

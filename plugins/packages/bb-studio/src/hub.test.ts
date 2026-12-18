@@ -85,12 +85,15 @@ describe("StudioHub", () => {
     const hub = new StudioHub(sdk);
     expect((await hub.providers())[0]!.kinds[0]!.label).toBe("Before");
     entry.status = "error";
+    hub.invalidate();
     await hub.providers();
     entry.status = "running";
     label = "Restarted";
+    hub.invalidate();
     expect((await hub.providers())[0]!.kinds[0]!.label).toBe("Restarted");
     Object.assign(entry, { updatedAt: "2026-10-02T00:00:00Z" });
     label = "Updated";
+    hub.invalidate();
     expect((await hub.providers())[0]!.kinds[0]!.label).toBe("Updated");
   });
 
@@ -314,5 +317,36 @@ describe("StudioHub", () => {
     const listBefore = sdk.calls.filter((c) => c === "pages.studio_list").length;
     await Promise.all([hub.overview(new Set(["pages"])), hub.overview(new Set(["pages"]))]);
     expect(sdk.calls.filter((c) => c === "pages.studio_list").length).toBe(listBefore + 2);
+  });
+
+  it("caches resolved providers() for TTL and clears the cache on invalidate()", async () => {
+    vi.useFakeTimers();
+    try {
+      const sdk = fakeSdk({
+        plugins: [plugin("pages")],
+        rpc: { "pages.studio_describe": () => ({ pluginId: "pages", version: 2, panel: "pages", kinds: [kind] }) },
+      });
+      const listSpy = vi.spyOn(sdk.plugins, "list");
+      const discoverSpy = vi.spyOn(sdk.plugins, "experimental_discoverRpc");
+      const hub = new StudioHub(sdk);
+
+      await hub.providers();
+      await hub.providers();
+      await hub.providers();
+      expect(listSpy).toHaveBeenCalledTimes(1);
+      expect(discoverSpy).toHaveBeenCalledTimes(1);
+
+      hub.invalidate();
+      await hub.providers();
+      expect(listSpy).toHaveBeenCalledTimes(2);
+      expect(discoverSpy).toHaveBeenCalledTimes(2);
+
+      await vi.advanceTimersByTimeAsync(10_001);
+      await hub.providers();
+      expect(listSpy).toHaveBeenCalledTimes(3);
+      expect(discoverSpy).toHaveBeenCalledTimes(3);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

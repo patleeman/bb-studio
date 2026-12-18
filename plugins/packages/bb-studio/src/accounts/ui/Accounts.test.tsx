@@ -11,7 +11,7 @@ vi.mock("../../ui/live", () => ({ useCall: () => async () => ({}), useLive: () =
 
 const { AccountsPanel, needsSignIn, signInLabel } = await import("./AccountsPanel");
 const { WarningList, actionLabel, freshWarnings, warningsWindowOptions, watchStep } = await import("./Warnings");
-const { pooledFamily, signedOutPoolAccount } = await import("./notices");
+const { canHaveSignedOutThread, pooledFamily, signedOutPoolAccount } = await import("./notices");
 const { AccountsNotice, AccountsNoticePill, attentionWarnings, noticeText } = await import("./AccountsNotice");
 const { accountNeeds } = await import("../../auth/ui/needs");
 const { openAccounts, setAccountsFooter, useSigningIn } = await import("./store");
@@ -215,6 +215,11 @@ describe("signed-out notices and opening", () => {
     expect(pooledFamily("Claude Code", "Timed out")).toBeNull();
     expect(signedOutPoolAccount(STATUS.accounts, "claude")?.key).toBe("studio:a");
     expect(signedOutPoolAccount([...STATUS.accounts, account({ key: "studio:b" })], "claude")).toBeNull();
+    expect(canHaveSignedOutThread([])).toBe(false);
+    expect(canHaveSignedOutThread([account({ key: "local:claude-code" }), account({ key: "studio:b" })])).toBe(false);
+    expect(canHaveSignedOutThread([account({ key: "studio:a", state: "signed_out" }), account({ key: "studio:b" })])).toBe(false);
+    expect(canHaveSignedOutThread([account({ key: "studio:a", state: "signed_out" })])).toBe(true);
+    expect(canHaveSignedOutThread([account({ key: "local:codex", provider: "codex", state: "signed_out" })])).toBe(true);
   });
 
   it("opens Accounts on the account's inline sign-in, or the sign-in dialog when BB has no footer item", async () => {

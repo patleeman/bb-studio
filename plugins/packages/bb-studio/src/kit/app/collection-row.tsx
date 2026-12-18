@@ -1,6 +1,5 @@
-import type { CSSProperties, ReactNode } from "react";
+import { memo, type CSSProperties } from "react";
 import { plural, relativeTime, untitled } from "../format";
-import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { Icon } from "../ui/icon";
 import { cn } from "../ui/utils";
 import { Badge, Checkbox, Highlight, ItemTile, THUMBNAIL } from "./pieces";
@@ -64,7 +63,7 @@ export function CollectionGroupHeader({
   );
 }
 
-export function CollectionRow({
+export const CollectionRow = memo(function CollectionRow({
   item,
   kind,
   checked,
@@ -83,11 +82,12 @@ export function CollectionRow({
   columns,
   kindLabel,
   projectLabel,
+  menuOpen,
   onPickTag,
   onOpen,
   onToggle,
   onContextMenu,
-  menuContent,
+  onOpenMenu,
 }: {
   item: CollectionItem;
   kind: CollectionKind | undefined;
@@ -107,11 +107,12 @@ export function CollectionRow({
   columns: readonly { id: string; label: string }[];
   kindLabel: string;
   projectLabel: string;
+  menuOpen: boolean;
   onPickTag: (tag: CollectionTag) => void;
   onOpen: (item: CollectionItem) => void;
   onToggle: (item: CollectionItem, range: boolean) => void;
   onContextMenu: (item: CollectionItem, x: number, y: number) => void;
-  menuContent: ReactNode;
+  onOpenMenu: (item: CollectionItem, x: number, y: number) => void;
 }) {
   const subtitle = [showKind ? kindLabel : null, showProject ? projectLabel : null].filter(Boolean).join(" · ");
   const text = searched.trim();
@@ -217,20 +218,25 @@ export function CollectionRow({
         <span className="truncate @max-xl/list:text-xs" title={new Date(item.updatedAt).toLocaleString()}>
           {relativeTime(item.updatedAt)}
         </span>
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <button type="button" aria-label="Actions" className={REVEAL_CLASS} onClick={(event) => event.stopPropagation()}>
-              <Icon name="MoreHorizontal" className="size-4" />
-            </button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="w-56" onClick={(event) => event.stopPropagation()}>
-            {menuContent}
-          </DropdownMenuContent>
-        </DropdownMenu>
+        <button
+          type="button"
+          aria-label="Actions"
+          aria-haspopup="menu"
+          aria-expanded={menuOpen}
+          data-state={menuOpen ? "open" : undefined}
+          className={REVEAL_CLASS}
+          onClick={(event) => {
+            event.stopPropagation();
+            const rect = event.currentTarget.getBoundingClientRect();
+            onOpenMenu(item, rect.right, rect.bottom);
+          }}
+        >
+          <Icon name="MoreHorizontal" className="size-4" />
+        </button>
       </div>
     </div>
   );
-}
+});
 
 export function rowKey(item: CollectionItem, group: string): string {
   return `${group}:${itemKey(item)}`;

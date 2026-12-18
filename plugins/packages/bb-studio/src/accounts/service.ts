@@ -6,6 +6,27 @@ import { localAccountViews, poolAccountView, type PoolSignals, type PoolStatusVi
 import { accountOfWarning, computeWarnings } from "./warnings";
 
 const FRESH_MS = 30_000;
+const THREAD_CACHE_TTL_MS = 30_000;
+const THREAD_CACHE_MAX = 200;
+
+export function hasBlockingAccount(accounts: readonly AccountView[]): boolean {
+  if (!accounts.length) return false;
+  const pooled = new Map<string, boolean>();
+  for (const account of accounts) {
+    if (account.source === "local") {
+      if (account.state === "signed_out") return true;
+      continue;
+    }
+    if (account.state === "disabled") continue;
+    const group = `${account.source}:${account.provider}`;
+    const hasHealthy = pooled.get(group) ?? false;
+    pooled.set(group, hasHealthy || account.state === "ready" || account.state === "limited");
+  }
+  for (const hasHealthy of pooled.values()) {
+    if (!hasHealthy) return true;
+  }
+  return false;
+}
 
 export class WarningStore {
   constructor(private readonly db: Database.Database) {}
@@ -46,6 +67,10 @@ export class AccountsService {
   private latest: AccountsStatus | null = null;
   private checking: Promise<AccountsStatus> | null = null;
   private providerStates: ProviderState[] = [];
+  private statusVersion = 0;
+  private accountsSignature: string | null = null;
+  private readonly threadCache = new Map<string, { at: number; value: ThreadAccount }>();
+  private readonly threadInflight = new Map<string, Promise<ThreadAccount>>();
 
   constructor(private readonly deps: AccountsDeps) {}
 
@@ -97,6 +122,12 @@ export class AccountsService {
     const hidden = new Set(dismissed);
     const warnings = all.filter((warning) => !hidden.has(warning.id));
     const before = this.latest ? JSON.stringify({ a: this.latest.accounts, w: this.latest.warnings }) : null;
+    const nextSignature = JSON.stringify({ a: accounts, p: providers });
+    if (this.accountsSignature !== nextSignature) {
+      this.accountsSignature = nextSignature;
+      this.statusVersion += 1;
+      this.threadCache.clear();
+    }
     this.latest = { checkedAt: now, sources, accounts, warnings, dismissed: dismissed.filter((id) => all.some((warning) => warning.id === id)) };
     if (before !== JSON.stringify({ a: accounts, w: warnings })) this.deps.changed();
     return this.latest;
@@ -128,10 +159,43 @@ export class AccountsService {
   }
 
   async thread(threadId: string): Promise<ThreadAccount> {
-    const [status, thread] = await Promise.all([this.status(), this.deps.thread(threadId).catch(() => null)]);
+    const status = this.latest ?? await this.status();
+    if (this.latest && this.now() - this.latest.checkedAt > FRESH_MS) {
+      void this.status().catch(() => {});
+    }
+    if (!hasBlockingAccount(status.accounts)) return null;
+
+    const now = this.now();
+    const cached = this.threadCache.get(threadId);
+    if (cached && now - cached.at <= THREAD_CACHE_TTL_MS) return cached.value;
+
+    const existing = this.threadInflight.get(threadId);
+    if (existing) return existing;
+
+    const version = this.statusVersion;
+    const providerStates = this.providerStates;
+    const pending = this.resolveThread(threadId, status, providerStates).then((value) => {
+      if (this.statusVersion === version) {
+        this.threadCache.delete(threadId);
+        if (this.threadCache.size >= THREAD_CACHE_MAX) {
+          const oldest = this.threadCache.keys().next().value;
+          if (oldest !== undefined) this.threadCache.delete(oldest);
+        }
+        this.threadCache.set(threadId, { at: this.now(), value });
+      }
+      return value;
+    }).finally(() => {
+      if (this.threadInflight.get(threadId) === pending) this.threadInflight.delete(threadId);
+    });
+    this.threadInflight.set(threadId, pending);
+    return pending;
+  }
+
+  private async resolveThread(threadId: string, status: AccountsStatus, providerStates: readonly ProviderState[]): Promise<ThreadAccount> {
+    const thread = await this.deps.thread(threadId).catch(() => null);
     if (!thread?.providerId) return null;
     const family = providerFamily(thread.providerId);
-    const provider = this.providerStates.find((state) => state.providerId === thread.providerId);
+    const provider = providerStates.find((state) => state.providerId === thread.providerId);
     const pooled = provider ? isProxied(provider) : false;
     if (pooled) {
       const source = thread.mirrored ? "bb" : "studio";

@@ -23,6 +23,7 @@ export interface BuiltinProvider {
   handlers: StudioProviderHandlers;
 }
 const CALL_TIMEOUT_MS = 10_000;
+const PROVIDERS_TTL_MS = 10_000;
 const LIVE_STATES = new Set(["running", "degraded", "starting"]);
 const READ_ONLY_METHODS = new Set<keyof ProviderMethods>(["studio_list", "studio_get", "studio_describe"]);
 
@@ -51,6 +52,7 @@ export class StudioHub {
   private readonly described = new Map<string, { revision: string; expiresAt: number; info: StudioProviderInfo }>();
   private inventory: Map<string, string> | null = null;
   private generation = 0;
+  private providersCache: { key: string; expiresAt: number; value: ProviderView[] } | null = null;
   private providersInFlight: { key: string; promise: Promise<ProviderView[]> } | null = null;
   private overviewInFlight: { key: string; promise: Promise<{ providers: ProviderView[]; items: HubItem[]; truncated: Set<string>; discoveryComplete: boolean }> } | null = null;
 
@@ -76,9 +78,10 @@ export class StudioHub {
     this.builtins = new Map(builtins.map((builtin) => [builtin.pluginId, builtin]));
   }
 
-  /** Marks any in-flight coalesced overview/providers fan-out stale so subsequent callers start a fresh read. */
+  /** Marks any cached or in-flight coalesced overview/providers fan-out stale so subsequent callers start a fresh read. */
   invalidate(): void {
     this.generation += 1;
+    this.providersCache = null;
   }
 
   private snapshotKey(): string {
@@ -123,7 +126,9 @@ export class StudioHub {
     const next = this.inventoryMap((await this.sdk.plugins.list()).plugins);
     const previous = this.inventory;
     this.inventory = next;
-    return new Set(previous ? [...new Set([...previous.keys(), ...next.keys()])].filter(id => previous.get(id) !== next.get(id)) : []);
+    const changed = new Set(previous ? [...new Set([...previous.keys(), ...next.keys()])].filter(id => previous.get(id) !== next.get(id)) : []);
+    if (changed.size) this.providersCache = null;
+    return changed;
   }
 
   call<M extends keyof ProviderMethods>(
@@ -156,13 +161,21 @@ export class StudioHub {
     return mutates ? result.finally(() => this.invalidate()) : result;
   }
 
-  /** Every installed, enabled provider, ready or not. Concurrent calls at the same generation coalesce. */
+  /** Every installed, enabled provider, ready or not. Concurrent calls at the same generation coalesce, and resolved results are cached briefly until TTL or invalidate(). */
   async providers(): Promise<ProviderView[]> {
     const key = this.snapshotKey();
+    if (this.providersCache?.key === key && this.providersCache.expiresAt > Date.now()) {
+      return this.providersCache.value;
+    }
     if (this.providersInFlight?.key === key) return this.providersInFlight.promise;
     // Shared result: callers must not mutate the returned array.
     const promise = this.providerSnapshot()
-      .then((snapshot) => snapshot.providers)
+      .then((snapshot) => {
+        if (this.snapshotKey() === key) {
+          this.providersCache = { key, expiresAt: Date.now() + PROVIDERS_TTL_MS, value: snapshot.providers };
+        }
+        return snapshot.providers;
+      })
       .finally(() => { if (this.providersInFlight?.promise === promise) this.providersInFlight = null; });
     this.providersInFlight = { key, promise };
     return promise;

@@ -1,7 +1,7 @@
 // The Studio collection: one searchable, filterable list of items of any
 // kind, sorted and optionally grouped. Studio renders it for every installed add-on; an add-on that
 // keeps its own page renders it alone for its own kind.
-import type { CSSProperties, ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { plural, untitled } from "../format";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "../ui/dropdown-menu";
 import { Icon } from "../ui/icon";
@@ -33,6 +33,11 @@ import { CollectionGroupHeader, CollectionRow, rowKey } from "./collection-row";
 export type { CollectionTag } from "./tags";
 export { groupItems, itemKey, type ActionResults, type CollectionItem, type CollectionKind, type GroupBy, type Sort } from "./selection";
 export type { CollectionFilter, CollectionHandlers, CreateMenuItem, LeadingGroup } from "./collection-types";
+
+const INITIAL_VISIBLE = 40;
+const VISIBLE_STEP = 40;
+const EMPTY_COLUMNS: readonly { id: string; label: string }[] = [];
+const GRID_COLUMNS = "[grid-template-columns:var(--cols)] @max-3xl/list:[grid-template-columns:var(--cols-narrow)]";
 
 export function CollectionPage({
   title,
@@ -156,7 +161,7 @@ export function CollectionPage({
   const chosenKind = chosenKinds.length === 1 ? kindById.get(chosenKinds[0]!) : undefined;
   const allArchivable = chosen.length > 0 && chosen.every((item) => kindOf(item)?.capabilities?.archive ?? kindOf(item)?.canArchive);
 
-  const columns = single?.columns ?? [];
+  const columns = single?.columns ?? EMPTY_COLUMNS;
   // A column the rows are grouped by would repeat the group header.
   const showKind = !single && grouping !== "kind";
   const showProject = grouping !== "project";
@@ -164,10 +169,77 @@ export function CollectionPage({
   const showTags = tagged;
   // Below 48rem of list width the Kind and Tags columns go (the tile shows
   // the kind, chips follow the name); below 36rem rows stack into a name and a menu.
-  const template = (wide: boolean) =>
-    `minmax(0,1fr)${wide && showKind ? " 110px" : ""}${showProject ? " minmax(0,140px)" : ""}${wide && showTags ? " 150px" : ""}${columns.map(() => " 90px").join("")} 120px`;
-  const gridTemplate = { "--cols": template(true), "--cols-narrow": template(false) } as CSSProperties;
-  const gridColumns = "[grid-template-columns:var(--cols)] @max-3xl/list:[grid-template-columns:var(--cols-narrow)]";
+  const gridTemplate = useMemo<CSSProperties>(() => {
+    const template = (wide: boolean) =>
+      `minmax(0,1fr)${wide && showKind ? " 110px" : ""}${showProject ? " minmax(0,140px)" : ""}${wide && showTags ? " 150px" : ""}${columns.map(() => " 90px").join("")} 120px`;
+    return { "--cols": template(true), "--cols-narrow": template(false) } as CSSProperties;
+  }, [showKind, showProject, showTags, columns]);
+  const gridColumns = GRID_COLUMNS;
+
+  const handleContextMenu = useCallback(
+    (target: CollectionItem, x: number, y: number) => setRowContext({ item: target, x, y, align: "start" }),
+    [setRowContext],
+  );
+  const handleOpenMenu = useCallback(
+    (target: CollectionItem, x: number, y: number) =>
+      setRowContext((current) =>
+        current && current.align === "end" && itemKey(current.item) === itemKey(target)
+          ? null
+          : { item: target, x, y, align: "end" },
+      ),
+    [setRowContext],
+  );
+
+  // Progressive rendering: mount the first 40 rows immediately and expand on
+  // scroll (or click) so switching tabs doesn't commit thousands of DOM nodes.
+  const resetKey = `${kindFilter}\0${project}\0${tagFilter}\0${archived ? 1 : 0}\0${searched}\0${grouping}\0${sort.key}:${sort.descending ? 1 : 0}\0${leadingGroup?.id ?? ""}`;
+  const [paging, setPaging] = useState({ resetKey, count: INITIAL_VISIBLE });
+  const visibleCount = paging.resetKey === resetKey ? paging.count : INITIAL_VISIBLE;
+  const showMore = useCallback(() => {
+    setPaging((current) => ({
+      resetKey,
+      count: (current.resetKey === resetKey ? current.count : INITIAL_VISIBLE) + VISIBLE_STEP,
+    }));
+  }, [resetKey]);
+
+  let remaining = 0;
+  const visibleGroups: { group: NonNullable<typeof groups>[number]; open: boolean; items: CollectionItem[] }[] = [];
+  if (groups) {
+    let budget = visibleCount;
+    for (const group of groups) {
+      const open = !collapsed.has(group.id);
+      if (!open) {
+        if (remaining === 0) visibleGroups.push({ group, open: false, items: [] });
+        continue;
+      }
+      if (budget <= 0) {
+        remaining += group.items.length;
+        continue;
+      }
+      const slice = group.items.slice(0, budget);
+      budget -= slice.length;
+      remaining += group.items.length - slice.length;
+      visibleGroups.push({ group, open: true, items: slice });
+    }
+  } else {
+    remaining = Math.max(0, shown.length - visibleCount);
+  }
+  const visibleFlat = groups ? null : shown.slice(0, visibleCount);
+
+  const sentinelRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (remaining <= 0 || typeof IntersectionObserver === "undefined") return;
+    const node = sentinelRef.current;
+    if (!node) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) showMore();
+      },
+      { rootMargin: "200px" },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [remaining, showMore]);
 
   const header = (label: string, key: SortKey | null, className?: string) => {
     const active = key !== null && sort.key === key;
@@ -203,6 +275,7 @@ export function CollectionPage({
     />
   );
 
+  const openMenuKey = rowContext?.align === "end" ? itemKey(rowContext.item) : null;
   const renderRow = (item: CollectionItem, group: string) => {
     const key = itemKey(item);
     return (
@@ -226,11 +299,12 @@ export function CollectionPage({
         columns={columns}
         kindLabel={kindLabel(item)}
         projectLabel={projectLabel(item)}
+        menuOpen={openMenuKey === key}
         onPickTag={pickTag}
         onOpen={handlers.onOpen}
         onToggle={toggle}
-        onContextMenu={(target, x, y) => setRowContext({ item: target, x, y })}
-        menuContent={rowMenuItems(item)}
+        onContextMenu={handleContextMenu}
+        onOpenMenu={handleOpenMenu}
       />
     );
   };
@@ -250,11 +324,17 @@ export function CollectionPage({
       </StudioBar>
       {splitAnchor}
       {rowContext ? (
-        <DropdownMenu key={`${rowContext.x},${rowContext.y}`} open modal={false} onOpenChange={(open) => !open && setRowContext(null)}>
+        <DropdownMenu key={`${itemKey(rowContext.item)}:${rowContext.x},${rowContext.y}`} open modal={false} onOpenChange={(open) => !open && setRowContext(null)}>
           <DropdownMenuTrigger asChild>
             <span aria-hidden className="pointer-events-none fixed size-px" style={{ left: rowContext.x, top: rowContext.y }} />
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="start" sideOffset={0} className="w-56" aria-label={`${untitled(rowContext.item.title)} options`}>
+          <DropdownMenuContent
+            align={rowContext.align ?? "start"}
+            sideOffset={rowContext.align === "end" ? 4 : 0}
+            className="w-56"
+            aria-label={`${untitled(rowContext.item.title)} options`}
+            onClick={(event) => event.stopPropagation()}
+          >
             {rowMenuItems(rowContext.item)}
           </DropdownMenuContent>
         </DropdownMenu>
@@ -401,32 +481,40 @@ export function CollectionPage({
                   {header("Last activity", "updatedAt")}
                 </div>
                 {groups
-                  ? groups.map((group) => {
-                      const open = !collapsed.has(group.id);
-                      return (
-                        <div key={`group:${group.id}`} role="rowgroup" aria-label={group.label}>
-                          <CollectionGroupHeader
-                            id={group.id}
-                            label={group.label}
-                            count={group.items.length}
-                            open={open}
-                            leadingGroup={leadingGroup}
-                            grouping={grouping}
-                            kinds={kinds}
-                            tagById={tagById}
-                            onToggle={() =>
-                              setCollapsed((previous) => {
-                                const next = new Set(previous);
-                                if (!next.delete(group.id)) next.add(group.id);
-                                return next;
-                              })
-                            }
-                          />
-                          {open ? group.items.map((item) => renderRow(item, group.id)) : null}
-                        </div>
-                      );
-                    })
-                  : shown.map((item) => renderRow(item, ""))}
+                  ? visibleGroups.map(({ group, open, items: groupItemsSlice }) => (
+                      <div key={`group:${group.id}`} role="rowgroup" aria-label={group.label}>
+                        <CollectionGroupHeader
+                          id={group.id}
+                          label={group.label}
+                          count={group.items.length}
+                          open={open}
+                          leadingGroup={leadingGroup}
+                          grouping={grouping}
+                          kinds={kinds}
+                          tagById={tagById}
+                          onToggle={() =>
+                            setCollapsed((previous) => {
+                              const next = new Set(previous);
+                              if (!next.delete(group.id)) next.add(group.id);
+                              return next;
+                            })
+                          }
+                        />
+                        {open ? groupItemsSlice.map((item) => renderRow(item, group.id)) : null}
+                      </div>
+                    ))
+                  : visibleFlat!.map((item) => renderRow(item, ""))}
+              </div>
+            ) : null}
+            {remaining > 0 ? (
+              <div ref={sentinelRef} className="flex justify-center py-3">
+                <button
+                  type="button"
+                  className="rounded-md px-3 py-1.5 text-xs text-muted-foreground hover:bg-state-hover hover:text-foreground"
+                  onClick={showMore}
+                >
+                  Show more ({remaining} remaining)
+                </button>
               </div>
             ) : null}
           </div>

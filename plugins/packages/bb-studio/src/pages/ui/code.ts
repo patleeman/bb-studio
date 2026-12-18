@@ -3,7 +3,7 @@
 // (half a megabyte) and Ruby and PHP (a dozen embedded grammars each) are
 // left out; their code shows as plain text.
 import { createCodeBlockSpec } from "@blocknote/core";
-import { createHighlighterCore, type HighlighterGeneric } from "shiki/core";
+import { createHighlighterCore, type HighlighterGeneric, type LanguageInput } from "shiki/core";
 import { createJavaScriptRegexEngine } from "shiki/engine/javascript";
 
 export const CODE_LANGUAGES: Record<string, { name: string; aliases?: string[] }> = {
@@ -42,39 +42,88 @@ export function codeLanguageId(language: string): string {
   return "text";
 }
 
-/** Typed for `SyntaxHighlightingExtension`, which takes a highlighter of any languages. */
+const LANGUAGE_LOADERS: Record<string, () => Promise<LanguageInput>> = {
+  typescript: () => import("shiki/langs/typescript.mjs"),
+  tsx: () => import("shiki/langs/tsx.mjs"),
+  javascript: () => import("shiki/langs/javascript.mjs"),
+  jsx: () => import("shiki/langs/jsx.mjs"),
+  json: () => import("shiki/langs/json.mjs"),
+  python: () => import("shiki/langs/python.mjs"),
+  shellscript: () => import("shiki/langs/shellscript.mjs"),
+  go: () => import("shiki/langs/go.mjs"),
+  rust: () => import("shiki/langs/rust.mjs"),
+  sql: () => import("shiki/langs/sql.mjs"),
+  html: () => import("shiki/langs/html.mjs"),
+  css: () => import("shiki/langs/css.mjs"),
+  yaml: () => import("shiki/langs/yaml.mjs"),
+  markdown: () => import("shiki/langs/markdown.mjs"),
+  diff: () => import("shiki/langs/diff.mjs"),
+  java: () => import("shiki/langs/java.mjs"),
+  kotlin: () => import("shiki/langs/kotlin.mjs"),
+  swift: () => import("shiki/langs/swift.mjs"),
+  c: () => import("shiki/langs/c.mjs"),
+  csharp: () => import("shiki/langs/csharp.mjs"),
+  toml: () => import("shiki/langs/toml.mjs"),
+  dockerfile: () => import("shiki/langs/docker.mjs"),
+  graphql: () => import("shiki/langs/graphql.mjs"),
+  xml: () => import("shiki/langs/xml.mjs"),
+};
+
+let highlighterPromise: Promise<HighlighterGeneric<any, any>> | null = null;
+
+/**
+ * Shared singleton highlighter for `SyntaxHighlightingExtension`.
+ * Only the two themes are loaded upfront; individual TextMate grammars are
+ * compiled lazily via `loadLanguage` when a code block actually uses them.
+ */
 export function createHighlighter(): Promise<HighlighterGeneric<any, any>> {
-  return createHighlighterCore({
-    // A light and a dark theme, so BlockNote colours tokens for either.
-    themes: [import("shiki/themes/github-light.mjs"), import("shiki/themes/github-dark.mjs")],
-    langs: [
-      import("shiki/langs/typescript.mjs"),
-      import("shiki/langs/tsx.mjs"),
-      import("shiki/langs/javascript.mjs"),
-      import("shiki/langs/jsx.mjs"),
-      import("shiki/langs/json.mjs"),
-      import("shiki/langs/python.mjs"),
-      import("shiki/langs/shellscript.mjs"),
-      import("shiki/langs/go.mjs"),
-      import("shiki/langs/rust.mjs"),
-      import("shiki/langs/sql.mjs"),
-      import("shiki/langs/html.mjs"),
-      import("shiki/langs/css.mjs"),
-      import("shiki/langs/yaml.mjs"),
-      import("shiki/langs/markdown.mjs"),
-      import("shiki/langs/diff.mjs"),
-      import("shiki/langs/java.mjs"),
-      import("shiki/langs/kotlin.mjs"),
-      import("shiki/langs/swift.mjs"),
-      import("shiki/langs/c.mjs"),
-      import("shiki/langs/csharp.mjs"),
-      import("shiki/langs/toml.mjs"),
-      import("shiki/langs/docker.mjs"),
-      import("shiki/langs/graphql.mjs"),
-      import("shiki/langs/xml.mjs"),
-    ],
-    engine: createJavaScriptRegexEngine(),
-  }) as Promise<HighlighterGeneric<any, any>>;
+  if (!highlighterPromise) {
+    highlighterPromise = createHighlighterCore({
+      // A light and a dark theme, so BlockNote colours tokens for either.
+      themes: [import("shiki/themes/github-light.mjs"), import("shiki/themes/github-dark.mjs")],
+      langs: [],
+      engine: createJavaScriptRegexEngine(),
+    })
+      .then((highlighter) => {
+        const rawLoadLanguage = highlighter.loadLanguage.bind(highlighter);
+        const pending = new Map<string, Promise<void>>();
+        const wrappedLoadLanguage = async (...langs: unknown[]) => {
+          for (const lang of langs) {
+            if (typeof lang === "string") {
+              const id = codeLanguageId(lang);
+              const loader = LANGUAGE_LOADERS[id];
+              if (!loader) throw new Error(`Unsupported code language: ${lang}`);
+              if (!highlighter.getLoadedLanguages().includes(id)) {
+                let task = pending.get(id);
+                if (!task) {
+                  task = loader()
+                    .then((grammar) => rawLoadLanguage(grammar))
+                    .finally(() => {
+                      pending.delete(id);
+                    });
+                  pending.set(id, task);
+                }
+                await task;
+              }
+              // BlockNote checks `getLoadedLanguages().includes(lang)`; fail if Shiki
+              // didn't register the exact alias so BlockNote caches the miss once.
+              if (!highlighter.getLoadedLanguages().includes(lang)) {
+                throw new Error(`Code language alias not registered by grammar: ${lang}`);
+              }
+            } else {
+              await rawLoadLanguage(lang as LanguageInput);
+            }
+          }
+        };
+        (highlighter as unknown as { loadLanguage: typeof wrappedLoadLanguage }).loadLanguage = wrappedLoadLanguage;
+        return highlighter as HighlighterGeneric<any, any>;
+      })
+      .catch((error) => {
+        highlighterPromise = null;
+        throw error;
+      });
+  }
+  return highlighterPromise;
 }
 
 const base = createCodeBlockSpec({ supportedLanguages: CODE_LANGUAGES });

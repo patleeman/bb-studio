@@ -138,14 +138,56 @@ function moveElement(element: HTMLElement, destination: HTMLElement) {
 }
 
 type ScrollPosition = { node: HTMLElement; top: number; left: number };
-const scrollPositions = (element: HTMLElement): ScrollPosition[] => [element, ...element.querySelectorAll<HTMLElement>("*")]
-  .filter(node => node.scrollTop || node.scrollLeft).map(node => ({ node, top: node.scrollTop, left: node.scrollLeft }));
+// Track only descendants that have actually scrolled via a single passive
+// capture listener per panel instead of scanning every DOM node on navigation.
+const scrolledNodes = new WeakMap<HTMLElement, Set<HTMLElement>>();
+
+function trackScroll(panel: HTMLElement): () => void {
+  let set = scrolledNodes.get(panel);
+  if (!set) {
+    set = new Set();
+    scrolledNodes.set(panel, set);
+  }
+  const onScroll = (event: Event) => {
+    const target = event.target;
+    if (!(target instanceof HTMLElement)) return;
+    if (target.scrollTop || target.scrollLeft) set.add(target);
+    else set.delete(target);
+  };
+  panel.addEventListener("scroll", onScroll, { capture: true, passive: true });
+  return () => {
+    panel.removeEventListener("scroll", onScroll, { capture: true });
+  };
+}
+
+function scrollPositions(element: HTMLElement): ScrollPosition[] {
+  const result: ScrollPosition[] = [];
+  if (element.scrollTop || element.scrollLeft) {
+    result.push({ node: element, top: element.scrollTop, left: element.scrollLeft });
+  }
+  const tracked = scrolledNodes.get(element);
+  if (!tracked) return result;
+  for (const node of tracked) {
+    if (!node.isConnected || !element.contains(node)) {
+      tracked.delete(node);
+      continue;
+    }
+    if (node === element) continue;
+    if (node.scrollTop || node.scrollLeft) {
+      result.push({ node, top: node.scrollTop, left: node.scrollLeft });
+    } else {
+      tracked.delete(node);
+    }
+  }
+  return result;
+}
 
 function RetainedPanel({ view, pluginId, parking, children }: { view: PanelView; pluginId: string; parking: RefObject<HTMLDivElement | null>; children: ReactNode }) {
   const [element] = useState(() => document.createElement("div"));
   // Scroll resets inside the hidden parking spot, so it's read before parking.
   const parkedScroll = useRef<ScrollPosition[] | null>(null);
   const [returns, setReturns] = useState(0);
+  useLayoutEffect(() => trackScroll(element), [element]);
   useLayoutEffect(() => {
     const park = () => {
       if (!parking.current || element.parentElement !== view.element) return;

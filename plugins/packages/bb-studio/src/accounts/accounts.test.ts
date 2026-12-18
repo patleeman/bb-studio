@@ -562,3 +562,96 @@ describe("no provider signed in", () => {
     expect(NO_PROVIDER_WARNING).toMatchObject({ title: "No provider signed in", action: "sign_in", target: null });
   });
 });
+
+describe("thread lookup short-circuit, caching and stale-while-revalidate", () => {
+  it("short-circuits without calling deps.thread when no accounts exist or all pools are healthy", async () => {
+    let threadCalls = 0;
+    const empty = serviceOn(studioDb(), { accounts: [] }, true, {
+      thread: async () => { threadCalls += 1; return { providerId: "claude-code", mirrored: false }; },
+    });
+    expect(await empty.thread("thr_1")).toBeNull();
+    expect(threadCalls).toBe(0);
+
+    const healthyPool = serviceOn(studioDb(), {
+      accounts: [
+        summary({ id: CLAUDE }),
+        summary({ id: SPARE, error: "OAuth refresh failed with HTTP 400. invalid_grant.", status: "error" }),
+      ],
+    }, true, {
+      providers: async () => [{ providerId: "claude-code", displayName: "Claude Code", status: "ready", planLabel: "Proxied", accountEmail: null, loginCommand: "claude auth login" }],
+      thread: async () => { threadCalls += 1; return { providerId: "claude-code", mirrored: false }; },
+    });
+    expect(await healthyPool.thread("thr_2")).toBeNull();
+    expect(threadCalls).toBe(0);
+  });
+
+  it("caches per-threadId within TTL, deduplicates in-flight calls, and invalidates when accounts change", async () => {
+    let now = NOW;
+    let threadCalls = 0;
+    let releaseThread!: () => void;
+    let gate: Promise<void> | null = new Promise<void>((resolve) => { releaseThread = resolve; });
+    const pool = { accounts: [summary({ id: CLAUDE, error: "OAuth refresh failed with HTTP 400. invalid_grant.", status: "error" })] };
+    const service = serviceOn(studioDb(), pool, true, {
+      now: () => now,
+      providers: async () => [{ providerId: "claude-code", displayName: "Claude Code", status: "ready", planLabel: "Proxied", accountEmail: null, loginCommand: "claude auth login" }],
+      thread: async () => {
+        threadCalls += 1;
+        if (gate) { const pending = gate; gate = null; await pending; }
+        return { providerId: "claude-code", mirrored: false };
+      },
+    });
+    await service.status(true);
+
+    // Concurrent calls for the same threadId deduplicate into a single deps.thread call.
+    const first = service.thread("thr_1");
+    const second = service.thread("thr_1");
+    releaseThread();
+    const [r1, r2] = await Promise.all([first, second]);
+    expect(r1).toMatchObject({ accountKey: `studio:${CLAUDE}`, state: "signed_out" });
+    expect(r2).toEqual(r1);
+    expect(threadCalls).toBe(1);
+
+    // Within TTL (30s): hits cache.
+    now += 10_000;
+    expect(await service.thread("thr_1")).toEqual(r1);
+    expect(threadCalls).toBe(1);
+
+    // Past TTL: re-fetches thread metadata.
+    now += 25_000;
+    await service.status(true);
+    expect(await service.thread("thr_1")).toEqual(r1);
+    expect(threadCalls).toBe(2);
+
+    // When accounts change (user signs back in): cache is invalidated immediately.
+    pool.accounts = [summary({ id: CLAUDE })];
+    await service.status(true);
+    expect(await service.thread("thr_1")).toBeNull();
+    expect(threadCalls).toBe(2); // short-circuited!
+  });
+
+  it("uses stale-while-revalidate instead of blocking thread() on a slow status refresh", async () => {
+    let now = NOW;
+    let statusCalls = 0;
+    let resolveSlowRefresh!: () => void;
+    let slowRefresh = false;
+    const service = serviceOn(studioDb(), { accounts: [] }, true, {
+      now: () => now,
+      studioPool: async () => {
+        statusCalls += 1;
+        if (slowRefresh) await new Promise<void>((resolve) => { resolveSlowRefresh = resolve; });
+        return { accounts: [] };
+      },
+    });
+    await service.status(true);
+    expect(statusCalls).toBe(1);
+
+    // Advance past FRESH_MS (30s) and make the next refresh block.
+    now += 60_000;
+    slowRefresh = true;
+    // thread() must resolve immediately without awaiting resolveSlowRefresh!
+    const result = await service.thread("thr_fast");
+    expect(result).toBeNull();
+    expect(statusCalls).toBe(2);
+    resolveSlowRefresh();
+  });
+});

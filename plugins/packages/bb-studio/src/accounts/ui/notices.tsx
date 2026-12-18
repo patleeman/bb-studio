@@ -18,18 +18,45 @@ export function SignedOutLine({ name, source, onSignIn, compact = false }: { nam
   );
 }
 
+export function canHaveSignedOutThread(accounts: readonly AccountView[]): boolean {
+  if (!accounts.length) return false;
+  const pooled = new Map<string, { healthy: boolean; signedOut: boolean }>();
+  for (const account of accounts) {
+    if (account.source === "local") {
+      if (account.state === "signed_out") return true;
+      continue;
+    }
+    if (account.state === "disabled") continue;
+    const group = `${account.source}:${account.provider}`;
+    const entry = pooled.get(group) ?? { healthy: false, signedOut: false };
+    if (account.state === "ready" || account.state === "limited") entry.healthy = true;
+    if (account.state === "signed_out") entry.signedOut = true;
+    pooled.set(group, entry);
+  }
+  for (const entry of pooled.values()) {
+    if (!entry.healthy && entry.signedOut) return true;
+  }
+  return false;
+}
+
 export function ThreadSignedOutBanner({ threadId }: { threadId: string }) {
   const call = useCall();
   const live = useLive("accounts.status", {}, { pollMs: 60_000 });
   const [account, setAccount] = useState<ThreadAccount>(null);
-  const version = live.data?.checkedAt ?? 0;
+  const accounts = live.data?.accounts ?? null;
+  const couldBeSignedOut = accounts !== null && canHaveSignedOutThread(accounts);
+  const accountsSignature = couldBeSignedOut ? accounts.map((each) => `${each.key}:${each.state}`).join(",") : "";
   useEffect(() => {
+    if (!couldBeSignedOut) {
+      setAccount(null);
+      return;
+    }
     let current = true;
     void call("accounts.thread", { threadId }).then((next) => { if (current) setAccount(next); }, () => { if (current) setAccount(null); });
     return () => { current = false; };
-  }, [call, threadId, version]);
+  }, [call, threadId, couldBeSignedOut, accountsSignature]);
   if (!account || account.state !== "signed_out") return null;
-  const full = live.data?.accounts.find((each) => each.key === account.accountKey);
+  const full = accounts?.find((each) => each.key === account.accountKey);
   const signIn = full?.signIn ? () => openAccounts({ key: full.key, target: reloginTarget(full) }) : null;
   return (
     <div data-testid="thread-signed-out" className="studio-root flex shrink-0 items-center px-5 py-1.5">

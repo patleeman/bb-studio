@@ -45,13 +45,19 @@ export function usePagesUiValue(rpc: Rpc, pages: PageMetaView[] | null, bots: Bo
   const containerThread = container?.kind === "thread" ? container.threadId : null;
   // A workbench tab is labelled with what it shows: a page's title from the
   // list, an embedded item's from the last lookup the page's embeds made.
+  // Read `pages` through a ref so `ui` stays referentially stable when
+  // `pages.tree` resolves instead of churning context consumers like PageEditor.
+  const pagesRef = useRef(pages);
+  pagesRef.current = pages;
   const titles = useRef(new Map<string, string>());
-  const pageTitle = useCallback((id: string) => pages?.find((page) => page.id === id)?.title.trim() || undefined, [pages]);
+  const pageTitle = useCallback((id: string) => pagesRef.current?.find((page) => page.id === id)?.title.trim() || undefined, []);
   const openPage = useCallback((id: string, options?: { alternate?: boolean }) => { const title = pageTitle(id); open({ href: pagePath(id), ...(title ? { title } : {}) }, options); }, [open, pageTitle]);
   const studioItems = useRef<{ at: number; items: Promise<StudioEmbedItem[]> } | null>(null);
   return useMemo<PagesUi>(
     () => ({
-      pages: pages ?? [],
+      get pages() {
+        return pagesRef.current ?? [];
+      },
       bots: bots.bots,
       openPage,
       openThread: (threadId, options) => open({ threadId }, options),
@@ -91,7 +97,7 @@ export function usePagesUiValue(rpc: Rpc, pages: PageMetaView[] | null, bots: Bo
         }),
       compose: (prompt) => navigate.toCompose({ initialPrompt: prompt, focusPrompt: true }),
     }),
-    [pages, bots.bots, openPage, pageTitle, open, openLink, containerThread, navigate, rpc],
+    [bots.bots, openPage, pageTitle, open, openLink, containerThread, navigate, rpc],
   );
 }
 

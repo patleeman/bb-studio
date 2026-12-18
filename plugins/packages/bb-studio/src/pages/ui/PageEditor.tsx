@@ -17,12 +17,12 @@ import { BlockNoteView } from "@blocknote/shadcn";
 import "./blocknote.css";
 import { itemReferenceFrom } from "../../kit/app/index";
 import { clickModifiers } from "../../links/open";
-import { useRpc, useSdk } from "@get-bb/plugin-sdk/app";
+import { useSdk } from "@get-bb/plugin-sdk/app";
 import { toast } from "sonner";
 import { useCallback, useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { Icon, cn } from "../../kit/ui/index";
 import { HTTP_ROOT, HUMAN_USER_ID, MAX_UPLOAD_BYTES, UPLOAD_PATH } from "../constants";
-import { type BotView, type PageMetaView, type rpcContract } from "../contract";
+import { type BotView, type PageMetaView } from "../contract";
 import { DOCUMENT_FRAGMENT, STUDIO_EMBEDS, THREADS_MAP, type StudioEmbedKind } from "../schema-config";
 import { linkEmbed, referenceContent } from "./links";
 import { handOffChecklist, PageSideMenu, placeEmbed } from "./block-menu";
@@ -146,7 +146,6 @@ export function PageEditor({
   panelSlot: HTMLElement | null;
 }) {
   const sdk = useSdk();
-  const rpc = useRpc<typeof rpcContract>();
   const ui = usePagesUi();
   const dark = useDarkMode();
   const uiRef = useRef(ui);
@@ -220,7 +219,11 @@ export function PageEditor({
     [connection, threadStore],
   );
 
-  const slashItems = useMemo(() => {
+  const slashItemsCache = useRef<{ editor: typeof editor; pageId: string; items: DefaultReactSuggestionItem[] } | null>(null);
+  const getSlashItems = useCallback(() => {
+    if (slashItemsCache.current && slashItemsCache.current.editor === editor && slashItemsCache.current.pageId === page.id) {
+      return slashItemsCache.current.items;
+    }
     const custom: DefaultReactSuggestionItem[] = [
       {
         title: "Hand to agent",
@@ -231,7 +234,7 @@ export function PageEditor({
         onItemClick: () => {
           const block = editor.getTextCursorPosition().block;
           if (block.type !== "checkListItem") { toast.error("Select a checklist item first."); return; }
-          void handOffChecklist(ui, page.id, block.id);
+          void handOffChecklist(uiRef.current, page.id, block.id);
         },
       },
       {
@@ -317,7 +320,7 @@ export function PageEditor({
         onItemClick: () => {
           // The block the menu was opened in; the cursor may move while the item is made.
           const blockId = editor.getTextCursorPosition().block.id;
-          void ui.createItem(page.id, STUDIO_EMBEDS[kind].pluginId, kind).then(
+          void uiRef.current.createItem(page.id, STUDIO_EMBEDS[kind].pluginId, kind).then(
             (item) => {
               if (kind === "drawing") editWhiteboardWhenShown(item.id);
               placeEmbed(editor, blockId, { kind, target: item.id });
@@ -327,8 +330,10 @@ export function PageEditor({
         },
       })),
     ];
-    return mergeGroups(getDefaultReactSlashMenuItems(editor), custom);
-  }, [editor, rpc, ui, page.id]);
+    const items = mergeGroups(getDefaultReactSlashMenuItems(editor), custom);
+    slashItemsCache.current = { editor, pageId: page.id, items };
+    return items;
+  }, [editor, page.id]);
 
   const fieldKey = pageFieldKey(page.id);
   const slashMenuItems = useCallback(
@@ -346,9 +351,9 @@ export function PageEditor({
             },
           ]
         : [];
-      return filterSuggestionItems([...slashItems, ...talk], query);
+      return filterSuggestionItems([...getSlashItems(), ...talk], query);
     },
-    [slashItems, fieldKey, editor],
+    [getSlashItems, fieldKey],
   );
 
   // Talk dictates at the cursor. Before the user has put the cursor in the

@@ -81,8 +81,8 @@ export function useCollectionState({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [working, setWorking] = useState(false);
   const anchor = useRef<string | null>(null);
-  // A right-clicked row's menu, at the pointer.
-  const [rowContext, setRowContext] = useState<{ item: CollectionItem; x: number; y: number } | null>(null);
+  // A right-clicked or Actions-button row's shared menu, at the pointer or button.
+  const [rowContext, setRowContext] = useState<{ item: CollectionItem; x: number; y: number; align?: "start" | "end" } | null>(null);
 
   const kindById = useMemo(() => new Map(kinds.map((kind) => [`${kind.pluginId}:${kind.id}`, kind])), [kinds]);
   const kindOf = useCallback((item: CollectionItem) => kindById.get(`${item.pluginId}:${item.kind}`), [kindById]);
@@ -176,11 +176,13 @@ export function useCollectionState({
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const toggle = (item: CollectionItem, range: boolean) => {
+  const selectableKeysRef = useRef(selectableKeys);
+  selectableKeysRef.current = selectableKeys;
+  const toggle = useCallback((item: CollectionItem, range: boolean) => {
     const key = itemKey(item);
-    setSelected((previous) => toggleSelection(previous, selectableKeys, key, { range, anchor: anchor.current }));
+    setSelected((previous) => toggleSelection(previous, selectableKeysRef.current, key, { range, anchor: anchor.current }));
     anchor.current = key;
-  };
+  }, []);
   const allChecked = chosen.length > 0 && chosen.length === selectableKeys.length;
   const clear = () => setSelected(new Set());
 

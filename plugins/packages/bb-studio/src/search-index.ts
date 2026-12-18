@@ -41,12 +41,15 @@ export function excerpt(text: string, words: readonly string[], query = words.jo
 }
 
 type Row = { plugin_id: string; item_id: string; kind: string; project_id: string | null; href: string; updated_at: number; title: string; body: string; rank: number };
+type RecentRow = Omit<Row, "body" | "rank">;
+type IndexedMeta = { rowid: number; pluginId: string; itemId: string; updatedAt: number; title: string; staleBody?: boolean };
 
 export class SearchIndex {
   private ready = false;
   private started = false;
   private initializing: Promise<void> | null = null;
   private syncing: Promise<void> = Promise.resolve();
+  private indexedMeta: Map<string, IndexedMeta> | null = null;
   /** Providers whose last snapshot or content read was incomplete. */
   private readonly pending = new Set<string>();
   private discoveryIncomplete = false;
@@ -120,10 +123,57 @@ export class SearchIndex {
     this.recoveryTimer.unref?.();
   }
 
-  private put(item: HubItem, body: string): void {
-    this.db.prepare("DELETE FROM studio_search_fts WHERE plugin_id = ? AND item_id = ?").run(item.pluginId, item.id);
-    if (!item.archived) this.db.prepare("INSERT INTO studio_search_fts (plugin_id,item_id,kind,project_id,href,updated_at,title,body) VALUES (?,?,?,?,?,?,?,?)")
-      .run(item.pluginId, item.id, item.kind, item.projectId, item.href, item.updatedAt, item.title, body);
+  private key(pluginId: string, itemId: string): string {
+    return `${pluginId}:${itemId}`;
+  }
+
+  private ensureMeta(): Map<string, IndexedMeta> {
+    if (this.indexedMeta) return this.indexedMeta;
+    const map = new Map<string, IndexedMeta>();
+    const rows = this.db.prepare("SELECT rowid, plugin_id, item_id, updated_at, title FROM studio_search_fts").all() as {
+      rowid: number | bigint;
+      plugin_id: string;
+      item_id: string;
+      updated_at: number;
+      title: string;
+    }[];
+    for (const row of rows) {
+      map.set(this.key(row.plugin_id, row.item_id), {
+        rowid: Number(row.rowid),
+        pluginId: row.plugin_id,
+        itemId: row.item_id,
+        updatedAt: row.updated_at,
+        title: row.title,
+      });
+    }
+    this.indexedMeta = map;
+    return map;
+  }
+
+  private remove(pluginId: string, itemId: string): void {
+    const meta = this.ensureMeta();
+    const k = this.key(pluginId, itemId);
+    const existing = meta.get(k);
+    if (!existing) return;
+    this.db.prepare("DELETE FROM studio_search_fts WHERE rowid = ?").run(existing.rowid);
+    meta.delete(k);
+  }
+
+  private put(item: HubItem, body: string, staleBody = false): void {
+    const meta = this.ensureMeta();
+    this.remove(item.pluginId, item.id);
+    if (!item.archived) {
+      const info = this.db.prepare("INSERT INTO studio_search_fts (plugin_id,item_id,kind,project_id,href,updated_at,title,body) VALUES (?,?,?,?,?,?,?,?)")
+        .run(item.pluginId, item.id, item.kind, item.projectId, item.href, item.updatedAt, item.title, body);
+      meta.set(this.key(item.pluginId, item.id), {
+        rowid: Number(info.lastInsertRowid),
+        pluginId: item.pluginId,
+        itemId: item.id,
+        updatedAt: item.updatedAt,
+        title: item.title,
+        ...(staleBody ? { staleBody: true } : {}),
+      });
+    }
   }
 
   private async content(item: HubItem): Promise<string | null> {
@@ -137,15 +187,19 @@ export class SearchIndex {
   }
 
   private async add(items: HubItem[]): Promise<void> {
+    if (!items.length) return;
+    const meta = this.ensureMeta();
     for (let at = 0; at < items.length; at += 8) {
       const batch = items.slice(at, at + 8);
       const bodies = await Promise.all(batch.map((item) => this.content(item)));
+      if (this.disposed) return;
       this.db.transaction(() => batch.forEach((item, i) => {
         // Keep the last searchable body through a temporary read failure.
-        const previous = bodies[i] === null
-          ? this.db.prepare("SELECT body FROM studio_search_fts WHERE plugin_id = ? AND item_id = ?").get(item.pluginId, item.id) as { body: string } | undefined
+        const existing = meta.get(this.key(item.pluginId, item.id));
+        const previous = bodies[i] === null && existing
+          ? this.db.prepare("SELECT body FROM studio_search_fts WHERE rowid = ?").get(existing.rowid) as { body: string } | undefined
           : undefined;
-        this.put(item, bodies[i] ?? previous?.body ?? "");
+        this.put(item, bodies[i] ?? previous?.body ?? "", bodies[i] === null);
       }))();
     }
   }
@@ -159,17 +213,30 @@ export class SearchIndex {
 
   private async reconcile(only?: ReadonlySet<string>): Promise<number> {
     const read = await readAvailable(() => this.hub.overview(only));
+    if (this.disposed) return 0;
     // An overview endpoint disappearing is not evidence its items were deleted.
     if (read.status !== "ok") throw read.status === "unavailable" ? read.error : new Error("Search overview not found");
     const result = read.value;
     const discoveryComplete = result.discoveryComplete !== false;
     this.discoveryIncomplete = !discoveryComplete;
     const installed = new Set(result.providers.map((provider) => provider.pluginId));
-    const stored = this.db.prepare("SELECT DISTINCT plugin_id FROM studio_search_fts").all() as { plugin_id: string }[];
-    for (const { plugin_id: pluginId } of stored) {
-      if (discoveryComplete && (!only || only.has(pluginId)) && !installed.has(pluginId)) this.db.prepare("DELETE FROM studio_search_fts WHERE plugin_id = ?").run(pluginId);
+    const meta = this.ensureMeta();
+    if (discoveryComplete) {
+      const uninstalledKeys: string[] = [];
+      for (const [k, entry] of meta) {
+        if ((!only || only.has(entry.pluginId)) && !installed.has(entry.pluginId)) uninstalledKeys.push(k);
+      }
+      if (uninstalledKeys.length) {
+        const del = this.db.prepare("DELETE FROM studio_search_fts WHERE rowid = ?");
+        this.db.transaction(() => {
+          for (const k of uninstalledKeys) {
+            const entry = meta.get(k);
+            if (entry) { del.run(entry.rowid); meta.delete(k); }
+          }
+        })();
+      }
+      for (const pluginId of this.pending) if ((!only || only.has(pluginId)) && !installed.has(pluginId)) { this.pending.delete(pluginId); this.unavailable.delete(pluginId); }
     }
-    if (discoveryComplete) for (const pluginId of this.pending) if ((!only || only.has(pluginId)) && !installed.has(pluginId)) { this.pending.delete(pluginId); this.unavailable.delete(pluginId); }
     for (const provider of result.providers) {
       const pluginId = provider.pluginId;
       if (only && !only.has(pluginId)) continue;
@@ -180,11 +247,26 @@ export class SearchIndex {
       if (result.truncated.has(pluginId)) this.pending.add(pluginId);
       else {
         const live = new Set(items.map((item) => item.id));
-        const rows = this.db.prepare("SELECT item_id FROM studio_search_fts WHERE plugin_id = ?").all(pluginId) as { item_id: string }[];
-        const remove = this.db.prepare("DELETE FROM studio_search_fts WHERE plugin_id = ? AND item_id = ?");
-        this.db.transaction(() => { for (const row of rows) if (!live.has(row.item_id)) remove.run(pluginId, row.item_id); })();
+        const staleKeys: string[] = [];
+        for (const [k, entry] of meta) {
+          if (entry.pluginId === pluginId && !live.has(entry.itemId)) staleKeys.push(k);
+        }
+        if (staleKeys.length) {
+          const del = this.db.prepare("DELETE FROM studio_search_fts WHERE rowid = ?");
+          this.db.transaction(() => {
+            for (const k of staleKeys) {
+              const entry = meta.get(k);
+              if (entry) { del.run(entry.rowid); meta.delete(k); }
+            }
+          })();
+        }
       }
-      await this.add(items);
+      const changed = items.filter((item) => {
+        const existing = meta.get(this.key(item.pluginId, item.id));
+        if (item.archived) return existing !== undefined;
+        return !existing || existing.staleBody || existing.updatedAt !== item.updatedAt || existing.title !== item.title;
+      });
+      await this.add(changed);
     }
     this.ready = true;
     return result.items.length;
@@ -192,6 +274,19 @@ export class SearchIndex {
 
   async ensure(): Promise<void> {
     if (!this.ready) {
+      if (this.ensureMeta().size > 0) {
+        // Stale-while-revalidate: serve persisted FTS rows immediately and reconcile in the background.
+        this.ready = true;
+        this.started = true;
+        this.inventoryCheckedAt = Date.now();
+        if (!this.initializing) {
+          this.initializing = this.queue(async () => { await this.reconcile(); })
+            .then(() => { if (!this.disposed) this.recovered(); })
+            .catch(() => {})
+            .finally(() => { this.initializing = null; });
+        }
+        return;
+      }
       await (this.initializing ??= this.rebuild().then(() => {}).finally(() => { this.initializing = null; }));
       // Replay events received during initialization before serving its first search.
       await this.syncing;
@@ -220,7 +315,7 @@ export class SearchIndex {
     if (!this.started) return Promise.resolve();
     return this.queue(async () => {
       if (!ids && !removed) { await this.reconcile(new Set([pluginId])); return; }
-      for (const id of removed ?? []) this.db.prepare("DELETE FROM studio_search_fts WHERE plugin_id = ? AND item_id = ?").run(pluginId, id);
+      for (const id of removed ?? []) this.remove(pluginId, id);
       if (ids?.length) {
         const result = await this.hub.itemsResult(pluginId, ids);
         if (result.status === "unavailable") { this.pending.add(pluginId); this.unavailable.add(pluginId); return; }
@@ -228,7 +323,7 @@ export class SearchIndex {
         const found = result.status === "ready" ? result.items : [];
         const live = new Set(found.map((item) => item.id));
         if (result.status === "ready" && !result.complete) this.pending.add(pluginId);
-        else for (const id of ids) if (!live.has(id)) this.db.prepare("DELETE FROM studio_search_fts WHERE plugin_id = ? AND item_id = ?").run(pluginId, id);
+        else for (const id of ids) if (!live.has(id)) this.remove(pluginId, id);
         await this.add(found);
       }
     }, pluginId);
@@ -271,7 +366,7 @@ export class SearchIndex {
     if (options.skip?.length) { clauses.push(`plugin_id || ':' || kind NOT IN (${options.skip.map(() => "?").join(",")})`); args.push(...options.skip); }
     if (options.kinds?.length) { clauses.push(`kind IN (${options.kinds.map(() => "?").join(",")})`); args.push(...options.kinds); }
     if (options.projectId !== undefined) { clauses.push("project_id IS ?"); args.push(options.projectId); }
-    const rows = this.db.prepare(`SELECT plugin_id,item_id,kind,project_id,href,updated_at,title,body,0 AS rank FROM studio_search_fts ${clauses.length ? `WHERE ${clauses.join(" AND ")}` : ""} ORDER BY updated_at DESC LIMIT ?`).all(...args, limit) as Row[];
+    const rows = this.db.prepare(`SELECT plugin_id,item_id,kind,project_id,href,updated_at,title FROM studio_search_fts ${clauses.length ? `WHERE ${clauses.join(" AND ")}` : ""} ORDER BY updated_at DESC LIMIT ?`).all(...args, limit) as RecentRow[];
     return rows.map((row) => ({ ref: { pluginId: row.plugin_id, id: row.item_id }, kind: row.kind, title: row.title, snippet: { text: "", ranges: [] }, href: row.href, projectId: row.project_id, updatedAt: row.updated_at, score: 0 }));
   }
 }

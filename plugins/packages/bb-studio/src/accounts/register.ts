@@ -47,7 +47,8 @@ export function registerAccounts(bb: BbPluginApi, db: Database.Database, auth: A
     },
     thread: async (threadId) => {
       const thread = (await bb.sdk.threads.get({ threadId })) as { providerId?: string | null };
-      return { providerId: thread.providerId ?? null, mirrored: isMirrored(dataDir, threadId) };
+      if (!thread.providerId) return { providerId: null, mirrored: false };
+      return { providerId: thread.providerId, mirrored: isMirrored(dataDir, threadId) };
     },
     store: new WarningStore(db),
     changed: () => bb.realtime.publish(STUDIO_REALTIME_CHANNEL, { pluginId: "studio", topics: ["accounts"] }),

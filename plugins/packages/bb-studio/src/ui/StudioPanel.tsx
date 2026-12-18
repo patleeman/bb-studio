@@ -38,7 +38,7 @@ import {
 import { mentionPrompt } from "../kit/contract";
 import { errorMessage, untitled } from "../kit/format";
 import { useBbContext, useBbNavigate, useRpc } from "@get-bb/plugin-sdk/app";
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { startTransition, useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import type { rpcContract, SidebarView } from "../contract";
 import { compileQuery, facetCounts, formatQuery, parseQuery, resolveValue, type Query, type QueryVocabulary } from "../query";
@@ -117,7 +117,7 @@ function useStoredQuery(key: string): [Query, (query: Query) => void] {
   );
   useEffect(() => {
     if (key !== QUERY_KEY) return;
-    const onQuery = (event: Event) => setStored({ key, query: parseQuery((event as CustomEvent<string>).detail) });
+    const onQuery = (event: Event) => startTransition(() => setStored({ key, query: parseQuery((event as CustomEvent<string>).detail) }));
     window.addEventListener(QUERY_EVENT, onQuery);
     // A query stored between the first render and now, with its event already gone.
     setStored((current) => {
@@ -200,8 +200,13 @@ export function StudioLibrary({ thread }: { thread?: LibraryThreadHost } = {}) {
   const [query, setQuery] = useStoredQuery(thread ? THREAD_QUERY_KEY : QUERY_KEY);
   // In a workbench, this thread's items come first until the user clears it.
   const [scoped, setScoped] = useState(true);
+  const setQueryTransition = useCallback((next: Query) => {
+    startTransition(() => setQuery(next));
+  }, [setQuery]);
   const setKind = useCallback((next: string) => {
-    setQuery({ ...query, filters: [...query.filters.filter((filter) => filter.field !== "kind"), ...(next === "all" ? [] : [{ field: "kind" as const, value: next }])] });
+    startTransition(() =>
+      setQuery({ ...query, filters: [...query.filters.filter((filter) => filter.field !== "kind"), ...(next === "all" ? [] : [{ field: "kind" as const, value: next }])] }),
+    );
   }, [query, setQuery]);
   const vocabulary = useMemo<QueryVocabulary>(
     () => ({ kinds, projects: projects.map((project) => ({ id: project.id, name: project.name })), tags: data?.tags ?? [] }),
@@ -228,9 +233,9 @@ export function StudioLibrary({ thread }: { thread?: LibraryThreadHost } = {}) {
     return shown && starredOnly ? [...shown].sort((a, b) => (b.starredAt ?? 0) - (a.starredAt ?? 0)) : shown;
   }, [data, compiled, matchesText, starredOnly]);
   const starredCount = useMemo(() => data?.items.filter((item) => item.starredAt != null && !item.archived && !item.template).length ?? 0, [data]);
-  const toggleStarred = () => setQuery(starredOnly
+  const toggleStarred = () => startTransition(() => setQuery(starredOnly
     ? { ...query, filters: query.filters.filter((filter) => !(filter.field === "is" && filter.value.toLowerCase() === "starred")) }
-    : { ...query, filters: [...query.filters, ...parseQuery(STARRED_QUERY).filters] });
+    : { ...query, filters: [...query.filters, ...parseQuery(STARRED_QUERY).filters] }));
   const counts = useMemo(() => facetCounts(data?.items ?? [], compiled, (item) => matchesText(item as CollectionItem)), [data, compiled, matchesText]);
   // One kind or project in the query picks the columns and where new items go.
   const only = (field: "kind" | "project") => {
@@ -449,7 +454,7 @@ export function StudioLibrary({ thread }: { thread?: LibraryThreadHost } = {}) {
           bar: <QueryBar query={query} vocabulary={vocabulary} onChange={setQuery} loading={!data || !projects.length} />,
           toolbar: <>
             {thread ? (
-              <button type="button" aria-pressed={scoped} data-testid="library-this-thread" className={PILL} onClick={() => setScoped(!scoped)}
+              <button type="button" aria-pressed={scoped} data-testid="library-this-thread" className={PILL} onClick={() => startTransition(() => setScoped(!scoped))}
                 title={scoped ? "Show every item without this thread's first" : "Show this thread's items first"}>
                 <Icon name="MessageSquare" className="size-3.5" /> This thread {scoped ? <Icon name="X" className="size-3" /> : null}
               </button>
@@ -457,7 +462,7 @@ export function StudioLibrary({ thread }: { thread?: LibraryThreadHost } = {}) {
             <button type="button" aria-pressed={starredOnly} data-testid="library-starred" className={PILL} onClick={toggleStarred}>
               <Icon name="Star" className={starredOnly ? "size-3.5 fill-current text-amber-500" : "size-3.5"} /> Starred <span className="tabular-nums">{starredCount}</span>
             </button>
-            <FilterToolbar query={query} vocabulary={vocabulary} counts={counts} onChange={setQuery} tags={data?.tags ?? []} />
+            <FilterToolbar query={query} vocabulary={vocabulary} counts={counts} onChange={setQueryTransition} tags={data?.tags ?? []} />
           </>,
           text: searchText,
           snippets,

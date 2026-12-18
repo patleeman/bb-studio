@@ -74,9 +74,13 @@ it("returns the same editor, state and scroll when an ordinary route leaves and 
   const editor = main.host.querySelector("textarea")!;
   editor.value = "Draft kept while I read a thread";
   act(() => main.host.querySelector("button")!.click());
-  main.host.querySelector<HTMLElement>("[data-scroll]")!.scrollTop = 240;
+  const scroller = main.host.querySelector<HTMLElement>("[data-scroll]")!;
+  scroller.scrollTop = 240;
+  scroller.dispatchEvent(new Event("scroll"));
   await act(() => main.root.render(<p>A thread</p>));
   expect(main.host.querySelector("textarea")).toBeNull();
+  // Simulate browser resetting scrollTop to 0 inside the hidden parking container.
+  scroller.scrollTop = 0;
   await act(() => main.root.render(<Main subPath="one" />));
   expect(main.host.querySelector("textarea")).toBe(editor);
   expect(editor.value).toBe("Draft kept while I read a thread");

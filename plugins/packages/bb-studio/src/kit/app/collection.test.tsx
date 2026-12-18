@@ -96,3 +96,28 @@ it("offers Star and Unstar in a row's menu", async () => {
   await act(async () => star.click());
   expect(handlers.onStar).toHaveBeenLastCalledWith([expect.objectContaining({ id: "b" })], true);
 });
+
+it("opens the shared row menu from the row Actions button", async () => {
+  await render({ items: [item("a", 3, { starredAt: 1 }), item("b", 2)], filter: filter() });
+  const row = container.querySelector('[role="row"][aria-label="Item b"]')!;
+  const actionsButton = row.querySelector<HTMLButtonElement>('button[aria-label="Actions"]')!;
+  await act(async () => actionsButton.click());
+  const star = [...document.querySelectorAll('[role="menuitem"]')].find((each) => each.textContent!.trim() === "Star") as HTMLElement;
+  expect(star).toBeTruthy();
+  await act(async () => star.click());
+  expect(handlers.onStar).toHaveBeenLastCalledWith([expect.objectContaining({ id: "b" })], true);
+});
+
+it("progressively renders 40 rows at a time and resets on filter change", async () => {
+  const many = Array.from({ length: 55 }, (_, i) => item(`n${i}`, 100 - i));
+  await render({ items: many, filter: filter() });
+  expect(rows()).toHaveLength(40);
+  const showMore = [...container.querySelectorAll("button")].find((button) => button.textContent?.includes("Show more"))!;
+  expect(showMore.textContent).toContain("15 remaining");
+  await act(async () => showMore.click());
+  expect(rows()).toHaveLength(55);
+
+  // Changing the kind filter resets progressive rendering back to 40.
+  await render({ items: many, filter: filter(), kind: "page" });
+  expect(rows()).toHaveLength(40);
+});

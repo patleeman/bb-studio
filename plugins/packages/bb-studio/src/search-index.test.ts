@@ -192,24 +192,30 @@ it("keeps undiscovered providers through discovery failure, retries once due, an
     pageTitle = "Updated built-in";
     // A fresh hub has no in-memory provider history, only the saved index.
     const restarted = new SearchIndex(db, new StudioHub(sdk, builtins));
-    await restarted.ensure();
-    expect(restarted.search("Extension").map((hit) => hit.ref.pluginId)).toEqual(["custom"]);
-    expect(restarted.search("Updated").map((hit) => hit.ref.pluginId)).toEqual(["pages"]);
-    const attempted = discover.mock.calls.length;
-    await restarted.ensure();
-    await restarted.ensure();
-    expect(discover).toHaveBeenCalledTimes(attempted);
-    await vi.advanceTimersByTimeAsync(5_000);
-    await Promise.all([restarted.ensure(), restarted.ensure(), restarted.ensure()]);
-    expect(discover).toHaveBeenCalledTimes(attempted + 1);
-    failDiscovery = false;
-    customTitle = "Recovered extension";
-    await vi.advanceTimersByTimeAsync(5_000);
-    await restarted.ensure();
-    expect(restarted.search("Recovered").map((hit) => hit.ref.pluginId)).toEqual(["custom"]);
-    installed = false;
-    await restarted.rebuild();
-    expect(restarted.search("Recovered")).toEqual([]);
+    try {
+      await restarted.ensure();
+      // Stale-while-revalidate serves persisted rows immediately before background reconcile settles.
+      expect(restarted.search("Extension").map((hit) => hit.ref.pluginId)).toEqual(["custom"]);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(restarted.search("Updated").map((hit) => hit.ref.pluginId)).toEqual(["pages"]);
+      const attempted = discover.mock.calls.length;
+      await restarted.ensure();
+      await restarted.ensure();
+      expect(discover).toHaveBeenCalledTimes(attempted);
+      await vi.advanceTimersByTimeAsync(5_000);
+      await Promise.all([restarted.ensure(), restarted.ensure(), restarted.ensure()]);
+      expect(discover).toHaveBeenCalledTimes(attempted + 1);
+      failDiscovery = false;
+      customTitle = "Recovered extension";
+      await vi.advanceTimersByTimeAsync(5_000);
+      await restarted.ensure();
+      expect(restarted.search("Recovered").map((hit) => hit.ref.pluginId)).toEqual(["custom"]);
+      installed = false;
+      await restarted.rebuild();
+      expect(restarted.search("Recovered")).toEqual([]);
+    } finally {
+      await restarted.dispose();
+    }
   } finally {
     db.close();
     vi.useRealTimers();
@@ -318,4 +324,46 @@ it("intersects eligible collection items before limiting content matches", async
     expect(index.search("searchable", { keys: ["pages:scoped"], limit: 100 }).map(hit => hit.ref.id)).toEqual(["scoped"]);
     expect(index.search("searchable", { keys: [], limit: 100 })).toEqual([]);
   } finally { index.dispose(); db.close(); }
+});
+
+it("serves persisted rows immediately on startup (stale-while-revalidate) and skips unchanged studio_read calls", async () => {
+  const { db, state, hub, index } = fixture();
+  state.items = [item("a", "First", 10), item("b", "Second", 20)];
+  await index.ensure();
+  await index.dispose();
+
+  let releaseOverview!: () => void;
+  const overviewGate = new Promise<void>((resolve) => { releaseOverview = resolve; });
+  const originalOverview = hub.overview;
+  const overviewSpy = vi.fn(async () => { await overviewGate; return originalOverview(); });
+  const originalCall = hub.call;
+  const readCalls: string[] = [];
+  hub.overview = overviewSpy;
+  hub.call = async (pluginId, method, input) => {
+    if (method === "studio_read") readCalls.push(input.id);
+    return originalCall(pluginId, method, input);
+  };
+
+  // Only item "b" changed; item "a" has the same updatedAt & title.
+  state.items = [item("a", "First", 10), item("b", "Second updated", 25)];
+  const recovered = vi.fn();
+  const restarted = new SearchIndex(db, hub as unknown as StudioHub, recovered);
+  try {
+    // Multiple concurrent ensure() calls return immediately without waiting for overviewGate.
+    await Promise.all([restarted.ensure(), restarted.ensure(), restarted.ensure()]);
+    expect(overviewSpy).toHaveBeenCalledTimes(1);
+    expect(restarted.search("First").map((hit) => hit.ref.id)).toEqual(["a"]);
+    expect(restarted.recent(10).map((hit) => hit.ref.id)).toEqual(["b", "a"]);
+    expect(restarted.status().state).toBe("recovering");
+
+    releaseOverview();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(readCalls).toEqual(["b"]);
+    expect(restarted.search("Second updated").map((hit) => hit.ref.id)).toEqual(["b"]);
+    expect(restarted.status().state).toBe("current");
+    expect(recovered).toHaveBeenCalledTimes(1);
+  } finally {
+    await restarted.dispose();
+    db.close();
+  }
 });
