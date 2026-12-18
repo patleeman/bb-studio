@@ -53,12 +53,43 @@ export function getSidebarShortcutActions(): SidebarShortcutActions | null {
   return sidebarActions;
 }
 
+const PAGE_EDITOR_SELECTOR =
+  '.pages-editor [contenteditable="true"], .bn-editor[contenteditable="true"]';
+
+/** True when `target` is inside a Studio Page BlockNote/ProseMirror editor. */
+export function isPageEditorTarget(target: EventTarget | null): boolean {
+  return target instanceof HTMLElement && Boolean(target.closest(PAGE_EDITOR_SELECTOR));
+}
+
+/** Finds a visible Studio Page BlockNote editor in either the main pane or the Workbench pane. */
+export function findPageEditorElement(scope: "main" | "workbench" = "main"): HTMLElement | null {
+  if (typeof document === "undefined") return null;
+  const workbench = findWorkbenchContainer();
+  if (scope === "workbench") {
+    if (!workbench) return null;
+    for (const el of workbench.querySelectorAll<HTMLElement>(PAGE_EDITOR_SELECTOR)) {
+      if (isElementVisible(el)) return el;
+    }
+    return null;
+  }
+  for (const el of document.querySelectorAll<HTMLElement>(PAGE_EDITOR_SELECTOR)) {
+    if (workbench && (el === workbench || workbench.contains(el))) continue;
+    if (isElementVisible(el)) return el;
+  }
+  return null;
+}
+
 /** Finds BB's thread composer (or New page composer) if mounted in the DOM. */
 export function findComposerElement(): HTMLElement | null {
   if (typeof document === "undefined") return null;
-  return document.querySelector<HTMLElement>(
+  const candidates = document.querySelectorAll<HTMLElement>(
     '[data-testid="composer-field"], [data-promptbox-editor-content] [contenteditable="true"], [data-promptbox-shell] [contenteditable="true"], .ProseMirror[contenteditable="true"], [data-slot="composer"] [contenteditable="true"], [data-slot="composer"] textarea, [contenteditable="true"][role="textbox"]',
   );
+  for (const el of candidates) {
+    if (isPageEditorTarget(el)) continue;
+    if (isElementVisible(el)) return el;
+  }
+  return null;
 }
 
 /** Focuses BB's thread composer (or New page composer) if mounted in the DOM. */
@@ -253,6 +284,17 @@ export function findChatScrollContainer(): HTMLElement | null {
     }
   }
 
+  // 1b. If a full-screen Studio Page editor is mounted in the main pane, walk up from it for its scroll container.
+  const pageEditor = findPageEditorElement("main");
+  if (pageEditor) {
+    let cur: HTMLElement | null = pageEditor.parentElement;
+    while (cur && cur !== document.body) {
+      if (isScrollableY(cur)) return cur;
+      if (cur === root) break;
+      cur = cur.parentElement;
+    }
+  }
+
   // 2. Scan descendants of root (skipping workbench and composer) for the largest scrollable container.
   let best: HTMLElement | null = null;
   let bestArea = 0;
@@ -335,6 +377,7 @@ export function detectFocusZone(target: EventTarget | null): FocusZone {
   ) {
     return "workbench";
   }
+  if (isPageEditorTarget(el)) return "chat";
   if (el.isContentEditable || el.tagName === "TEXTAREA" || el.tagName === "INPUT" || el.closest('[data-slot="composer"], [data-promptbox], [data-promptbox-shell]')) return "composer";
   return "chat";
 }

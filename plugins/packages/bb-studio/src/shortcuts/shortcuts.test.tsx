@@ -877,3 +877,102 @@ it("treats a 0px-wide collapsed Workbench (with non-null offsetParent) as closed
     document.body.getBoundingClientRect = origBodyRect;
   }
 });
+
+it("Vim mode applies to full-screen Studio Pages (Insert, Normal, Visual, o/O, Esc twice to browse, and suggestion-menu Esc passthrough)", () => {
+  const main = document.createElement("main");
+  const pagesEditor = document.createElement("div");
+  pagesEditor.className = "pages-editor";
+  const pm = document.createElement("div");
+  pm.className = "bn-editor ProseMirror";
+  pm.setAttribute("contenteditable", "true");
+  pm.textContent = "hello world";
+  pagesEditor.append(pm);
+  main.append(pagesEditor);
+  document.body.append(main);
+
+  // Stub Selection.modify & execCommand for happy-dom/jsdom
+  const modifyCalls: Array<[string, string, string]> = [];
+  const execCalls: Array<[string, string | undefined]> = [];
+  const origGetSelection = window.getSelection;
+  const origExecCommand = document.execCommand;
+  const fakeSel = {
+    rangeCount: 1,
+    getRangeAt: () => ({
+      startContainer: pm.firstChild,
+      startOffset: 0,
+      cloneRange: () => ({ startContainer: pm.firstChild, startOffset: 0 }),
+    }),
+    toString: () => "hello",
+    collapseToStart: () => {},
+    modify: (alter: string, dir: string, gran: string) => {
+      modifyCalls.push([alter, dir, gran]);
+    },
+  };
+  window.getSelection = (() => fakeSel) as unknown as typeof window.getSelection;
+  document.execCommand = ((cmd: string, _ui?: boolean, val?: string) => {
+    execCalls.push([cmd, val]);
+    return true;
+  }) as typeof document.execCommand;
+
+  const dispose = installVimMode();
+  try {
+    // Focusing the Page editor enters Insert mode in main pane ("chat") with inComposer: true
+    pm.focus();
+    pm.dispatchEvent(new FocusEvent("focusin", { bubbles: true }));
+    expect(getVimState().mode).toBe("insert");
+    expect(getVimState().pane).toBe("chat");
+    expect(getVimState().inComposer).toBe(true);
+
+    // Esc while BlockNote's slash suggestion menu is open lets BlockNote handle it without leaving Insert mode
+    const suggestion = document.createElement("div");
+    suggestion.className = "bn-suggestion-menu";
+    document.body.append(suggestion);
+    const escMenu = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    pm.dispatchEvent(escMenu);
+    expect(escMenu.defaultPrevented).toBe(false);
+    expect(getVimState().mode).toBe("insert");
+    suggestion.remove();
+
+    // Esc exits Insert -> Page Editor Normal mode (keeping pane: "chat", inComposer: true)
+    const escNormal = new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true });
+    pm.dispatchEvent(escNormal);
+    expect(escNormal.defaultPrevented).toBe(true);
+    expect(getVimState().mode).toBe("normal");
+    expect(getVimState().pane).toBe("chat");
+    expect(getVimState().inComposer).toBe(true);
+
+    // Motions (w, l) and k at top of Page do NOT blur out of the Page editor
+    pm.dispatchEvent(new KeyboardEvent("keydown", { key: "w", bubbles: true, cancelable: true }));
+    expect(modifyCalls).toContainEqual(["move", "forward", "word"]);
+    pm.dispatchEvent(new KeyboardEvent("keydown", { key: "k", bubbles: true, cancelable: true }));
+    expect(document.activeElement).toBe(pm);
+    expect(getVimState().inComposer).toBe(true);
+
+    // `o` opens a new paragraph below and enters Insert mode
+    pm.dispatchEvent(new KeyboardEvent("keydown", { key: "o", bubbles: true, cancelable: true }));
+    expect(execCalls).toContainEqual(["insertParagraph", undefined]);
+    expect(getVimState().mode).toBe("insert");
+
+    // Esc -> Page Editor Normal, then second Esc -> Page browse Normal (inComposer: false, blurred)
+    pm.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    expect(getVimState().mode).toBe("normal");
+    expect(getVimState().inComposer).toBe(true);
+
+    pm.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
+    expect(getVimState().mode).toBe("normal");
+    expect(getVimState().inComposer).toBe(false);
+    expect(document.activeElement).not.toBe(pm);
+
+    // `i` from Page browse Normal focuses the Page editor and enters Insert mode
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "i", bubbles: true, cancelable: true }));
+    expect(document.activeElement).toBe(pm);
+    expect(getVimState().mode).toBe("insert");
+    expect(getVimState().pane).toBe("chat");
+    expect(getVimState().inComposer).toBe(true);
+  } finally {
+    dispose();
+    window.getSelection = origGetSelection;
+    document.execCommand = origExecCommand;
+    main.remove();
+  }
+});

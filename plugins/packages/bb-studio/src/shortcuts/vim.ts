@@ -15,6 +15,7 @@ import {
   detectFocusZone,
   findChatScrollContainer,
   findComposerElement,
+  findPageEditorElement,
   findWorkbenchContainer,
   findWorkbenchScrollContainer,
   focusChatBrowseElement,
@@ -23,6 +24,7 @@ import {
   getSidebarShortcutActions,
   getWorkbenchTabButtons,
   hasOpenOverlay,
+  isPageEditorTarget,
   isWorkbenchEmpty,
   toggleShortcutsModal,
 } from "./state";
@@ -954,6 +956,8 @@ function scrollPane(pane: VimPane, amount: number | "top" | "bottom" | "half-up"
 }
 
 function findVisibleWorkbenchInput(): HTMLElement | null {
+  const pageEd = findPageEditorElement("workbench");
+  if (pageEd) return pageEd;
   const panel = findWorkbenchContainer();
   if (!panel) return null;
   const candidates = panel.querySelectorAll<HTMLElement>('[contenteditable="true"], textarea, input');
@@ -963,6 +967,12 @@ function findVisibleWorkbenchInput(): HTMLElement | null {
     if (el.offsetParent !== null || el.getBoundingClientRect().width > 0) return el;
   }
   return null;
+}
+
+/** True when BlockNote's slash/mention suggestion popup is open (so Escape closes the popup instead of leaving Insert mode). */
+function hasOpenPageSuggestionMenu(): boolean {
+  if (typeof document === "undefined") return false;
+  return Boolean(document.querySelector(".bn-suggestion-menu, .bn-grid-suggestion-menu"));
 }
 
 /** True for embedded terminals & full editors (xterm, CodeMirror, Monaco) that own Esc/Ctrl+h/Ctrl+l themselves. */
@@ -975,6 +985,7 @@ function isMultiLineEditorTarget(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   if (isPassthroughEditor(target)) return false;
   if (isComposerTarget(target)) return true;
+  if (isPageEditorTarget(target)) return true;
   // Plain multi-line editors inside Workbench (excluding xterm/CodeMirror/Monaco)
   if (detectFocusZone(target) === "workbench") {
     return target.tagName === "TEXTAREA" || target.isContentEditable;
@@ -1377,13 +1388,17 @@ export function installVimMode(): () => void {
         return;
       }
       if (state.mode === "insert" && inEd) {
+        if (isPageEditorTarget(event.target) && hasOpenPageSuggestionMenu()) {
+          return;
+        }
         event.preventDefault();
         event.stopPropagation();
         const zone = detectFocusZone(event.target);
+        const onPage = isPageEditorTarget(event.target);
         if (event.target instanceof HTMLElement) collapseBlockCaret(event.target);
         setState({
           mode: "normal",
-          pane: zone === "workbench" ? "workbench" : "composer",
+          pane: zone === "workbench" ? "workbench" : onPage ? "chat" : "composer",
           inComposer: true,
           pendingCmd: "",
         });
@@ -1397,10 +1412,11 @@ export function installVimMode(): () => void {
         activatePane(zone === "workbench" ? "workbench" : "chat");
         return;
       }
-      if (state.inComposer && state.pane === "workbench") {
+      if (state.inComposer && (state.pane === "workbench" || isPageEditorTarget(event.target))) {
         event.preventDefault();
         event.stopPropagation();
-        activatePane("workbench");
+        if (event.target instanceof HTMLElement) event.target.blur();
+        activatePane(state.pane === "workbench" ? "workbench" : "chat");
         return;
       }
       if (focusedRowId) {
@@ -1454,7 +1470,9 @@ export function installVimMode(): () => void {
         }
       }
       const submode = state.mode === "visual" ? "visual" : state.mode === "visual-line" ? "visual-line" : "normal";
-      const res = handleEditorVimKey(event.target, event, submode);
+      const res = handleEditorVimKey(event.target, event, submode, {
+        allowExitTop: !isPageEditorTarget(event.target),
+      });
       if (res.handled) {
         event.preventDefault();
         event.stopPropagation();
@@ -1545,6 +1563,13 @@ export function installVimMode(): () => void {
         pushUndoSnapshot(comp);
         setState({ mode: "insert", pane: "composer", inComposer: true });
         event.preventDefault();
+        return;
+      }
+      const pageEd = findPageEditorElement("main");
+      if (pageEd) {
+        pageEd.focus();
+        setState({ mode: "insert", pane: "chat", inComposer: true });
+        event.preventDefault();
       }
       return;
     }
@@ -1570,6 +1595,13 @@ export function installVimMode(): () => void {
           collapseBlockCaret(comp);
           pushUndoSnapshot(comp);
           setState({ mode: "insert", pane: "composer", inComposer: true });
+          event.preventDefault();
+          return;
+        }
+        const pageEd = findPageEditorElement("main");
+        if (pageEd) {
+          pageEd.focus();
+          setState({ mode: "insert", pane: "chat", inComposer: true });
           event.preventDefault();
         }
         return;

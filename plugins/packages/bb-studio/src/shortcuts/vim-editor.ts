@@ -1083,6 +1083,7 @@ function handleContentEditableVim(
   el: HTMLElement,
   event: KeyboardEvent,
   submode: EditorVimSubmode,
+  allowExitTop = true,
 ): EditorVimResult {
   const sel = window.getSelection() as SelWithModify | null;
   if (!sel || typeof sel.modify !== "function") return { handled: false };
@@ -1212,6 +1213,19 @@ function handleContentEditableVim(
     if (key === "a") { countDigits = ""; sel.modify("move", "forward", "character"); return { handled: true, nextMode: "insert" }; }
     if (key === "I") { countDigits = ""; sel.modify("move", "backward", "lineboundary"); return { handled: true, nextMode: "insert" }; }
     if (key === "A") { countDigits = ""; sel.modify("move", "forward", "lineboundary"); return { handled: true, nextMode: "insert" }; }
+    if (key === "o") {
+      countDigits = "";
+      sel.modify("move", "forward", "lineboundary");
+      document.execCommand("insertParagraph");
+      return { handled: true, nextMode: "insert" };
+    }
+    if (key === "O") {
+      countDigits = "";
+      sel.modify("move", "backward", "lineboundary");
+      document.execCommand("insertParagraph");
+      sel.modify("move", "backward", "line");
+      return { handled: true, nextMode: "insert" };
+    }
     if (key === "v") { countDigits = ""; sel.modify("extend", "forward", "character"); return { handled: true, nextMode: "visual" }; }
     if (key === "V") {
       countDigits = "";
@@ -1283,6 +1297,7 @@ function handleContentEditableVim(
     const beforeRange = sel.rangeCount > 0 ? sel.getRangeAt(0).cloneRange() : null;
     for (let i = 0; i < count; i++) sel.modify(alter, "backward", "line");
     if (
+      allowExitTop &&
       submode === "normal" &&
       beforeRange &&
       sel.rangeCount > 0 &&
@@ -1298,14 +1313,15 @@ function handleContentEditableVim(
   return { handled: false };
 }
 
-/** Handles a keydown event while Vim Normal or Visual mode is active inside the composer element. */
+/** Handles a keydown event while Vim Normal or Visual mode is active inside the composer or Page editor element. */
 export function handleEditorVimKey(
   el: HTMLElement,
   event: KeyboardEvent,
   submode: EditorVimSubmode,
+  options?: { allowExitTop?: boolean },
 ): EditorVimResult {
   if (isTextarea(el)) return handleTextareaVim(el, event, submode);
-  if (el.isContentEditable) return handleContentEditableVim(el, event, submode);
+  if (el.isContentEditable) return handleContentEditableVim(el, event, submode, options?.allowExitTop ?? true);
   return { handled: false };
 }
 
