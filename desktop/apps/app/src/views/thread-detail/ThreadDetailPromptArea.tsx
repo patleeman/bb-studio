@@ -6,6 +6,7 @@ import { useQueuedMessagesExpanded } from "@/components/promptbox/banner/queued-
 import type { MachineRemovalStatus } from "@/lib/machine-removal-display";
 import { ThreadMachineStatus } from "@/components/promptbox/banner/ThreadMachineStatus";
 import {
+  memo,
   useCallback,
   useEffect,
   useEffectEvent,
@@ -489,7 +490,7 @@ async function runWhileCreatingHandoffThread(
   }
 }
 
-export function ThreadDetailPromptArea({
+function ThreadDetailPromptAreaInner({
   canRestoreEnvironment,
   composerId,
   isPrimaryComposer,
@@ -2524,3 +2525,5 @@ export function ThreadDetailPromptArea({
     </>
   );
 }
+
+export const ThreadDetailPromptArea = memo(ThreadDetailPromptAreaInner);

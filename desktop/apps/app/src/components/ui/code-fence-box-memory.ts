@@ -33,6 +33,8 @@ type MessageBoxes = Readonly<Record<string, CodeFenceBox[]>>;
 
 const boxesByMessage = new Map<string, MessageBoxes>();
 const savedThisSession = new Set<string>();
+const dirtyMessages = new Set<string>();
+let cancelFlush: (() => void) | null = null;
 let trimScheduled = false;
 
 function messageBoxes(messageId: string): MessageBoxes {
@@ -54,10 +56,27 @@ function trimOldestMessages(): void {
   }
 }
 
-function scheduleTrim(): void {
-  if (trimScheduled) return;
-  trimScheduled = true;
-  requestBrowserIdle(trimOldestMessages);
+function flushDirtyMessages(): void {
+  cancelFlush = null;
+  if (dirtyMessages.size > 0) {
+    const seen = Date.now();
+    for (const messageId of dirtyMessages) {
+      const fences = boxesByMessage.get(messageId);
+      if (fences !== undefined) {
+        cache.write(cache.key(messageId), { seen, fences });
+      }
+    }
+    dirtyMessages.clear();
+  }
+  if (!trimScheduled) {
+    trimScheduled = true;
+    trimOldestMessages();
+  }
+}
+
+function scheduleFlush(): void {
+  if (cancelFlush !== null) return;
+  cancelFlush = requestBrowserIdle(flushDirtyMessages);
 }
 
 function closeTo(left: number, right: number): boolean {
@@ -105,8 +124,8 @@ export function rememberCodeFenceBox(
   };
   boxesByMessage.set(messageId, next);
   savedThisSession.add(messageId);
-  cache.write(cache.key(messageId), { seen: Date.now(), fences: next });
-  scheduleTrim();
+  dirtyMessages.add(messageId);
+  scheduleFlush();
 }
 
 export function measureCodeFenceBox(element: HTMLElement): CodeFenceBox | null {
@@ -124,6 +143,9 @@ export function measureCodeFenceBox(element: HTMLElement): CodeFenceBox | null {
 }
 
 export function resetCodeFenceBoxMemoryForTest(): void {
+  cancelFlush?.();
+  cancelFlush = null;
+  dirtyMessages.clear();
   boxesByMessage.clear();
   savedThisSession.clear();
   trimScheduled = false;
