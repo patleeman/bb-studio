@@ -1,3 +1,4 @@
+import { useStableStringSet } from "@/lib/timeline-viewport.fork";
 import { forkPlaceholderState } from "@/components/promptbox/follow-up-placeholder.fork";
 import { signInRecovery } from "./signInRecovery.fork";
 import { forkComposerArea } from "@/components/fork/ForkComposerReplace";
@@ -619,9 +620,11 @@ export function ThreadScreen({
     composer?.focusRequest ?? undefined,
   );
   const { timelineLoading, timelineRows } = timeline;
-  const messageRowIds = useMemo(
-    () => new Set(collectConversationRows(timelineRows).map((row) => row.id)),
-    [timelineRows],
+  const messageRowIds = useStableStringSet(
+    useMemo(
+      () => new Set(collectConversationRows(timelineRows).map((row) => row.id)),
+      [timelineRows],
+    ),
   );
   const failedTurn =
     thread.failedTurn !== null && !thread.failedTurn.retryQueued
@@ -697,6 +700,21 @@ export function ThreadScreen({
     </SelectionAddToChatContext.Provider>
   );
 
+  const placeholderState = useMemo(
+    () =>
+      isThreadTimelinePending
+        ? null
+        : forkPlaceholderState(timelineRows, timeline.hasOlderTimelineRows),
+    [isThreadTimelinePending, timeline.hasOlderTimelineRows, timelineRows],
+  );
+  const signInRecoveryState = useMemo(
+    () =>
+      isThreadTimelinePending
+        ? null
+        : signInRecovery(timelineRows, timeline.hasOlderTimelineRows),
+    [isThreadTimelinePending, timeline.hasOlderTimelineRows, timelineRows],
+  );
+
   const chrome = composer?.environmentChrome;
   const bbPromptArea = composer ? (
     <ThreadDetailPromptArea
@@ -749,8 +767,8 @@ export function ThreadScreen({
       childThreadsSection={childThreadsSection}
       contextEnvironmentId={composer.contextEnvironmentId}
       thread={thread}
-      forkPlaceholderState={isThreadTimelinePending ? null : forkPlaceholderState(timelineRows, timeline.hasOlderTimelineRows)}
-      forkSignInRecovery={isThreadTimelinePending ? null : signInRecovery(timelineRows, timeline.hasOlderTimelineRows)}
+      forkPlaceholderState={placeholderState}
+      forkSignInRecovery={signInRecoveryState}
     />
   ) : null;
   const promptArea = forkComposerArea(thread.id, bbPromptArea);
