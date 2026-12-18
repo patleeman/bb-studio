@@ -34,6 +34,7 @@ interface PromptDraftWriteOptions {
 }
 
 const EMPTY_PROMPT_DRAFT = emptyPromptDraftState();
+const MAX_PROMPT_DRAFT_CACHE_ENTRIES = 120;
 const promptDraftCache = new Map<string, PromptDraftCacheEntry>();
 const promptDraftSubscribers = new Map<string, Set<PromptDraftListener>>();
 const pendingPromptDraftStorageKeys = new Set<string>();
@@ -42,6 +43,20 @@ let promptDraftStorageObserverInitialized = false;
 
 function normalizeStorageSegment(value: string): string {
   return encodeURIComponent(value.trim());
+}
+
+function setPromptDraftCacheEntry(
+  storageKey: string,
+  entry: PromptDraftCacheEntry,
+): void {
+  promptDraftCache.delete(storageKey);
+  promptDraftCache.set(storageKey, entry);
+  if (promptDraftCache.size <= MAX_PROMPT_DRAFT_CACHE_ENTRIES) return;
+  for (const key of promptDraftCache.keys()) {
+    if (promptDraftCache.size <= MAX_PROMPT_DRAFT_CACHE_ENTRIES) break;
+    if (pendingPromptDraftStorageKeys.has(key)) continue;
+    promptDraftCache.delete(key);
+  }
 }
 
 function readPromptDraft(storageKey: string | null): PromptDraftState {
@@ -59,11 +74,13 @@ function readPromptDraft(storageKey: string | null): PromptDraftState {
     cachedEntry?.rawValue,
   );
   if (cachedEntry && cachedEntry.rawValue === rawValue) {
+    promptDraftCache.delete(storageKey);
+    promptDraftCache.set(storageKey, cachedEntry);
     return cachedEntry.draft;
   }
 
   const draft = parsePromptDraftStorage(rawValue);
-  promptDraftCache.set(storageKey, {
+  setPromptDraftCacheEntry(storageKey, {
     rawValue,
     draft,
   });
@@ -201,7 +218,7 @@ function writePromptDraft(
 ): void {
   if (!storageKey || typeof window === "undefined") return;
 
-  promptDraftCache.set(storageKey, {
+  setPromptDraftCacheEntry(storageKey, {
     rawValue: null,
     draft: isPromptDraftEmpty(value) ? EMPTY_PROMPT_DRAFT : value,
   });
