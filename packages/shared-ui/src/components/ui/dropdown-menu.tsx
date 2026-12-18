@@ -4,6 +4,7 @@ import { Slot } from "@radix-ui/react-slot";
 
 import { cn } from "../../lib/utils";
 import { usePortalScopeProps } from "../../lib/portal-scope";
+import { useBrowserDimmingModal } from "../../hooks/useBrowserDimmingModal";
 import { COARSE_POINTER_CHECK_SLOT_CLASS } from "./coarse-pointer-sizing.js";
 import {
   type ResponsiveOverlayContextValue,
@@ -171,6 +172,7 @@ const DropdownMenuContent = React.forwardRef<
   ) => {
     const { isCompactViewport, open, onOpenChange } = useResponsiveMenu();
     const scopeProps = usePortalScopeProps();
+    useBrowserDimmingModal(open);
 
     if (isCompactViewport) {
       const { style, ...domProps } = stripRadixContentProps(props);
