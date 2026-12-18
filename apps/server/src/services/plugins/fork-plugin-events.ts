@@ -8,6 +8,7 @@ import {
   systemThreadInterruptedEventDataSchema,
   type Host,
   type Thread,
+  type ThreadEventType,
 } from "@bb/domain";
 import type { ThreadResponse } from "@bb/server-contract";
 import {
@@ -140,19 +141,31 @@ interface FileChangeRow {
   created_at: number;
 }
 
+function prepareFileChangeStmt(client: DbConnection["$client"]) {
+  return client.prepare<[string, number], FileChangeRow>(
+    `SELECT sequence, item_id, data, created_at FROM events
+     WHERE thread_id = ? AND type = 'item/completed' AND item_kind = 'fileChange' AND sequence > ?
+     ORDER BY sequence`,
+  );
+}
+
+const fileChangeStmtCache = new WeakMap<
+  DbConnection["$client"],
+  ReturnType<typeof prepareFileChangeStmt>
+>();
+
 function readFileChanges(
   db: DbConnection,
   threadId: string,
   now: number,
 ): ExperimentalThreadFileChange[] {
   const cursor = fileChangeCursors.get(threadId);
-  const rows = db.$client
-    .prepare<[string, number], FileChangeRow>(
-      `SELECT sequence, item_id, data, created_at FROM events
-       WHERE thread_id = ? AND type = 'item/completed' AND item_kind = 'fileChange' AND sequence > ?
-       ORDER BY sequence`,
-    )
-    .all(threadId, cursor ?? -1);
+  let stmt = fileChangeStmtCache.get(db.$client);
+  if (stmt === undefined) {
+    stmt = prepareFileChangeStmt(db.$client);
+    fileChangeStmtCache.set(db.$client, stmt);
+  }
+  const rows = stmt.all(threadId, cursor ?? -1);
   const changes: ExperimentalThreadFileChange[] = [];
   let newest = cursor ?? -1;
   for (const row of rows) {
@@ -193,8 +206,12 @@ function readFileChanges(
   return changes;
 }
 
-export function announceThreadFilesChanged(threadId: string): void {
+export function announceThreadFilesChanged(
+  threadId: string,
+  eventTypes?: readonly ThreadEventType[],
+): void {
   if (wiring === null) return;
+  if (eventTypes !== undefined && !eventTypes.includes("item/completed")) return;
   const { db, emit, buildThreadDto } = wiring;
   emit("experimental_thread.fileChanged", () => {
     const changes = readFileChanges(db, threadId, Date.now());

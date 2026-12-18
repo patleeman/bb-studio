@@ -152,14 +152,14 @@
       "budget": 12
     },
     "apps/server/src/server.ts": {
-      "seam": "approvals, skills-registry-policy, thread-successor, list-quiet, provider-move, headless-approver",
-      "intent": "Registers the fork's approval routes (/api/v1/fork/approvals/*) beside the server-move routes. One fork import and registerSkillsRegistryGate(publicApi, deps.db) right before registerSkillsRegistryRoutes, so every /skills-registry request is first put to the plugins' registry policies (services/skills/registry-policy.fork.ts). One fork import and registerForkThreadSuccessors(deps.db) after the registry gate, so archived-thread errors can look up the handoff chain. One fork import and the /ws route's onOpen calls markListQuiet(socket, context.req.url) before onClientSocketOpen, so a client that opened /ws?listEvents=status is quiet (ws/list-quiet.fork.ts). One fork import and registerForkProviderMoveRoutes(publicApi, deps, pluginService) right after registerForkApprovalRoutes (the plugin service resolves plugin RPC callers for the move's \"by\"): POST/GET /api/v1/threads/:id/move-provider and /api/v1/fork/provider-move/* (services/threads/thread-provider-move-routes.fork.ts), which also hands deps.db to the turn-context seam. One fork import and registerForkHeadless(publicApi, deps) right after publicApi's browser-request guard and before every route (services/fork-headless/index.ts): with BB_STUDIO_HEADLESS_APPROVER=1 on a server no desktop app started, its middleware must run before the plugin routes (it marks a signed-in browser's plugin RPC requests as the app window and strips the headless session cookies and any UI token header before plugin HTTP/WebSocket routes), and it adds /api/v1/fork/headless/* (passkey sign-in).",
-      "budget": 12
+      "seam": "approvals, skills-registry-policy, thread-successor, list-quiet, provider-move, headless-approver, server-perf",
+      "intent": "Registers the fork's approval routes (/api/v1/fork/approvals/*) beside the server-move routes. One fork import and registerSkillsRegistryGate(publicApi, deps.db) right before registerSkillsRegistryRoutes, so every /skills-registry request is first put to the plugins' registry policies (services/skills/registry-policy.fork.ts). One fork import and registerForkThreadSuccessors(deps.db) after the registry gate, so archived-thread errors can look up the handoff chain. One fork import and the /ws route's onOpen calls markListQuiet(socket, context.req.url) before onClientSocketOpen, so a client that opened /ws?listEvents=status is quiet (ws/list-quiet.fork.ts). One fork import and registerForkProviderMoveRoutes(publicApi, deps, pluginService) right after registerForkApprovalRoutes (the plugin service resolves plugin RPC callers for the move's \"by\"): POST/GET /api/v1/threads/:id/move-provider and /api/v1/fork/provider-move/* (services/threads/thread-provider-move-routes.fork.ts), which also hands deps.db to the turn-context seam. One fork import and registerForkHeadless(publicApi, deps) right after publicApi's browser-request guard and before every route (services/fork-headless/index.ts): with BB_STUDIO_HEADLESS_APPROVER=1 on a server no desktop app started, its middleware must run before the plugin routes (it marks a signed-in browser's plugin RPC requests as the app window and strips the headless session cookies and any UI token header before plugin HTTP/WebSocket routes), and it adds /api/v1/fork/headless/* (passkey sign-in). Memoizes pluginService.resolveRpcCaller per request via memoizePluginCallerResolution (request-context.ts) so resolveRequestAccess and captureRequestSource do not double-hash caller tokens.",
+      "budget": 22
     },
     "apps/server/src/services/plugins/plugin-service.ts": {
-      "seam": "quiet-turns, plugin-events, bundled-studio, secret-redaction",
-      "intent": "The thread.idle plugin event spreads forkIdleFields (quiet-turn.fork.ts: experimental_quiet) as its first field, on its own line. The events object also registers the fork's event wiring (registerForkPluginEvents: emitThreadEvent, the database, buildThreadDto, toHostRecord) so fork-plugin-events.ts can emit its three events. The bundled plugin list is withForkBundledPlugins(listBundledPluginRegistrations()) (builtin-registry.fork.ts, imported at the top of the file), so Studio reconciles as a built-in when its bundle is in the app; an existing install of the same id from another source (a path install) is left alone while its folder is there. Just before reconcileBundled, releaseDeadBundledInstalls (builtin-registry.fork.ts) drops a bundled id's path row whose folder is gone or its removed non-builtin row, and when opted in on a headless server promotes a compatible non-path Studio row; right after loadAll (before artifact GC), rollbackFailedBundledAdoptions restores the prior row and reloads it if an adopted bundle failed to start; the list's statusDetail falls back to forkReplacedInstallNote(row.id) so the replaced source shows on the plugin until restart. updateSettings passes the incoming values through forkKeepRedactedSettings (plugin-settings-redact.fork.ts, imported at the top of the file) with the values read before the write, and validates and writes what it returns, so a redacted value sent back unchanged keeps the stored secret and any other value holding a redaction label is refused.",
-      "budget": 25
+      "seam": "quiet-turns, plugin-events, bundled-studio, secret-redaction, server-perf",
+      "intent": "The thread.idle plugin event spreads forkIdleFields (quiet-turn.fork.ts: experimental_quiet) as its first field, on its own line. The events object also registers the fork's event wiring (registerForkPluginEvents: emitThreadEvent, the database, buildThreadDto, toHostRecord) so fork-plugin-events.ts can emit its three events. The bundled plugin list is withForkBundledPlugins(listBundledPluginRegistrations()) (builtin-registry.fork.ts, imported at the top of the file), so Studio reconciles as a built-in when its bundle is in the app; an existing install of the same id from another source (a path install) is left alone while its folder is there. Just before reconcileBundled, releaseDeadBundledInstalls (builtin-registry.fork.ts) drops a bundled id's path row whose folder is gone or its removed non-builtin row, and when opted in on a headless server promotes a compatible non-path Studio row; right after loadAll (before artifact GC), rollbackFailedBundledAdoptions restores the prior row and reloads it if an adopted bundle failed to start; the list's statusDetail falls back to forkReplacedInstallNote(row.id) so the replaced source shows on the plugin until restart. updateSettings passes the incoming values through forkKeepRedactedSettings (plugin-settings-redact.fork.ts, imported at the top of the file) with the values read before the write, and validates and writes what it returns, so a redacted value sent back unchanged keeps the stored secret and any other value holding a redaction label is refused. bindSdk accepts an optional in-process fetch handler, and listProviderCatalogMeta() returns lightweight plugin and provider catalog metadata from a single installedRowsById() read for GET /api/v1/system/providers/catalog without scanning schedules, source installs, marketplace metadata, or environments.",
+      "budget": 68
     },
     "apps/server/src/services/threads/dispatch-attempt.ts": {
       "seam": "system-compaction, thread-notices, agent-sender",
@@ -187,9 +187,9 @@
       "budget": 3
     },
     "apps/server/src/start-server.ts": {
-      "seam": "bring-over-token, cli-name",
-      "intent": "Calls adoptUiTokenHash(process.env) (services/plugins/ui-token.fork.ts) right after refuseInterruptedServerImport and before initDb, so the desktop app's per-launch UI token hash is read and removed from the environment before plugins or daemons run. A fork import at the top and one line after createCliCommandService: migrateLegacyStudioBbLink (cli-command.fork.ts) gives an old Studio `bb` link (before bbs) a `bbs` and `bb-studio` beside it, removes the old link only when another `bb` is on PATH, and logs what it did.",
-      "budget": 4
+      "seam": "bring-over-token, cli-name, server-perf",
+      "intent": "Calls adoptUiTokenHash(process.env) (services/plugins/ui-token.fork.ts) right after refuseInterruptedServerImport and before initDb, so the desktop app's per-launch UI token hash is read and removed from the environment before plugins or daemons run. A fork import at the top and one line after createCliCommandService: migrateLegacyStudioBbLink (cli-command.fork.ts) gives an old Studio `bb` link (before bbs) a `bbs` and `bb-studio` beside it, removes the old link only when another `bb` is on PATH, and logs what it did. Passes an in-process app.fetch wrapper (with loopback remoteAddress metadata) to pluginService.bindSdk so in-process plugin bb.sdk.* calls bypass TCP loopback and compression.",
+      "budget": 8
     },
     "plugins/bb-guide/plugin-authoring-docs.test.ts": {
       "seam": "sdk-tables",
@@ -202,9 +202,9 @@
       "budget": 9
     },
     "packages/db/src/connection.ts": {
-      "seam": "sqlite-mmap",
-      "intent": "One fork import (resolveSqliteMmapSize, mmap-size.fork.ts) at the top and one call in createConnection's `mmap_size` pragma, keeping SQLITE_MMAP_SIZE_BYTES everywhere except when BB_SQLITE_MMAP_SIZE overrides it or Linux statfs on the opened main database file reports OVERLAYFS_SUPER_MAGIC (where 0 uses standard pread/pwrite instead of a 1 GiB shared mmap).",
-      "budget": 3
+      "seam": "sqlite-mmap, server-perf",
+      "intent": "One fork import (resolveSqliteMmapSize, mmap-size.fork.ts) at the top and one call in createConnection's `mmap_size` pragma, keeping SQLITE_MMAP_SIZE_BYTES everywhere except when BB_SQLITE_MMAP_SIZE overrides it or Linux statfs on the opened main database file reports OVERLAYFS_SUPER_MAGIC (where 0 uses standard pread/pwrite instead of a 1 GiB shared mmap). Also sets `PRAGMA temp_store = MEMORY` and gates `threadCpuUsage()` behind `diagnosticsEnabled()` in `runTimedStatementOperation` so normal queries do not pay a CPU-usage syscall.",
+      "budget": 24
     },
     "apps/server/src/routes/plugins.ts": {
       "seam": "app-window-caller, secret-redaction",
@@ -282,9 +282,9 @@
       "budget": 3
     },
     "apps/server/src/services/plugins/plugin-api.ts": {
-      "seam": "quiet-turns, thread-delete-hook, plugin-events, turn-context, fork-point",
-      "intent": "Spreads forkPluginHooks (services/threads/turn-classifiers.fork.ts, given the database) into the plugin's experimental_hooks object, which gives plugins experimental_classifyTurns, experimental_beforeThreadDelete, experimental_requestApproval, experimental_turnContext and experimental_threadForkPoint. The registrations are removed with the plugin's other dispose hooks. The per-plugin event handler map spreads forkEventHandlerLists so bb.events.on accepts the fork's event names.",
-      "budget": 4
+      "seam": "quiet-turns, thread-delete-hook, plugin-events, turn-context, fork-point, server-perf",
+      "intent": "Spreads forkPluginHooks (services/threads/turn-classifiers.fork.ts, given the database) into the plugin's experimental_hooks object, which gives plugins experimental_classifyTurns, experimental_beforeThreadDelete, experimental_requestApproval, experimental_turnContext and experimental_threadForkPoint. The registrations are removed with the plugin's other dispose hooks. The per-plugin event handler map spreads forkEventHandlerLists so bb.events.on accepts the fork's event names. Accepts optional getInProcessFetch and forwards it to createPluginRpcCallerSdk so plugin bb.sdk.* calls dispatch in-process.",
+      "budget": 12
     },
     "packages/plugin-sdk/src/testing/fake-plugin-host.ts": {
       "seam": "quiet-turns, plugin-events",
@@ -352,9 +352,9 @@
       "budget": 4
     },
     "apps/server/src/ws/hub.ts": {
-      "seam": "plugin-events, list-quiet",
-      "intent": "notifyThread, where events-appended is announced to plugins, also calls announceThreadFilesChanged (fork-plugin-events.ts), which emits experimental_thread.fileChanged for new completed file-change items. One import and one condition in notifyThreadListOnlySockets: a socket isListQuiet (list-quiet.fork.ts) marked gets no thread-list events-appended for threads it does not subscribe to.",
-      "budget": 5
+      "seam": "plugin-events, list-quiet, server-perf",
+      "intent": "notifyThread, where events-appended is announced to plugins, also calls announceThreadFilesChanged(threadId, metadata?.eventTypes) (fork-plugin-events.ts), which emits experimental_thread.fileChanged for new completed file-change items while skipping non-item/completed streaming deltas. One import and one condition in notifyThreadListOnlySockets: a socket isListQuiet (list-quiet.fork.ts) marked gets no thread-list events-appended for threads it does not subscribe to. notifyThreadDetailSubscribers, notifyThreadEventsAppendedCoalesced and notifyClients skip serializeServerMessage when zero sockets are subscribed while still notifying changedMessageListeners.",
+      "budget": 36
     },
     "apps/app/src/lib/ws.ts": {
       "seam": "list-quiet, thread-switch-perf",
@@ -970,6 +970,36 @@
       "seam": "thread-switch-perf",
       "intent": "Calls resetThreadConnectionsCacheForTest() in afterEach so isolated thread-connections slot tests sharing threadId thr_one start with an empty cache.",
       "budget": 4
+    },
+    "apps/server/src/request-context.ts": {
+      "seam": "server-perf",
+      "intent": "Exports memoizePluginCallerResolution so server.ts reuses the plugin RPC caller token resolution between resolveRequestAccess and captureRequestSource without hashing the token twice.",
+      "budget": 16
+    },
+    "apps/server/src/services/plugins/plugin-rpc-caller.ts": {
+      "seam": "server-perf",
+      "intent": "Accepts an optional inProcessFetch handler in createPluginRpcCallerSdk so in-process plugin bb.sdk.* calls dispatch directly into Hono with accept-encoding: identity and timeout handling, falling back to createRequestTimeoutFetch when omitted.",
+      "budget": 38
+    },
+    "apps/server/src/services/plugins/plugin-runtime.ts": {
+      "seam": "server-perf",
+      "intent": "Plumbs optional bindSdk({ fetch }) into createPluginApi via getInProcessFetch so plugin bb.sdk.* calls run in-process when bound with an in-process handler.",
+      "budget": 12
+    },
+    "apps/server/src/services/plugins/plugin-log.ts": {
+      "seam": "server-perf",
+      "intent": "Caches ensured log directories in memory, tracks approximate file sizes for 5 MiB rotation, batches and flushes plugin log writes asynchronously via fs/promises per file, and awaits any in-flight flush in readPluginLogTail.",
+      "budget": 96
+    },
+    "apps/server/src/services/system/provider-management.ts": {
+      "seam": "server-perf",
+      "intent": "Uses plugins.listProviderCatalogMeta() instead of plugins.list() and plugins.providerCatalog() so GET /api/v1/system/providers/catalog avoids full plugin listing overhead.",
+      "budget": 12
+    },
+    "packages/db/src/data/users.ts": {
+      "seam": "server-perf",
+      "intent": "Memoizes getOwnerUserId per root DbConnection in a WeakMap after a valid lookup so every authenticated request does not re-query the users table.",
+      "budget": 16
     }
   }
 }
