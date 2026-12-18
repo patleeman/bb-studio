@@ -9,6 +9,7 @@ import {
   getAntigravityInstallationRun,
   getAntigravityInstallationStatus,
 } from "./maintenance.js";
+import { syncAntigravitySkillsConfig } from "./skills-sync.js";
 
 experimental_registerAcpDialect(ANTIGRAVITY_ACP_DIALECT);
 
@@ -33,6 +34,18 @@ const installationRunRequestSchema = z.object({
     .passthrough(),
 });
 
+const skillsConfigureRequestSchema = z.object({
+  method: z.literal("skills/configure"),
+  params: z.object({
+    roots: z.array(
+      z.object({
+        path: z.string(),
+        skills: z.array(z.object({ name: z.string() }).passthrough()).optional(),
+      }).passthrough(),
+    ),
+  }),
+});
+
 function writeJsonRpc(
   write: (line: string) => void,
   payload: Record<string, unknown>,
@@ -45,12 +58,14 @@ export function createAntigravityBridgeLineHandler(deps: {
   write?: (line: string) => void;
   getStatus?: typeof getAntigravityInstallationStatus;
   getRun?: typeof getAntigravityInstallationRun;
+  syncSkills?: typeof syncAntigravitySkillsConfig;
   isClosed?: () => boolean;
 }): (line: string) => void {
   const write =
     deps.write ?? ((line: string) => process.stdout.write(line));
   const getStatus = deps.getStatus ?? getAntigravityInstallationStatus;
   const getRun = deps.getRun ?? getAntigravityInstallationRun;
+  const syncSkills = deps.syncSkills ?? syncAntigravitySkillsConfig;
   const isClosed = deps.isClosed ?? (() => false);
   const safeWriteJsonRpc = (payload: Record<string, unknown>): void => {
     if (isClosed()) return;
@@ -118,6 +133,11 @@ export function createAntigravityBridgeLineHandler(deps: {
           });
         });
       return;
+    }
+
+    const skillsReq = skillsConfigureRequestSchema.safeParse(parsed);
+    if (skillsReq.success) {
+      syncSkills(skillsReq.data.params.roots);
     }
 
     deps.fallback(line);
