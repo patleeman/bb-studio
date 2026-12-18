@@ -1,3 +1,4 @@
+import { useThreadWindowingMeasurements } from "./windowing-measurements.fork";
 import { RelayedFoldContext, RelayedRowFolded, useRelayedFold } from "./relayedFold.fork";
 import { isEmptyThought } from "./emptyThought.fork";
 import { unreadDividerTurnStart } from "./unreadDividerTurnStart.fork";
@@ -2299,6 +2300,15 @@ function TimelineRowsList({
     onPinnedToLatestRows,
     rows,
   ]);
+  const estimateItemHeight = useCallback(
+    (index: number) => {
+      const item = items[index];
+      return item?.kind === "row"
+        ? estimateTimelineWindowedRowHeight(item.row, spacing)
+        : 28;
+    },
+    [items, spacing],
+  );
   return (
     <RelayedFoldContext.Provider value={relayedFold.folded}>
     <TimelineSearchExpansionContext.Provider value={stableSearchExpandedRowIds}>
@@ -2314,12 +2324,7 @@ function TimelineRowsList({
       >
         <TimelineWindowedItems
           alwaysMountedKeys={alwaysMountedKeys}
-          estimateItemHeight={(index) => {
-            const item = items[index];
-            return item?.kind === "row"
-              ? estimateTimelineWindowedRowHeight(item.row, spacing)
-              : 28;
-          }}
+          estimateItemHeight={estimateItemHeight}
           gap={spacing === "bundle" ? 0 : 8}
           initialWindowAnchor={
             isTopLevelList && detailScrollRoot === null ? scrollRestore : null
@@ -2392,7 +2397,9 @@ function ThreadTimelineRowsForTimelineView(props: ThreadTimelineRowsProps) {
   );
   const rollUpOpenStep = scopeActive && props.activeTurnDisplay === "rollup";
   const getViewRows = useTimelineViewRowsCache(rollUpOpenStep);
-  const [windowingMeasurements] = useState(() => new Map<string, number>());
+  const windowingMeasurements = useThreadWindowingMeasurements(
+    props.threadId ?? props.timelineRows[0]?.threadId,
+  );
   const rows = useMemo(
     () => getViewRows(props.timelineRows, { rollUpOpenStep }),
     [getViewRows, props.timelineRows, rollUpOpenStep],
