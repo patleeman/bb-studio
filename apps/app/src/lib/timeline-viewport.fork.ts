@@ -5,6 +5,7 @@ export function useThreadTimelineViewportStore(
   threadId: string,
   createStore: () => TimelineViewportStore,
 ): TimelineViewportStore {
+  "use no memo";
   const stateRef = useRef<{
     threadId: string;
     store: TimelineViewportStore;
@@ -18,6 +19,7 @@ export function useThreadTimelineViewportStore(
 export function useStableStringSet(
   next: ReadonlySet<string>,
 ): ReadonlySet<string> {
+  "use no memo";
   const prevRef = useRef<ReadonlySet<string> | null>(null);
   const prev = prevRef.current;
   if (prev !== null && prev.size === next.size) {
