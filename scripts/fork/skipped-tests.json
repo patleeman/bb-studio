@@ -1090,6 +1090,10 @@
     {
       "file": "packages/plugin-sdk/scripts/api-parity.test.mjs",
       "title": "requires a migration decision for every public SDK key and verifies mapped targets and evidence"
+    },
+    {
+      "file": "apps/app/src/components/ui/markdown-code-highlight.test.ts",
+      "title": "recomputes the least recently used code block past 128 entries and past the character budget"
     }
   ]
 }
