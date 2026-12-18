@@ -44,10 +44,12 @@ export function ForkApprovalHost() {
     const pollState: {
       live: boolean;
       inFlight: boolean;
+      lastLoadedAt: number;
       timer: ReturnType<typeof setTimeout> | null;
     } = {
       live: true,
       inFlight: false,
+      lastLoadedAt: Number.NEGATIVE_INFINITY,
       timer: null,
     };
 
@@ -114,10 +116,11 @@ export function ForkApprovalHost() {
         }
       }
       pollState.inFlight = false;
+      pollState.lastLoadedAt = Date.now();
       schedule(hasPending);
     };
 
-    const handleVisibilityOrFocus = () => {
+    const handleVisibilityChange = () => {
       if (document.hidden || document.visibilityState !== "visible") {
         clearTimer();
         return;
@@ -125,14 +128,25 @@ export function ForkApprovalHost() {
       void load();
     };
 
+    const handleFocus = () => {
+      if (document.hidden || document.visibilityState !== "visible") {
+        clearTimer();
+        return;
+      }
+      if (Date.now() - pollState.lastLoadedAt < IDLE_POLL_MS) {
+        return;
+      }
+      void load();
+    };
+
     void load();
-    document.addEventListener("visibilitychange", handleVisibilityOrFocus);
-    window.addEventListener("focus", handleVisibilityOrFocus);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    window.addEventListener("focus", handleFocus);
     return () => {
       pollState.live = false;
       clearTimer();
-      document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
-      window.removeEventListener("focus", handleVisibilityOrFocus);
+      document.removeEventListener("visibilitychange", handleVisibilityChange);
+      window.removeEventListener("focus", handleFocus);
     };
   }, []);
 
