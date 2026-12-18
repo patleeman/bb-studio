@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { TimelineRow } from "@bb/server-contract";
 
 export const TIMELINE_TRANSITION_HOLD_MS = 200;
@@ -29,23 +29,15 @@ export function useRetainedTimelineRows({
   rows: TimelineRow[];
   threadId: string;
 }): RetainedTimelineState {
-  const [lastLoaded, setLastLoaded] = useState<LastLoadedTimeline | null>(() =>
+  const lastLoadedRef = useRef<LastLoadedTimeline | null>(
     !isPending && rows.length > 0 ? { threadId, rows } : null,
   );
 
-  let effectiveLastLoaded = lastLoaded;
   if (!isPending) {
-    const next = rows.length > 0 ? { threadId, rows } : null;
-    const nextThreadId = next !== null ? next.threadId : null;
-    const prevThreadId = lastLoaded !== null ? lastLoaded.threadId : null;
-    const nextRows = next !== null ? next.rows : null;
-    const prevRows = lastLoaded !== null ? lastLoaded.rows : null;
-    if (nextThreadId !== prevThreadId || nextRows !== prevRows) {
-      effectiveLastLoaded = next;
-      setLastLoaded(next);
-    }
+    lastLoadedRef.current = rows.length > 0 ? { threadId, rows } : null;
   }
 
+  const effectiveLastLoaded = lastLoadedRef.current;
   const canHold =
     isPending &&
     !hasCustomLoading &&
@@ -55,16 +47,19 @@ export function useRetainedTimelineRows({
   const [expiredForThreadId, setExpiredForThreadId] = useState<string | null>(
     null,
   );
-  if (!isPending && expiredForThreadId !== null) {
-    setExpiredForThreadId(null);
-  }
+
+  useEffect(() => {
+    if (!isPending && expiredForThreadId !== null) {
+      setExpiredForThreadId(null);
+    }
+  }, [expiredForThreadId, isPending]);
 
   useEffect(() => {
     if (!canHold) {
       return;
     }
     const timer = window.setTimeout(() => {
-      setLastLoaded(null);
+      lastLoadedRef.current = null;
       setExpiredForThreadId(threadId);
     }, TIMELINE_TRANSITION_HOLD_MS);
     return () => window.clearTimeout(timer);

@@ -1,3 +1,4 @@
+import { useRefTracker } from "./useThreadTimelineController.fork";
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import {
   useQueryClient,
@@ -249,8 +250,8 @@ export function useThreadTimelineController({
     explicitSurfaceKey ?? threadId,
     latestTimeline,
   );
-  const [loadedTimelineTracker, setLoadedTimelineTracker] =
-    useState<LoadedTimelineTracker>(() => ({
+  const [loadedTimelineTrackerRef, setLoadedTimelineTracker] =
+    useRefTracker<LoadedTimelineTracker>(() => ({
       latestTimeline,
       loaded: reconcileLoadedTimeline({
         current:
@@ -260,6 +261,7 @@ export function useThreadTimelineController({
         surfaceKey,
       }),
     }));
+  const loadedTimelineTracker = loadedTimelineTrackerRef.current;
   let loadedTimeline = loadedTimelineTracker.loaded;
   if (
     loadedTimelineTracker.latestTimeline !== latestTimeline ||
@@ -273,7 +275,7 @@ export function useThreadTimelineController({
       latestTimeline,
       surfaceKey,
     });
-    setLoadedTimelineTracker({ latestTimeline, loaded: loadedTimeline });
+    loadedTimelineTrackerRef.current = { latestTimeline, loaded: loadedTimeline };
   }
   useEffect(() => {
     retainLoadedTimeline(queryClient, loadedTimeline);

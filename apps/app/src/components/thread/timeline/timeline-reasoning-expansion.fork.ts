@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef } from "react";
 
 interface ThreadOverridesState {
   threadId: string | undefined;
@@ -8,17 +8,12 @@ interface ThreadOverridesState {
 export function useThreadReasoningOverrides(
   threadId?: string,
 ): Map<string, boolean> {
-  const [state, setState] = useState<ThreadOverridesState>(() => ({
-    threadId,
-    map: new Map<string, boolean>(),
-  }));
-  if (state.threadId !== threadId) {
-    const next: ThreadOverridesState = {
+  const stateRef = useRef<ThreadOverridesState | null>(null);
+  if (stateRef.current === null || stateRef.current.threadId !== threadId) {
+    stateRef.current = {
       threadId,
       map: new Map<string, boolean>(),
     };
-    setState(next);
-    return next.map;
   }
-  return state.map;
+  return stateRef.current.map;
 }
