@@ -591,6 +591,8 @@ export async function runServer(serverConfig: ServerConfig): Promise<void> {
   );
   pluginService.bindSdk({
     baseUrl: `http://127.0.0.1:${serverConfig.BB_SERVER_PORT}`,
+    fetch: (request) =>
+      app.fetch(request, { incoming: { socket: { remoteAddress: "127.0.0.1" } } }),
   });
   let sweepInterval: ReturnType<typeof setInterval> | null = null;
   if (pendingServerMove === null) {

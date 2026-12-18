@@ -1,5 +1,5 @@
-import { appendFileSync, mkdirSync, renameSync, statSync } from "node:fs";
-import { readFile } from "node:fs/promises";
+import { Buffer } from "node:buffer";
+import { appendFile, mkdir, readFile, rename, stat } from "node:fs/promises";
 import { join } from "node:path";
 import type { ServerLogger } from "../../types.js";
 import { pluginDirectory } from "./plugin-directory.js";
@@ -15,6 +15,59 @@ export type PluginEventLog = Record<
   (pluginId: string, message: string, error?: unknown) => void
 >;
 
+interface FileLogQueue {
+  pending: string[];
+  promise: Promise<void> | null;
+}
+
+const ensuredLogDirs = new Set<string>();
+const approxFileBytes = new Map<string, number>();
+const fileLogQueues = new Map<string, FileLogQueue>();
+
+async function flushPluginLogQueue(
+  dir: string,
+  file: string,
+  queue: FileLogQueue,
+): Promise<void> {
+  try {
+    while (queue.pending.length > 0) {
+      const batch = queue.pending.splice(0).join("");
+      try {
+        if (!ensuredLogDirs.has(dir)) {
+          await mkdir(dir, { recursive: true });
+          ensuredLogDirs.add(dir);
+        }
+        let currentBytes = approxFileBytes.get(file);
+        if (currentBytes === undefined) {
+          currentBytes = await stat(file).then(
+            (info) => info.size,
+            () => 0,
+          );
+        }
+        if (currentBytes > PLUGIN_LOG_MAX_BYTES) {
+          await rename(file, join(dir, PLUGIN_LOG_ROTATED_FILE)).catch(
+            () => {},
+          );
+          currentBytes = 0;
+        }
+        await appendFile(file, batch, "utf8");
+        approxFileBytes.set(
+          file,
+          currentBytes + Buffer.byteLength(batch, "utf8"),
+        );
+      } catch {
+        ensuredLogDirs.delete(dir);
+        approxFileBytes.delete(file);
+      }
+    }
+  } finally {
+    queue.promise = null;
+    if (queue.pending.length === 0) {
+      fileLogQueues.delete(file);
+    }
+  }
+}
+
 function appendPluginLogLine(
   dataDir: string,
   pluginId: string,
@@ -22,23 +75,23 @@ function appendPluginLogLine(
   message: string,
   stack: string | null,
 ): void {
-  try {
-    const dir = pluginDirectory(dataDir, pluginId, "logs");
-    mkdirSync(dir, { recursive: true });
-    const file = join(dir, PLUGIN_LOG_FILE);
-    try {
-      if (statSync(file).size > PLUGIN_LOG_MAX_BYTES) {
-        renameSync(file, join(dir, PLUGIN_LOG_ROTATED_FILE));
-      }
-    } catch {}
-    const line = JSON.stringify({
-      ts: Date.now(),
-      level,
-      message,
-      ...(stack === null ? {} : { stack }),
-    });
-    appendFileSync(file, `${line}\n`, "utf8");
-  } catch {}
+  const dir = pluginDirectory(dataDir, pluginId, "logs");
+  const file = join(dir, PLUGIN_LOG_FILE);
+  const line = `${JSON.stringify({
+    ts: Date.now(),
+    level,
+    message,
+    ...(stack === null ? {} : { stack }),
+  })}\n`;
+  let queue = fileLogQueues.get(file);
+  if (queue === undefined) {
+    queue = { pending: [], promise: null };
+    fileLogQueues.set(file, queue);
+  }
+  queue.pending.push(line);
+  if (queue.promise === null) {
+    queue.promise = flushPluginLogQueue(dir, file, queue);
+  }
 }
 
 export function createPluginEventLog(args: {
@@ -89,6 +142,7 @@ export async function readPluginLogTail(
   tail: number,
 ): Promise<string[]> {
   const dir = pluginDirectory(dataDir, pluginId, "logs");
+  await fileLogQueues.get(join(dir, PLUGIN_LOG_FILE))?.promise;
   const lines: string[] = [];
   for (const name of [PLUGIN_LOG_ROTATED_FILE, PLUGIN_LOG_FILE]) {
     try {
