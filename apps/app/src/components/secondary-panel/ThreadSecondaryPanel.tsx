@@ -871,7 +871,12 @@ export function ThreadSecondaryPanel({
         ...tab,
         onSelect: () => pane.onSelectTab(tab.tab.id),
       }));
-  const panelSurface = shouldEnableSidebarSplits ? (
+  const shouldRenderPanelSurface =
+    (hostLayout?.isOpen ?? isOpen) ||
+    renderAsDrawer ||
+    (renderBrowserDeck !== undefined &&
+      tabs.some((tab) => tab.tab.kind === "browser"));
+  const panelSurface = !shouldRenderPanelSurface ? null : shouldEnableSidebarSplits ? (
     <SidebarSplitContainer
       key={splitPanelStateId}
       activeTabId={globalActiveTabId}
