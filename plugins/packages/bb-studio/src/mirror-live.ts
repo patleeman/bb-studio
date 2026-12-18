@@ -14,7 +14,7 @@
 // database can't be read, the answer is empty and BB Studio's own record is
 // used, as before.
 import { join } from "node:path";
-import { openReadOnlyDb, readForkImportSourceDir } from "./kit/server/fork-import";
+import { readForkImportSourceDir, withReadOnlyDb } from "./kit/server/fork-import";
 import type { ThreadFacts } from "./bot/threads";
 import type { Interaction } from "./worker-approvals";
 
@@ -47,34 +47,25 @@ export function readMirrorLive(dataDir: string, threadIds: readonly string[]): M
   if (!ids.length) return result;
   const source = readForkImportSourceDir(dataDir);
   if (!source) return result;
-  const fork = openReadOnlyDb(join(dataDir, "fork-import.db"));
-  if (!fork) return result;
-  let mirrored: string[];
-  try {
-    mirrored = inBatches(ids, (batch) => fork.prepare(`SELECT thread_id AS id FROM mirrored_threads WHERE taken_over_at IS NULL AND thread_id IN (${marks(batch.length)})`).all(...batch) as { id: string }[]).map((row) => row.id);
-  } catch {
-    return result;
-  } finally {
-    fork.close();
-  }
-  if (!mirrored.length) return result;
-  const bb = openReadOnlyDb(join(source, "bb.db"));
-  if (!bb) return result;
-  try {
+  const mirrored = withReadOnlyDb(join(dataDir, "fork-import.db"), (fork) =>
+    inBatches(ids, (batch) =>
+      fork.prepare(`SELECT thread_id AS id FROM mirrored_threads WHERE taken_over_at IS NULL AND thread_id IN (${marks(batch.length)})`).all(...batch) as { id: string }[],
+    ).map((row) => row.id),
+  );
+  if (!mirrored?.length) return result;
+  const loaded = withReadOnlyDb(join(source, "bb.db"), (bb) => {
+    const out = new Map<string, MirrorLive>();
     const threads = inBatches(mirrored, (batch) => bb.prepare(`SELECT id, status, updated_at AS updatedAt FROM threads WHERE id IN (${marks(batch.length)})`).all(...batch) as { id: string; status: string; updatedAt: number }[]);
-    for (const row of threads) result.set(row.id, { status: row.status, updatedAt: Number(row.updatedAt), pending: [] });
+    for (const row of threads) out.set(row.id, { status: row.status, updatedAt: Number(row.updatedAt), pending: [] });
     const pending = inBatches(mirrored, (batch) => bb.prepare(`SELECT id, thread_id AS threadId, payload FROM pending_interactions WHERE status = 'pending' AND thread_id IN (${marks(batch.length)})`).all(...batch) as { id: string; threadId: string; payload: string }[]);
     for (const row of pending) {
       let payload: Interaction["payload"] = null;
       try { payload = JSON.parse(row.payload) as Interaction["payload"]; } catch { /* a question with an unreadable payload is still pending */ }
-      result.get(row.threadId)?.pending.push({ id: row.id, status: "pending", payload });
+      out.get(row.threadId)?.pending.push({ id: row.id, status: "pending", payload });
     }
-  } catch {
-    return new Map();
-  } finally {
-    bb.close();
-  }
-  return result;
+    return out;
+  });
+  return loaded ?? result;
 }
 
 /**
@@ -94,14 +85,8 @@ export function overlayMirrorLive(threads: ReadonlyMap<string, ThreadFacts>, liv
 export interface MirroredBatch { ids: string[]; newest: number }
 
 export function readMirroredSince(dataDir: string, since: number): MirroredBatch | null {
-  const fork = openReadOnlyDb(join(dataDir, "fork-import.db"));
-  if (!fork) return null;
-  try {
+  return withReadOnlyDb(join(dataDir, "fork-import.db"), (fork) => {
     const rows = fork.prepare("SELECT thread_id AS id, source_updated_at AS at FROM mirrored_threads WHERE source_updated_at > ? ORDER BY source_updated_at").all(since) as { id: string; at: number }[];
     return { ids: rows.map((row) => row.id), newest: rows.reduce((max, row) => Math.max(max, Number(row.at)), since) };
-  } catch {
-    return null;
-  } finally {
-    fork.close();
-  }
+  });
 }

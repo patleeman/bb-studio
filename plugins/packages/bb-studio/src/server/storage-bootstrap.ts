@@ -52,6 +52,17 @@ export async function bootstrapStorage(bb: BbPluginApi) {
   };
 
   const db = bb.storage.database();
+  try {
+    db.pragma("cache_size = -32000");
+    db.pragma("temp_store = MEMORY");
+    db.pragma("mmap_size = 268435456");
+    const journal = db.pragma("journal_mode", { simple: true });
+    if (typeof journal === "string" && journal.toLowerCase() === "wal") {
+      db.pragma("synchronous = NORMAL");
+    }
+  } catch {
+    // Non-fatal on restricted or in-memory DB handles.
+  }
   bb.storage.migrate(db, MIGRATIONS);
   // Tables and columns added by checking, not by index (src/schema-columns.ts).
   ensureTables(db);

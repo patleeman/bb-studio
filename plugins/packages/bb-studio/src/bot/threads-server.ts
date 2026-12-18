@@ -96,6 +96,11 @@ const ACTIVITY_PER_VIEW = 20;
 const FACTS_TTL_MS = 5_000;
 /** Max cached threadId -> ThreadFacts entries. */
 const FACTS_CACHE_MAX = 2_000;
+/** Short TTL for negative-caching unknown threadIds in `placed()`. */
+const UNKNOWN_PLACED_TTL_MS = 10_000;
+const UNKNOWN_PLACED_MAX = 500;
+/** Max workers fetched for `bot_thread_info` before filtering down to 12. */
+const INFO_WORKERS_CAP = 32;
 /** How long the machine (host) list is cached in memory. */
 const HOSTS_TTL_MS = 60_000;
 /** Max cached environmentId -> hostId entries (an environment's host doesn't change). */
@@ -201,10 +206,13 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
     }
     factsById.set(id, { at, fact });
   };
+  /** Short-TTL negative cache for unknown threadIds in `placed()`. */
+  const unknownPlaced = new Map<string, number>();
   const invalidateFacts = (...threadIds: readonly string[]) => {
     for (const id of threadIds) {
       factsById.delete(id);
       factsInFlight.delete(id);
+      unknownPlaced.delete(id);
     }
   };
   /** Cached machine list (hostId -> name) and total host count, refreshed at most once per HOSTS_TTL_MS. */
@@ -403,14 +411,13 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
     }
     return result;
   };
-  const botOrCurrent = (botId: string | undefined): string | null => {
-    const bots = deps.bots();
+  const botOrCurrent = (botId: string | undefined, bots: readonly SpaceBot[] = deps.bots()): string | null => {
     if (botId) return bots.some((bot) => bot.id === botId) ? botId : null;
     const focus = store.focus();
     return bots.find((bot) => bot.id === focus)?.id ?? bots[0]?.id ?? null;
   };
-  const titleFrom = (all: ReadonlyMap<string, ThreadFacts>) => (threadId: string): string => {
-    const rec = store.get(threadId);
+  const titleFrom = (all: ReadonlyMap<string, ThreadFacts>, records?: ReadonlyMap<string, BotThreadRecord>) => (threadId: string): string => {
+    const rec = records ? (records.get(threadId) ?? store.get(threadId)) : store.get(threadId);
     const thread = all.get(threadId);
     if (rec?.kind === "conversation") return conversationTitle(rec, thread);
     return rec?.title?.trim() || thread?.title?.trim() || thread?.titleFallback?.trim() || "a thread";
@@ -609,44 +616,65 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
     return { hits: [...hits, ...workerHits], indexing: text.pending(ids) };
   };
 
-  const isSingleThread = (botId: string): boolean => {
-    const bot = deps.bots().find((each) => each.id === botId);
+  const isSingleThreadOf = (bot: SpaceBot | undefined, botId: string): boolean => {
     if (isSingleThreadBot(bot)) return true;
-    return isSingleThreadProvider(deps.defaultModel(botId)?.providerId);
+    const providerId = bot?.defaultModel !== undefined ? bot.defaultModel?.providerId : deps.defaultModel(botId)?.providerId;
+    return isSingleThreadProvider(providerId);
   };
+  const isSingleThread = (botId: string): boolean => isSingleThreadOf(deps.bots().find((each) => each.id === botId), botId);
 
   const spaces = async (): Promise<{ bots: BotSpace[]; currentBotId: string | null }> => {
+    const bots = deps.bots();
     const listed = store.listed();
     const records = listed.filter((rec) => rec.kind === "conversation");
     const threads = await facts(listed.map((rec) => rec.threadId));
     return {
-      currentBotId: botOrCurrent(undefined),
-      bots: deps.bots().map((bot, index) => ({
+      currentBotId: botOrCurrent(undefined, bots),
+      bots: bots.map((bot, index) => ({
         id: bot.id, name: bot.name, avatar: bot.avatar, shape: bot.shape ?? null, color: bot.color ?? null,
         primary: bot.primary ?? index === 0, mainThreadId: bot.threadId, needsYou: botNeedsYou(bot.id, records, threads), appearance: bot.appearance ?? null,
         ...(bot.presence ? { presence: bot.presence } : {}), activity: botActivity(bot.id, listed, threads),
         ...(bot.state ? { state: bot.state } : {}),
-        ...(isSingleThread(bot.id) ? { singleThread: true } : {}),
+        ...(isSingleThreadOf(bot, bot.id) ? { singleThread: true } : {}),
       })),
     };
   };
 
   const placed = async (threadId: string): Promise<BotThreadRecord | null> => {
     const known = store.get(threadId);
-    if (known) return known;
+    if (known) {
+      unknownPlaced.delete(threadId);
+      return known;
+    }
+    const negAt = unknownPlaced.get(threadId);
+    if (negAt !== undefined && Date.now() - negAt < UNKNOWN_PLACED_TTL_MS) return null;
     // A thread Studio hasn't seen (made before it ran, or brought back): place it now.
     const thread = await bb.sdk.threads.get({ threadId }).catch(() => null) as ThreadFacts | null;
-    return thread && !thread.archivedAt ? await store.classify(thread, "created") : null;
+    const classified = thread && !thread.archivedAt ? await store.classify(thread, "created") : null;
+    if (!classified) {
+      if (unknownPlaced.size >= UNKNOWN_PLACED_MAX && !unknownPlaced.has(threadId)) {
+        const oldest = unknownPlaced.keys().next().value;
+        if (oldest !== undefined) unknownPlaced.delete(oldest);
+      }
+      unknownPlaced.set(threadId, Date.now());
+    }
+    return classified;
   };
   const owner = async (threadId: string): Promise<string | null> => (await placed(threadId))?.botId ?? null;
   const info = async (threadId: string): Promise<BotThreadInfo | null> => {
     const rec = await placed(threadId);
     if (!rec) return null;
     const bot = deps.bots().find((each) => each.id === rec!.botId);
-    const workers = rec.kind === "conversation" ? store.workersOf(rec.threadId) : [];
-    const ids = [rec.threadId, rec.forkedFrom?.threadId, rec.ownerConversationId, ...workers.map((each) => each.threadId)].filter((each): each is string => !!each);
+    const workers = rec.kind === "conversation" ? store.workersOf(rec.threadId).slice(0, INFO_WORKERS_CAP) : [];
+    const linkedIds = [rec.forkedFrom?.threadId, rec.ownerConversationId].filter((each): each is string => !!each);
+    const recordMap = new Map<string, BotThreadRecord>([[rec.threadId, rec], ...workers.map((each) => [each.threadId, each] as const)]);
+    const missingLinked = linkedIds.filter((id) => !recordMap.has(id));
+    if (missingLinked.length) {
+      for (const [id, found] of store.getMany(missingLinked)) recordMap.set(id, found);
+    }
+    const ids = [rec.threadId, ...linkedIds, ...workers.map((each) => each.threadId)];
     const threads = await facts(ids);
-    const title = titleFrom(threads);
+    const title = titleFrom(threads, recordMap);
     const thread = threads.get(rec.threadId);
     const tag = repoTag(thread);
     const status = rec.kind === "worker" ? workerStatus(thread) : null;
@@ -1009,28 +1037,63 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
 
   const library = async (botId: string | undefined) => {
     const configuredBots = deps.bots();
-    if (botId === "*") {
-      if (!configuredBots.length) return { botId: "*", items: [] };
-      const allowedBotIds = new Set(configuredBots.map((each) => each.id));
-      const origins = deps.originThreads();
-      const creators = deps.creatorThreads?.() ?? new Map<string, string>();
-      const items = deps.items();
-      const threadIds = [...new Set(items.flatMap((item) => { const key = `${item.pluginId}:${item.id}`; return [origins.get(key), creators.get(key)].filter((each): each is string => !!each); }))];
-      const records = new Map(threadIds.flatMap((threadId) => { const rec = store.get(threadId); return rec ? [[threadId, rec] as const] : []; }));
-      const owners = [...records.values()].flatMap((rec) => rec.ownerConversationId ? [rec.ownerConversationId] : []);
-      const threads = await facts([...threadIds, ...owners]);
-      return { botId: "*", items: libraryItems({ botId: "*", allowedBotIds, primaryId: configuredBots[0]?.id ?? null, items, origins, creators, starred: deps.starred?.() ?? new Set(), botItems: deps.botItems?.() ?? new Map(), formats: deps.fileFormats?.() ?? new Map(), record: (threadId) => records.get(threadId) ?? store.get(threadId), title: titleFrom(threads) }) };
-    }
-    const id = botOrCurrent(botId);
-    if (!id) return { botId: null, items: [] };
+    const targetBotId = botId === "*" ? "*" : botOrCurrent(botId, configuredBots);
+    if (!targetBotId) return { botId: null, items: [] };
+    if (targetBotId === "*" && !configuredBots.length) return { botId: "*", items: [] };
+    const allowedBotIds = targetBotId === "*" ? new Set(configuredBots.map((each) => each.id)) : undefined;
+    const primaryId = configuredBots[0]?.id ?? null;
     const origins = deps.originThreads();
     const creators = deps.creatorThreads?.() ?? new Map<string, string>();
-    const items = deps.items();
-    const threadIds = [...new Set(items.flatMap((item) => { const key = `${item.pluginId}:${item.id}`; return [origins.get(key), creators.get(key)].filter((each): each is string => !!each); }))];
-    const records = new Map(threadIds.flatMap((threadId) => { const rec = store.get(threadId); return rec ? [[threadId, rec] as const] : []; }));
-    const owners = [...records.values()].flatMap((rec) => rec.ownerConversationId ? [rec.ownerConversationId] : []);
-    const threads = await facts([...threadIds, ...owners]);
-    return { botId: id, items: libraryItems({ botId: id, primaryId: configuredBots[0]?.id ?? null, items, origins, creators, starred: deps.starred?.() ?? new Set(), botItems: deps.botItems?.() ?? new Map(), formats: deps.fileFormats?.() ?? new Map(), record: (threadId) => records.get(threadId) ?? store.get(threadId), title: titleFrom(threads) }) };
+    const botItems = deps.botItems?.() ?? new Map<string, string>();
+    const activeItems = deps.items().filter((item) => !item.archived && !item.template);
+    const candidateThreadIds = [...new Set(activeItems.flatMap((item) => {
+      const key = `${item.pluginId}:${item.id}`;
+      return [origins.get(key), creators.get(key)].filter((each): each is string => !!each);
+    }))];
+    const records = store.getMany(candidateThreadIds);
+    const record = (threadId: string) => records.get(threadId) ?? null;
+    const keptItems: LibrarySource[] = [];
+    const neededThreadIds = new Set<string>();
+    const missingOwners = new Set<string>();
+    for (const item of activeItems) {
+      const key = `${item.pluginId}:${item.id}`;
+      const origin = fileOrigin(key, origins, creators, record);
+      const rec = origin ? record(origin) : null;
+      const maker = origin ? null : botItems.get(key) ?? null;
+      const owner = rec?.botId ?? maker ?? primaryId;
+      if (targetBotId === "*") {
+        if (!owner || (allowedBotIds && !allowedBotIds.has(owner))) continue;
+      } else if (owner !== targetBotId) {
+        continue;
+      }
+      keptItems.push(item);
+      if (origin) neededThreadIds.add(origin);
+      const conversationId = rec ? (rec.kind === "conversation" ? rec.threadId : rec.ownerConversationId) : null;
+      if (conversationId) {
+        neededThreadIds.add(conversationId);
+        if (!records.has(conversationId)) missingOwners.add(conversationId);
+      }
+    }
+    if (missingOwners.size) {
+      for (const [id, found] of store.getMany([...missingOwners])) records.set(id, found);
+    }
+    const threads = neededThreadIds.size ? await facts([...neededThreadIds]) : new Map<string, ThreadFacts>();
+    return {
+      botId: targetBotId,
+      items: libraryItems({
+        botId: targetBotId,
+        ...(allowedBotIds ? { allowedBotIds } : {}),
+        primaryId,
+        items: keptItems,
+        origins,
+        creators,
+        starred: deps.starred?.() ?? new Set(),
+        botItems,
+        formats: deps.fileFormats?.() ?? new Map(),
+        record,
+        title: titleFrom(threads, records),
+      }),
+    };
   };
 
   const rpc = {

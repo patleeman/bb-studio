@@ -75,6 +75,7 @@ describe("StudioHub", () => {
     expect(await hub.itemsResult("notes", ["pg_1"])).toEqual({ status: "ready", items: [], complete: true });
     expect(await picker.items()).toEqual([]);
     options.plugins = [];
+    hub.invalidate();
     expect(await hub.itemsResult("notes", ["pg_1"])).toEqual({ status: "absent" });
   });
 

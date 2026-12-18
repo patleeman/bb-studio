@@ -94,6 +94,21 @@ export class ItemIndex {
     return new Map(rows.map((row) => [row.id, { family: row.family, type: row.type }]));
   }
 
+  /** The family and type of specific items in one namespace, by id. */
+  typesFor(pluginId: string, ids: readonly string[]): Map<string, { family: ItemFamily; type: ItemType }> {
+    const out = new Map<string, { family: ItemFamily; type: ItemType }>();
+    if (!ids.length) return out;
+    for (let at = 0; at < ids.length; at += 400) {
+      const batch = ids.slice(at, at + 400);
+      const placeholders = batch.map(() => "?").join(", ");
+      const rows = this.db
+        .prepare(`SELECT id, family, type FROM items WHERE plugin_id = ? AND id IN (${placeholders})`)
+        .all(pluginId, ...batch) as Pick<Row, "id" | "family" | "type">[];
+      for (const row of rows) out.set(row.id, { family: row.family, type: row.type });
+    }
+    return out;
+  }
+
   count(): number {
     return (this.db.prepare("SELECT COUNT(*) AS n FROM items").get() as { n: number }).n;
   }

@@ -150,6 +150,23 @@ export class PageStore {
     return new Map(rows.map((row) => [row.id, row.head ?? ""]));
   }
 
+  /** Metadata and the start of saved Markdown for specific page ids (without reading Yjs `state`). */
+  metaWithMarkdownHead(ids: readonly string[], chars = 2000): Map<string, { meta: PageMeta; markdown: string | null }> {
+    const out = new Map<string, { meta: PageMeta; markdown: string | null }>();
+    if (!ids.length) return out;
+    for (let at = 0; at < ids.length; at += 400) {
+      const batch = ids.slice(at, at + 400);
+      const placeholders = batch.map(() => "?").join(", ");
+      const rows = this.db
+        .prepare(`SELECT ${META_COLUMNS}, substr(markdown, 1, ?) AS markdown_head FROM pages WHERE id IN (${placeholders})`)
+        .all(chars, ...batch) as (PageMeta & { markdown_head: string | null })[];
+      for (const { markdown_head, ...meta } of rows) {
+        out.set(meta.id, { meta, markdown: markdown_head });
+      }
+    }
+    return out;
+  }
+
   delete(ids: string[]): void {
     const hasNotes = Boolean(this.db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'page_notes'").get());
     const tx = this.db.transaction((all: string[]) => {

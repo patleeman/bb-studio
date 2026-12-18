@@ -101,8 +101,8 @@ export interface StudioRpcDeps {
   studioChanged: (input: { pluginId: string; ids?: string[]; removed?: string[] }) => Promise<{ ok: boolean }>;
   listed: (items: HubItem[]) => Promise<ListedItem[]>;
   readSidebar: () => Promise<SidebarView>;
-  tabData: () => Promise<{ items: HubItem[]; providers: ProviderView[] }>;
-  tabViews: (data: { items: HubItem[]; providers: ProviderView[] }) => TabView[];
+  tabData: () => Promise<{ items: HubItem[]; providers: ProviderView[]; refs?: ReturnType<TabStore["list"]> }>;
+  tabViews: (data: { items: HubItem[]; providers: ProviderView[]; refs?: ReturnType<TabStore["list"]> }) => TabView[];
   itemForPath: (path: string) => Promise<HubItem | null>;
   addonPanels: () => Promise<{ id: string }[]>;
   recordActivity: (event: Parameters<StudioServices["recordActivity"]>[0]) => number;

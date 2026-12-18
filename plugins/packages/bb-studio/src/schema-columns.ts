@@ -76,9 +76,69 @@ export const ENSURED_TABLES: readonly string[] = [
    )`,
 ];
 
+/**
+ * Covering and lookup indexes created when their target table exists.
+ * Added here rather than in `MIGRATIONS` so existing databases receive them
+ * automatically on boot without migration-index collisions.
+ */
+export const ENSURED_INDEXES: readonly (readonly [table: string, sql: string])[] = [
+  [
+    "pages",
+    `CREATE INDEX IF NOT EXISTS pages_tree_cover ON pages (project_id, position, created_at, id, parent_id, title, icon, updated_at, updated_by, archived_at, template)`,
+  ],
+  [
+    "items",
+    `CREATE INDEX IF NOT EXISTS items_active_updated ON items (archived_at, template, updated_at DESC, id)`,
+  ],
+  [
+    "bot_threads",
+    `CREATE INDEX IF NOT EXISTS bot_threads_bot_active ON bot_threads (bot_id, archived_at) WHERE archived_at IS NULL`,
+  ],
+  [
+    "bot_threads",
+    `CREATE INDEX IF NOT EXISTS bot_threads_owner_workers ON bot_threads (owner_conversation_id, kind, archived_at, created_at DESC)`,
+  ],
+  [
+    "bot_threads",
+    `CREATE INDEX IF NOT EXISTS bot_threads_missing_activity ON bot_threads (created_at DESC) WHERE activity_at IS NULL`,
+  ],
+  [
+    "bot_needs_you_flags",
+    `CREATE INDEX IF NOT EXISTS bot_needs_you_flags_source ON bot_needs_you_flags (source)`,
+  ],
+  [
+    "bot_needs_you_flags",
+    `CREATE INDEX IF NOT EXISTS bot_needs_you_flags_thread_at ON bot_needs_you_flags (thread_id, at DESC)`,
+  ],
+  [
+    "item_threads",
+    `CREATE INDEX IF NOT EXISTS item_threads_role_item ON item_threads (role, plugin_id, item_id, created_at, thread_id)`,
+  ],
+  [
+    "bot_cache_compactions",
+    `CREATE INDEX IF NOT EXISTS bot_cache_compactions_bot_at ON bot_cache_compactions (bot_id, at)`,
+  ],
+];
+
+/** Creates each missing index whose target table exists. */
+export function ensureIndexes(db: Database.Database, indexes: readonly (readonly [string, string])[] = ENSURED_INDEXES): void {
+  const existingTables = new Set(
+    (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all() as { name: string }[]).map((row) => row.name),
+  );
+  for (const [table, statement] of indexes) {
+    if (!existingTables.has(table)) continue;
+    try {
+      db.exec(statement);
+    } catch {
+      // Partial or older test schema missing a column on this table.
+    }
+  }
+}
+
 /** Creates each missing table and index. */
 export function ensureTables(db: Database.Database, tables: readonly string[] = ENSURED_TABLES): void {
   for (const statement of tables) db.exec(statement);
+  if (tables === ENSURED_TABLES) ensureIndexes(db);
 }
 
 /** Adds each missing column (a table that isn't there yet is left alone); returns what it added. */

@@ -845,6 +845,19 @@ export class BotThreads {
     return row ? this.record(row) : null;
   }
 
+  getMany(threadIds: readonly string[]): Map<string, BotThreadRecord> {
+    const unique = [...new Set(threadIds)];
+    const out = new Map<string, BotThreadRecord>();
+    if (!unique.length) return out;
+    for (let at = 0; at < unique.length; at += 400) {
+      const batch = unique.slice(at, at + 400);
+      const placeholders = batch.map(() => "?").join(", ");
+      const rows = this.deps.db.prepare(`SELECT * FROM bot_threads WHERE thread_id IN (${placeholders})`).all(...batch) as Row[];
+      for (const row of rows) out.set(row.thread_id, this.record(row));
+    }
+    return out;
+  }
+
   /** Every row of one Bot (archived too), or every Bot's. */
   all(botId?: string): BotThreadRecord[] {
     const rows = botId

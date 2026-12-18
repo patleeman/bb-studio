@@ -52,8 +52,8 @@ export class StudioHub {
   private readonly described = new Map<string, { revision: string; expiresAt: number; info: StudioProviderInfo }>();
   private inventory: Map<string, string> | null = null;
   private generation = 0;
-  private providersCache: { key: string; expiresAt: number; value: ProviderView[] } | null = null;
-  private providersInFlight: { key: string; promise: Promise<ProviderView[]> } | null = null;
+  private providersCache: { key: string; expiresAt: number; value: { providers: ProviderView[]; discoveryComplete: boolean; installed: Set<string> } } | null = null;
+  private providersInFlight: { key: string; promise: Promise<{ providers: ProviderView[]; discoveryComplete: boolean; installed: Set<string> }> } | null = null;
   private overviewInFlight: { key: string; promise: Promise<{ providers: ProviderView[]; items: HubItem[]; truncated: Set<string>; discoveryComplete: boolean }> } | null = null;
 
   private readonly builtins: ReadonlyMap<string, BuiltinProvider>;
@@ -69,8 +69,8 @@ export class StudioHub {
     private readonly options: {
       builtinOn?(pluginId: string): boolean;
       route?(providers: ProviderView[]): ProviderView[];
-      /** The family and type of a namespace's indexed items, by id (src/item-index.ts); read once per listing. */
-      itemTypes?(pluginId: string): ReadonlyMap<string, { family: ItemFamily; type: ItemType }>;
+      /** The family and type of a namespace's indexed items, by id (src/item-index.ts); read once per listing (or scoped to `ids` when known). */
+      itemTypes?(pluginId: string, ids?: readonly string[]): ReadonlyMap<string, { family: ItemFamily; type: ItemType }>;
       /** Monotonic external change cursor (e.g. ChangeLog.current) so writes invalidate in-flight coalesced reads. */
       version?(): number;
     } = {},
@@ -93,10 +93,10 @@ export class StudioHub {
    * an indexed item, else what the kind maps to (src/item-model.ts). Only
    * built-in kinds have them; an add-on's item never does.
    */
-  private classified(pluginId: string, items: readonly StudioItem[]): HubItem[] {
+  private classified(pluginId: string, items: readonly StudioItem[], ids?: readonly string[]): HubItem[] {
     const builtin = this.builtins.has(pluginId);
     let indexed: ReadonlyMap<string, { family: ItemFamily; type: ItemType }> | null = null;
-    if (builtin && typeOfPlugin(pluginId)) { try { indexed = this.options.itemTypes?.(pluginId) ?? null; } catch { indexed = null; } }
+    if (builtin && typeOfPlugin(pluginId)) { try { indexed = this.options.itemTypes?.(pluginId, ids) ?? null; } catch { indexed = null; } }
     return items.map(({ family: _family, type: _type, ...item }) => ({
       ...item,
       ...(builtin ? indexed?.get(item.id) ?? familyAndType(pluginId, item.kind) : {}),
@@ -108,7 +108,8 @@ export class StudioHub {
   private classifiedOutput<T>(pluginId: string, output: T): T {
     const item = output && typeof output === "object" && "item" in output ? (output as { item: unknown }).item : null;
     if (!item || typeof item !== "object" || typeof (item as StudioItem).kind !== "string") return output;
-    const { pluginId: _pluginId, ...classified } = this.classified(pluginId, [item as StudioItem])[0]!;
+    const studioItem = item as StudioItem;
+    const { pluginId: _pluginId, ...classified } = this.classified(pluginId, [studioItem], typeof studioItem.id === "string" ? [studioItem.id] : undefined)[0]!;
     return { ...output, item: classified };
   }
 
@@ -161,24 +162,28 @@ export class StudioHub {
     return mutates ? result.finally(() => this.invalidate()) : result;
   }
 
-  /** Every installed, enabled provider, ready or not. Concurrent calls at the same generation coalesce, and resolved results are cached briefly until TTL or invalidate(). */
-  async providers(): Promise<ProviderView[]> {
+  private async cachedProviderSnapshot(): Promise<{ providers: ProviderView[]; discoveryComplete: boolean; installed: Set<string> }> {
     const key = this.snapshotKey();
     if (this.providersCache?.key === key && this.providersCache.expiresAt > Date.now()) {
       return this.providersCache.value;
     }
     if (this.providersInFlight?.key === key) return this.providersInFlight.promise;
-    // Shared result: callers must not mutate the returned array.
+    // Shared result: callers must not mutate the returned array or sets.
     const promise = this.providerSnapshot()
       .then((snapshot) => {
         if (this.snapshotKey() === key) {
-          this.providersCache = { key, expiresAt: Date.now() + PROVIDERS_TTL_MS, value: snapshot.providers };
+          this.providersCache = { key, expiresAt: Date.now() + PROVIDERS_TTL_MS, value: snapshot };
         }
-        return snapshot.providers;
+        return snapshot;
       })
       .finally(() => { if (this.providersInFlight?.promise === promise) this.providersInFlight = null; });
     this.providersInFlight = { key, promise };
     return promise;
+  }
+
+  /** Every installed, enabled provider, ready or not. Concurrent calls at the same generation coalesce, and resolved results are cached briefly until TTL or invalidate(). */
+  async providers(): Promise<ProviderView[]> {
+    return (await this.cachedProviderSnapshot()).providers;
   }
 
   private async providerSnapshot(only?: ReadonlySet<string>): Promise<{ providers: ProviderView[]; discoveryComplete: boolean; installed: Set<string> }> {
@@ -254,14 +259,20 @@ export class StudioHub {
   async itemsResult(pluginId: string, ids?: string[]): Promise<ProviderItems<HubItem>> {
     if (ids?.length === 0) return { status: "ready", items: [], complete: true };
     if (pluginId === STUDIO_PLUGIN_ID) return { status: "absent" };
-    const snapshot = await this.providerSnapshot(new Set([pluginId])).catch(() => null);
+    const builtin = this.builtins.get(pluginId);
+    if (builtin) {
+      if (!this.builtinOn(pluginId)) return { status: "absent" };
+      const result = await loadProviderItems(() => ids ? this.call(pluginId, "studio_get", { ids }) : this.call(pluginId, "studio_list", null));
+      return result.status === "ready" ? { ...result, items: this.classified(pluginId, result.items.filter((item) => !ids || ids.includes(item.id)), ids) } : result;
+    }
+    const snapshot = await this.cachedProviderSnapshot().catch(() => null);
     if (!snapshot) return { status: "unavailable", error: "Provider inventory is unavailable." };
     const info = snapshot.providers.find((provider) => provider.pluginId === pluginId);
     if (!info) return snapshot.discoveryComplete || !snapshot.installed.has(pluginId)
       ? { status: "absent" } : { status: "unavailable", error: "Provider discovery is unavailable." };
     if (info.state !== "ready") return { status: "unavailable", error: info.detail ?? "Provider unavailable." };
     const result = await loadProviderItems(() => ids ? this.call(pluginId, "studio_get", { ids }) : this.call(pluginId, "studio_list", null));
-    return result.status === "ready" ? { ...result, items: this.classified(pluginId, result.items.filter((item) => !ids || ids.includes(item.id))) } : result;
+    return result.status === "ready" ? { ...result, items: this.classified(pluginId, result.items.filter((item) => !ids || ids.includes(item.id)), ids) } : result;
   }
 
   async get(pluginId: string, ids: string[]): Promise<HubItem[]> {

@@ -131,17 +131,25 @@ export class Notes {
   }
 
   private view(row: NoteRow): NoteView | null {
-    const meta = this.store.meta(row.page_id);
-    if (!meta) return null;
+    const page = this.deps.db
+      .prepare(
+        "SELECT title, updated_at, LENGTH(TRIM(COALESCE(markdown, ''), ' ' || char(9) || char(10) || char(13))) AS md_length FROM pages WHERE id = ?",
+      )
+      .get(row.page_id) as { title: string; updated_at: number; md_length: number } | undefined;
+    if (!page) return null;
+    const length =
+      this.deps.service.hub.activity(row.page_id) === "editing"
+        ? this.markdown(row.page_id).trim().length
+        : page.md_length;
     return {
       pageId: row.page_id,
       threadId: row.thread_id,
-      title: meta.title,
+      title: page.title,
       state: row.state,
       href: pagePath(row.page_id),
-      length: this.markdown(row.page_id).trim().length,
+      length,
       createdAt: row.created_at,
-      updatedAt: meta.updated_at,
+      updatedAt: page.updated_at,
     };
   }
 
@@ -151,11 +159,35 @@ export class Notes {
 
   /** The note a page is, or null. A row whose page was deleted is dropped. */
   forPage(pageId: string): NoteView | null {
-    const row = this.row(pageId);
+    const row = this.deps.db
+      .prepare(
+        `SELECT n.page_id, n.thread_id, n.state, n.created_at, n.resolved_at,
+                p.title, p.updated_at,
+                LENGTH(TRIM(COALESCE(p.markdown, ''), ' ' || char(9) || char(10) || char(13))) AS md_length
+         FROM page_notes n
+         LEFT JOIN pages p ON p.id = n.page_id
+         WHERE n.page_id = ?`,
+      )
+      .get(pageId) as (NoteRow & { title: string | null; updated_at: number | null; md_length: number | null }) | undefined;
     if (!row) return null;
-    const view = this.view(row);
-    if (!view) this.deps.db.prepare("DELETE FROM page_notes WHERE page_id = ?").run(pageId);
-    return view;
+    if (row.updated_at === null) {
+      this.deps.db.prepare("DELETE FROM page_notes WHERE page_id = ?").run(pageId);
+      return null;
+    }
+    const length =
+      this.deps.service.hub.activity(pageId) === "editing"
+        ? this.markdown(pageId).trim().length
+        : (row.md_length ?? 0);
+    return {
+      pageId: row.page_id,
+      threadId: row.thread_id,
+      title: row.title ?? "",
+      state: row.state,
+      href: pagePath(row.page_id),
+      length,
+      createdAt: row.created_at,
+      updatedAt: row.updated_at,
+    };
   }
 
   /** The thread's open note: the newest one whose page still exists. */

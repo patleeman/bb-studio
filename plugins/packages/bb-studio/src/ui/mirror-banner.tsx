@@ -15,9 +15,26 @@ export interface MirrorStatus {
 const RUNNING = new Set(["starting", "active", "stopping"]);
 const REFRESH_MS = 15_000;
 
+/** Latched true once `/api/v1/fork/import/threads/:id` returns 404, so we stop polling for the rest of the session. */
+let importRouteAbsent = false;
+
+export function resetMirrorRouteCache(): void {
+  importRouteAbsent = false;
+  for (const entry of mirrors.values()) {
+    if (entry.timer) clearInterval(entry.timer);
+    entry.control?.abort();
+  }
+  mirrors.clear();
+}
+
 async function readStatus(threadId: string, signal: AbortSignal): Promise<MirrorStatus | null> {
+  if (importRouteAbsent) return null;
   try {
     const response = await fetch(`/api/v1/fork/import/threads/${encodeURIComponent(threadId)}`, { signal });
+    if (response.status === 404) {
+      importRouteAbsent = true;
+      return null;
+    }
     if (!response.ok) return null;
     return (await response.json()) as MirrorStatus;
   } catch {
@@ -60,7 +77,7 @@ function sameMirrorStatus(a: MirrorStatus | null, b: MirrorStatus | null): boole
 
 export function useMirrorStatus(threadId: string | null): MirrorStatus | null {
   const subscribe = useCallback((listener: () => void) => {
-    if (!threadId) return () => {};
+    if (!threadId || importRouteAbsent) return () => {};
     const entry = mirrorEntry(threadId);
     entry.listeners.add(listener);
     if (!entry.timer && !entry.stopped && entry.status?.mirrored !== false) {

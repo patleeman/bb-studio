@@ -122,7 +122,10 @@ export function pageProvider(service: PagesService): StudioProviderHandlers {
 
   return {
     studio_describe: () => ({ pluginId: PLUGIN_ID, version: 2, panel: null, kinds: [PAGE_KIND] }),
-    studio_get: ({ ids }) => ({ items: ids.flatMap((id) => { const meta = store.meta(id); return meta ? [toStudioItem(meta, store.get(id)?.markdown ?? null)] : []; }) }),
+    studio_get: ({ ids }) => {
+      const found = store.metaWithMarkdownHead(ids);
+      return { items: ids.flatMap((id) => { const row = found.get(id); return row ? [toStudioItem(row.meta, row.markdown)] : []; }) };
+    },
     studio_read: ({ id, format }) => { const markdown = service.currentMarkdown(id); return { content: markdown === null ? null : format === "markdown" ? markdown : plainText(markdown) }; },
     studio_list: () => {
       const markdown = store.markdownHeads();

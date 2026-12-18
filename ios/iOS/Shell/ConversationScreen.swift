@@ -86,6 +86,15 @@ struct ConversationScreen: View {
         }
         if !pane {
             ToolbarItem(placement: .topBarTrailing) { workbenchButton }
+            if showsWorkbench {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu { WorkbenchTabMenuItems(threadId: threadId) { adding = $0 } } label: {
+                        Label(Self.tabs(workbench.count(threadId)), systemImage: "rectangle.split.2x1")
+                    }
+                    .menuOrder(.fixed)
+                    .accessibilityIdentifier("workbenchTabs")
+                }
+            }
         } else if split.side > 0 || (workbench.selected(threadId) != nil && !paneChoice.shown(threadId)) {
             // The pane beside the chat, or hidden by hand: its button. No pane to hide: the tab menu.
             ToolbarItem(placement: .topBarTrailing) { workbenchPaneButton }

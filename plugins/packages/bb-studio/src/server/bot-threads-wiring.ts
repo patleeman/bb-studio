@@ -24,6 +24,7 @@ import { STUDIO_REALTIME_CHANNEL } from "../kit/contract";
 import { askModel } from "../kit/decisions";
 import { registerLiveActivity } from "../live-activity";
 import { readMirroredSince, readMirrorLive } from "../mirror-live";
+import { closeReadOnlyDbs } from "../kit/server/fork-import";
 import { registerOnboarding } from "../onboarding-register";
 import { PERSONAL_PROJECT_ID, type ProjectLeads } from "../project-lead";
 import { moveProviderContract, moveProviderHandlers } from "../provider-move/contract";
@@ -105,7 +106,7 @@ export function setupBotThreads({
     return typeof lookup === "function" ? (threadId) => (lookup as ForkPoint).call(hooks, threadId) : null;
   };
   let botThreadsSignal: ReturnType<typeof setTimeout> | null = null;
-  bb.onDispose(() => { if (botThreadsSignal) clearTimeout(botThreadsSignal); });
+  bb.onDispose(() => { if (botThreadsSignal) clearTimeout(botThreadsSignal); closeReadOnlyDbs(); });
   // Who hears that a conversation's needs-you flag changed (the Needs you feed publisher).
   const needsYouListeners = new Set<() => void>();
   const botThreadsChanged = (changes: readonly BotChange[]) => {
@@ -188,7 +189,7 @@ export function setupBotThreads({
   const botThreads = registerBotThreads(bb, db, {
     workerSchedules: () => workerSchedules.current(),
     tabCounts: (threadIds) => threadWorkspace.store.tabCounts(threadIds),
-    bots: () => bots.list().map((bot) => ({ id: bot.id, name: bot.name, avatar: bot.avatar, shape: bot.shape ?? null, color: bot.color ?? null, primary: !!bot.primary, threadId: bot.threadId, appearance: bot.appearance ?? null, presence: bots.presenceOf(bot.id), state: bot.state, providerId: bot.providerId ?? null, defaultModel: bot.defaultModel ?? null })),
+    bots: () => bots.list().map((bot) => ({ id: bot.id, name: bot.name, avatar: bot.avatar, shape: bot.shape ?? null, color: bot.color ?? null, primary: !!bot.primary, threadId: bot.threadId, appearance: bot.appearance ?? null, presence: bot.presence, state: bot.state, providerId: bot.providerId ?? null, defaultModel: bot.defaultModel ?? null })),
     signals: () => ({
       bots: bots.list().map((bot) => ({ id: bot.id, threadId: bot.threadId, chain: bots.chain(bot.id) })),
       sideThread: (threadId) => sideThreads.forThread(threadId),
@@ -334,10 +335,11 @@ export function setupBotThreadExtras({
   const pageBotId = (botId?: string) => { const bot = bots.stored(botId); if (!bot) throw new Error(botId ? `No Bot "${botId}".` : "Make your Bot first."); return bot.id; };
   const pageStateView = (botId: string) => ({ groupNames: pageState.groupNames(botId), dismissed: pageState.dismissed(botId) });
   const learnerId = (botId?: string) => { const bot = bots.stored(botId); if (!bot) throw new Error(botId ? `No Bot "${botId}".` : "Make your Bot first."); bots.requireStudio(bot.id, "skill learning"); return bot.id; };
-  bb.events.on("thread.idle", ({ thread, lastAssistantText }) => void learning.idle(thread, lastAssistantText).catch((error) => bb.log.warn(`Skill learning: ${errorText(error)}`)));
+  bb.events.on("thread.idle", ({ thread, lastAssistantText }) => { bots.invalidateAttention(thread.id); void learning.idle(thread, lastAssistantText).catch((error) => bb.log.warn(`Skill learning: ${errorText(error)}`)); });
   // A cache-warming ping isn't a new turn by the user: it leaves a running review alone.
-  bb.events.on("thread.active", ({ thread }) => { if (!warmer.pinging(thread.id)) void learning.active(thread.id).catch(() => {}); });
-  bb.events.on("thread.failed", ({ thread, error }) => void learning.failed(thread.id, error).catch(() => {}));
+  bb.events.on("thread.active", ({ thread }) => { bots.invalidateAttention(thread.id); if (!warmer.pinging(thread.id)) void learning.active(thread.id).catch(() => {}); });
+  bb.events.on("thread.failed", ({ thread, error }) => { bots.invalidateAttention(thread.id); void learning.failed(thread.id, error).catch(() => {}); });
+  bb.events.on("interaction.pending", ({ thread }) => { bots.invalidateAttention(thread.id); });
   // Watchers' findings and end dates, once a minute; Maintenance and stuck reviews too.
   void runners.checkMachines().catch((error) => bb.log.warn(`Runner machines: ${errorText(error)}`));
   void runners.retryCleanup().catch((error) => { if (!isDisposed()) bb.log.warn(`Runner cleanup: ${errorText(error)}`); });

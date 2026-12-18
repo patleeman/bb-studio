@@ -203,8 +203,8 @@ export class Bots {
     return this.isPrimary(row) ? PERSONAL_PROJECT_ID : `${BOT_RUN_PREFIX}${row.id}`;
   }
 
-  private view(row: BotRow): NonNullable<BotView["bot"]> {
-    const primary = this.isPrimary(row);
+  private view(row: BotRow, primaryId?: string | null): NonNullable<BotView["bot"]> {
+    const primary = primaryId !== undefined ? row.id === primaryId : this.isPrimary(row);
     const threadId = primary ? this.deps.leads.storedLead(PERSONAL_PROJECT_ID) : row.thread_id;
     const memoryPageId = row.memory_page_id && this.deps.memory?.exists(row.memory_page_id) ? row.memory_page_id : null;
     return { id: row.id, name: row.name, avatar: row.avatar, state: row.state, threadId, memoryPageId, shape: row.shape ?? null, color: row.color ?? null, role: row.role ?? null, primary, kind: botKind(row.provider_id), providerId: row.provider_id ?? null, model: (threadId ? this.models.get(threadId) : null) ?? null, modelName: this.modelName(row.provider_id, threadId), appearance: parseAppearance(row.appearance_json), presence: parsePresence(row.presence_json, row.id, primary), defaultModel: this.defaultModelView(row), workerMode: storedWorkerMode(row), workerModel: this.workerModelView(row), inBb: this.inBb(row), ...this.mainProblem(row.id), archivedAt: row.archived_at ?? null, createdAt: row.created_at, updatedAt: row.updated_at };
@@ -225,7 +225,9 @@ export class Bots {
   /** Every Bot, in custom sort_order when set, else primary first. Excludes archived Bots unless includeArchived is true. */
   list(options?: { includeArchived?: boolean }): NonNullable<BotView["bot"]>[] {
     const rows = options?.includeArchived ? this.rows() : this.rows().filter((row) => row.archived_at == null);
-    return rows.map((row) => this.view(row));
+    if (!rows.length) return [];
+    const primaryId = this.primaryId();
+    return rows.map((row) => this.view(row, primaryId));
   }
 
   /** Persists a custom sidebar order for Bots; omitted Bots follow in their previous order. */
@@ -1753,18 +1755,25 @@ export class Bots {
    * threads a Bot owns are hidden from BB's list and live here
    * (src/bot-owned.ts). A hidden fork doesn't (a side chat, a skill review).
    */
-  private async startedThreads(threadId: string): Promise<(ActivityThread & Partial<ListedThread>)[]> {
+  private async startedThreadsWithRecent(threadId: string): Promise<{ started: (ActivityThread & Partial<ListedThread>)[]; recent: ListedThread[] }> {
     const chain = new Set(this.threadChain(threadId));
     const threads = this.deps.sdk.threads;
+    const recentPromise = threads.list({ archived: false, includeHidden: true, limit: 200 }).catch(() => [] as ListedThread[]);
     const lists = await Promise.all([
       ...[...chain].flatMap((id) => [threads.list({ sourceThreadId: id, archived: false, includeHidden: true, limit: 100 }), threads.list({ parentThreadId: id, archived: false, includeHidden: true, limit: 100 })]),
-      threads.list({ archived: false, includeHidden: true, limit: 200 }),
+      recentPromise,
     ].map((list) => list.catch(() => [] as ListedThread[])));
+    const recent = lists[lists.length - 1] ?? [];
     // A listed thread says whether it waits on the user; a fetched one doesn't,
     // so its pending interactions say. The Bot's chat is hidden from BB's
     // list (and its attention), and Needs you still finds its question.
     const own = lists.flat().find((thread) => thread.id === threadId) ?? await this.fetched(threadId);
-    return [...(own ? [own as ActivityThread] : []), ...lists.flat().filter((thread) => thread.id !== threadId && !hiddenFork(thread) && startedBy(thread, chain))];
+    const started = [...(own ? [own as ActivityThread] : []), ...lists.flat().filter((thread) => thread.id !== threadId && !hiddenFork(thread) && startedBy(thread, chain))];
+    return { started, recent };
+  }
+
+  private async startedThreads(threadId: string): Promise<(ActivityThread & Partial<ListedThread>)[]> {
+    return (await this.startedThreadsWithRecent(threadId)).started;
   }
 
   /** One thread by id, with whether an interaction waits on the user. */
@@ -1778,10 +1787,7 @@ export class Bots {
 
   /** startedThreads, the threads the Bot owns otherwise (its automations' runs), and the threads those started, at any depth, from the recent list. */
   private async workThreads(threadId: string, botId?: string): Promise<(ActivityThread & Partial<ListedThread>)[]> {
-    const [started, recent] = await Promise.all([
-      this.startedThreads(threadId),
-      this.deps.sdk.threads.list({ archived: false, includeHidden: true, limit: 200 }).catch(() => [] as ListedThread[]),
-    ]);
+    const { started, recent } = await this.startedThreadsWithRecent(threadId);
     const owned = botId ? this.deps.ownedThreads?.(botId) ?? new Set<string>() : new Set<string>();
     // A fork the user handed the Bot is hidden now too, but it's the Bot's.
     const visible = recent.filter((thread) => owned.has(thread.id) || !hiddenFork(thread));
@@ -1822,6 +1828,21 @@ export class Bots {
     return this.attention(bot.threadId, thread);
   }
 
+  private readonly attentionViewCache = new Map<string, { expiresAt: number; value: { attention: BotAttention | null; hasBot: boolean; working: boolean } }>();
+  private readonly attentionViewInFlight = new Map<string, Promise<{ attention: BotAttention | null; hasBot: boolean; working: boolean }>>();
+
+  /** Clears cached `attentionView` entries (for one thread, or all when omitted). */
+  invalidateAttention(threadId?: string): void {
+    if (!threadId) {
+      this.attentionViewCache.clear();
+      this.attentionViewInFlight.clear();
+      return;
+    }
+    const suffix = `:${threadId}`;
+    for (const key of this.attentionViewCache.keys()) if (key.endsWith(suffix)) this.attentionViewCache.delete(key);
+    for (const key of this.attentionViewInFlight.keys()) if (key.endsWith(suffix)) this.attentionViewInFlight.delete(key);
+  }
+
   /**
    * bot_attention: the Bot's attention, whether there's a Bot with a chat at
    * all (no Bot: clients fall back to BB's own count), and whether its chat is
@@ -1832,8 +1853,35 @@ export class Bots {
   async attentionView(botId?: string): Promise<{ attention: BotAttention | null; hasBot: boolean; working: boolean }> {
     const bot = this.stored(botId);
     if (!bot?.threadId) return { attention: null, hasBot: false, working: false };
-    const thread = await this.deps.sdk.threads.get({ threadId: bot.threadId }).catch(() => undefined) as { status?: string; lastReadAt?: number | null } | undefined;
-    return { attention: await this.attention(bot.threadId, thread), hasBot: true, working: BUSY_CHAT.has(thread?.status ?? "") };
+    const threadId = bot.threadId;
+    const cacheKey = `${bot.id}:${threadId}`;
+    const now = Date.now();
+    const cached = this.attentionViewCache.get(cacheKey);
+    if (cached && cached.expiresAt > now) return cached.value;
+    const inflight = this.attentionViewInFlight.get(cacheKey);
+    if (inflight) return inflight;
+    let promise!: Promise<{ attention: BotAttention | null; hasBot: boolean; working: boolean }>;
+    promise = (async () => {
+      const [thread, interactions, events] = await Promise.all([
+        this.deps.sdk.threads.get({ threadId }).catch(() => undefined) as Promise<{ status?: string; lastReadAt?: number | null } | undefined>,
+        this.deps.sdk.threads.interactions.list({ threadId }).catch(() => []) as Promise<{ status?: string; payload?: { kind?: string } | null; createdAt?: number }[]>,
+        Promise.resolve().then(() => this.deps.sdk.threads.events.list({ threadId, order: "desc", limit: "40", types: ["item/completed"] })).catch(() => []) as Promise<{ createdAt?: number; data?: { item?: { type?: string; text?: string } } }[]>,
+      ]);
+      const replies = events.flatMap((event) => event.data?.item?.type === "agentMessage" && typeof event.data.item.text === "string" && event.createdAt ? [{ createdAt: event.createdAt, text: event.data.item.text }] : []);
+      const value = {
+        attention: botAttention({ loopsEnabled: false, loops: [], lastReadAt: thread?.lastReadAt ?? null, interactions: pendingInteractions(interactions), replies }),
+        hasBot: true,
+        working: BUSY_CHAT.has(thread?.status ?? ""),
+      };
+      if (this.attentionViewInFlight.get(cacheKey) === promise) {
+        this.attentionViewCache.set(cacheKey, { expiresAt: Date.now() + 3_000, value });
+      }
+      return value;
+    })().finally(() => {
+      if (this.attentionViewInFlight.get(cacheKey) === promise) this.attentionViewInFlight.delete(cacheKey);
+    });
+    this.attentionViewInFlight.set(cacheKey, promise);
+    return promise;
   }
 
   async activity(botId?: string): Promise<BotActivityView> {

@@ -180,7 +180,7 @@ export async function setupBuiltins({
   ], {
     builtinOn: (pluginId) => builtinOn(kindSettings.current, pluginId),
     route: (providers) => routeProviders(providers, kindSettings.current),
-    itemTypes: (pluginId) => itemIndex.types(pluginId),
+    itemTypes: (pluginId, ids) => ids ? itemIndex.typesFor(pluginId, ids) : itemIndex.types(pluginId),
     version: () => changes.current(),
   });
   // The agent configuration is synchronous, so it reads the last resolved

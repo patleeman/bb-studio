@@ -100,11 +100,11 @@ export function createViewHelpers({
     return { moved, unchanged: plan.unchanged, failed, projectId };
   };
 
-  const tabViews = ({ providers, items }: { providers: Awaited<ReturnType<typeof hub.providers>>; items: HubItem[] }): TabView[] => {
+  const tabViews = ({ providers, items, refs }: { providers: Awaited<ReturnType<typeof hub.providers>>; items: HubItem[]; refs?: ReturnType<TabStore["list"]> }): TabView[] => {
     const kindIcons = new Map(providers.flatMap((provider) => provider.kinds.map((kind) => [`${provider.pluginId}:${kind.id}`, kind.icon])));
     const byKey = new Map(items.map((item) => [`${item.pluginId}:${item.id}`, item]));
     // A tab whose add-on is down stays open but isn't shown until it's back.
-    return tabs.list().flatMap((ref) => {
+    return (refs ?? tabs.list()).flatMap((ref) => {
       const item = byKey.get(`${ref.pluginId}:${ref.id}`);
       if (!item) return [];
       return [{ pluginId: item.pluginId, id: item.id, title: untitled(item.title), icon: item.icon, kindIcon: kindIcons.get(`${item.pluginId}:${item.kind}`) ?? "File", href: item.href, pinned: ref.pinned }];
@@ -132,12 +132,13 @@ export function createViewHelpers({
   };
 
   const tabData = async () => {
-    const providers = await hub.providers();
     const refs = tabs.list();
+    if (!refs.length) return { providers: [] as Awaited<ReturnType<typeof hub.providers>>, items: [] as HubItem[], refs };
+    const providers = await hub.providers();
     const items = (await Promise.all([...new Set(refs.map((ref) => ref.pluginId))].map((pluginId) =>
       hub.get(pluginId, refs.filter((ref) => ref.pluginId === pluginId).map((ref) => ref.id)).catch(() => []),
     ))).flat();
-    return { providers, items };
+    return { providers, items, refs };
   };
 
   const itemForPath = async (path: string) => {

@@ -693,11 +693,28 @@ it("bot_attention says when the Bot's hidden chat is busy, which BB's sidebar vi
   await x.bots.setThread("bot1");
   expect(await x.bots.attentionView()).toMatchObject({ hasBot: true, working: true });
   x.add({ id: "bot1", visibility: "hidden", status: "starting" });
+  x.bots.invalidateAttention("bot1");
   expect((await x.bots.attentionView()).working).toBe(true);
   x.add({ id: "bot1", visibility: "hidden", status: "idle" });
+  x.bots.invalidateAttention("bot1");
   expect((await x.bots.attentionView()).working).toBe(false);
   x.add({ id: "bot1", visibility: "hidden", status: "error" });
+  x.bots.invalidateAttention("bot1");
   expect((await x.bots.attentionView()).working).toBe(false);
+});
+
+it("attentionView caches briefly and coalesces concurrent calls", async () => {
+  const x = await setup();
+  x.add({ id: "bot1", visibility: "hidden", status: "active" });
+  await x.bots.setThread("bot1");
+  x.get.mockClear();
+  const [a, b] = await Promise.all([x.bots.attentionView(), x.bots.attentionView()]);
+  expect(a).toEqual(b);
+  expect(x.get).toHaveBeenCalledTimes(1);
+  // Subsequent call within TTL reuses cached result without hitting SDK again.
+  const c = await x.bots.attentionView();
+  expect(c).toEqual(a);
+  expect(x.get).toHaveBeenCalledTimes(1);
 });
 
 it("the Bot's attention: its replies the user hasn't read, not [PASS], until the chat is read", async () => {

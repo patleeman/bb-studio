@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { MirrorBox, takeOverBlocker, useMirrorStatus, type MirrorStatus } from "./mirror-banner";
+import { MirrorBox, resetMirrorRouteCache, takeOverBlocker, useMirrorStatus, type MirrorStatus } from "./mirror-banner";
 
 describe("takeOverBlocker", () => {
   it("blocks while the thread runs at the source", () => {
@@ -25,6 +25,7 @@ describe("MirrorBox", () => {
   const press = (key: string) => act(() => { document.activeElement!.dispatchEvent(new KeyboardEvent("keydown", { key, bubbles: true })); });
 
   beforeEach(() => {
+    resetMirrorRouteCache();
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     vi.stubGlobal("fetch", fetchMock);
     fetchMock.mockClear();
@@ -94,6 +95,7 @@ describe("useMirrorStatus", () => {
   let host: HTMLDivElement;
 
   beforeEach(() => {
+    resetMirrorRouteCache();
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     vi.useFakeTimers();
     host = document.createElement("div");
@@ -120,6 +122,10 @@ describe("useMirrorStatus", () => {
 
     // Advancing past several 15s intervals must not poll 404 again.
     await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(fetch404).toHaveBeenCalledTimes(1);
+
+    // Navigating to another thread in the same session must not fetch again once 404 is latched.
+    await act(async () => { root.render(<Probe threadId="thr_another_thread" />); });
     expect(fetch404).toHaveBeenCalledTimes(1);
   });
 });

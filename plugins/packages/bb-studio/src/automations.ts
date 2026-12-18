@@ -244,6 +244,9 @@ export class Automations {
   private readonly tickWarned = new Map<string, string>();
   /** Row+column keys already warned for malformed JSON, so each logs once. */
   private readonly jsonWarned = new Set<string>();
+  /** Short-TTL + in-flight coalescing cache for `automations_runs` RPCs. */
+  private readonly runsCache = new Map<string, { expiresAt: number; runs: BbRun[] }>();
+  private readonly runsInFlight = new Map<string, Promise<BbRun[]>>();
   private readonly automationsOff: () => Promise<boolean>;
   constructor(private readonly deps: AutomationDeps) {
     this.automationsOff = deps.automationsOff ?? automationsPluginOff(deps.sdk);
@@ -1008,7 +1011,10 @@ export class Automations {
     if (!target) throw new Error("It has no schedule to run; turn it on first.");
     const key = scheduleKey(target.id);
     if (key) await this.deps.scheduler.runNow(key);
-    else await this.call("automations_run", { projectId: target.projectId, automationId: target.id, idempotencyKey: `studio-${id}-${Date.now()}` }, z.unknown());
+    else {
+      await this.call("automations_run", { projectId: target.projectId, automationId: target.id, idempotencyKey: `studio-${id}-${Date.now()}` }, z.unknown());
+      this.invalidateBbRuns(target.projectId, target.id);
+    }
     return this.one(id === HEARTBEAT_ID ? HEARTBEAT_ID : this.isRunner(id, bot.id) ?? this.row(id, bot.id).id, bot.id);
   }
 
@@ -1122,11 +1128,34 @@ export class Automations {
     return found;
   }
 
+  private invalidateBbRuns(projectId: string, automationId: string): void {
+    const prefix = `${projectId}:${automationId}:`;
+    for (const key of this.runsCache.keys()) if (key.startsWith(prefix)) this.runsCache.delete(key);
+    for (const key of this.runsInFlight.keys()) if (key.startsWith(prefix)) this.runsInFlight.delete(key);
+  }
+
   private async bbRuns(target: { id: string; projectId: string }, limit: number): Promise<BbRun[]> {
     const key = scheduleKey(target.id);
     if (key) return this.deps.scheduler.runs(key, limit).map((run) => ({ id: run.id, status: run.status, trigger: run.reason === "manual" ? "manual" : "schedule", threadId: run.threadId, skipReason: run.status === "skipped" ? run.error : null, error: run.status === "failed" ? run.error : null, output: run.output, scheduledFor: run.scheduledFor, startedAt: run.startedAt, finishedAt: run.finishedAt }));
-    const page = await this.call("automations_runs", { projectId: target.projectId, automationId: target.id, limit }, z.object({ runs: z.array(bbRun) }).passthrough()).catch((error) => { if (missing(error)) return { runs: [] }; throw error; });
-    return page.runs;
+    const cacheKey = `${target.projectId}:${target.id}:${limit}`;
+    const now = Date.now();
+    const cached = this.runsCache.get(cacheKey);
+    if (cached && cached.expiresAt > now) return cached.runs;
+    const inflight = this.runsInFlight.get(cacheKey);
+    if (inflight) return inflight;
+    const promise = this.call("automations_runs", { projectId: target.projectId, automationId: target.id, limit }, z.object({ runs: z.array(bbRun) }).passthrough())
+      .catch((error) => { if (missing(error)) return { runs: [] }; throw error; })
+      .then((page) => {
+        if (this.runsInFlight.get(cacheKey) === promise) {
+          this.runsCache.set(cacheKey, { expiresAt: Date.now() + 5_000, runs: page.runs });
+        }
+        return page.runs;
+      })
+      .finally(() => {
+        if (this.runsInFlight.get(cacheKey) === promise) this.runsInFlight.delete(cacheKey);
+      });
+    this.runsInFlight.set(cacheKey, promise);
+    return promise;
   }
 
   // ---- Stop, Pause and Resume (src/bot.ts) ----
