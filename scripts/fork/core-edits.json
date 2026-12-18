@@ -592,9 +592,9 @@
       "budget": 6
     },
     "apps/app/src/components/ui/markdown-preview.tsx": {
-      "seam": "soft-breaks, mention-links",
-      "intent": "baseRemarkPlugins is resolveMarkdownRemarkPlugins(...) wrapped in withShortLineBreakPlugins(threadMentions, ...) (markdown-short-line-breaks.fork.ts, imported at the top of the file): when threadMentions was marked by withShortLineBreaks, remarkShortLineBreaks is appended (one cached list per base list): single newlines become line breaks in each paragraph that is not hard-wrapped prose. buildLocalAwareUrlTransform maps an href that is an @ mention (isMentionHref, markdown-mention-links.fork.ts, imported at the top of the file) through forkMentionHref before any local-file resolution: @thread:<id> becomes /threads/<id>, other mentions stay raw for the plugins' link handlers.",
-      "budget": 7
+      "seam": "soft-breaks, mention-links, thread-switch-perf",
+      "intent": "baseRemarkPlugins is resolveMarkdownRemarkPlugins(...) wrapped in withShortLineBreakPlugins(threadMentions, ...) (markdown-short-line-breaks.fork.ts, imported at the top of the file): when threadMentions was marked by withShortLineBreaks, remarkShortLineBreaks is appended (one cached list per base list): single newlines become line breaks in each paragraph that is not hard-wrapped prose. buildLocalAwareUrlTransform maps an href that is an @ mention (isMentionHref, markdown-mention-links.fork.ts, imported at the top of the file) through forkMentionHref before any local-file resolution: @thread:<id> becomes /threads/<id>, other mentions stay raw for the plugins' link handlers. MarkdownCodeBlock passes skipCache: streaming to highlightMarkdownCode (with streaming in the useMemo deps) so intermediate streaming prefixes do not thrash the global highlightCache while the settled final block is still cached once streaming ends.",
+      "budget": 14
     },
     "apps/app/src/components/thread/timeline/ConversationMessageContent.tsx": {
       "seam": "soft-breaks, quiet-turns, message-metadata-below",
@@ -903,8 +903,8 @@
     },
     "apps/app/src/components/ui/markdown-code-highlight.ts": {
       "seam": "thread-switch-perf",
-      "intent": "Raises HIGHLIGHT_CACHE_MAX_ENTRIES from 128 to 1024 so switching between code-heavy threads hits the syntax-highlight LRU cache instead of synchronously re-highlighting.",
-      "budget": 2
+      "intent": "Raises HIGHLIGHT_CACHE_MAX_ENTRIES from 128 to 1024 so switching between code-heavy threads hits the syntax-highlight LRU cache instead of synchronously re-highlighting, and accepts an optional skipCache flag so streaming code block prefixes bypass the global cache instead of evicting settled blocks.",
+      "budget": 6
     },
     "apps/server/src/services/threads/thread-timeline-windows.ts": {
       "seam": "thread-switch-perf",
@@ -925,6 +925,16 @@
       "seam": "thread-switch-perf",
       "intent": "Defers and coalesces localStorage writes in rememberMarkdownImageSize and forgetMarkdownImageSize via requestBrowserIdle (with a pagehide flush) using a single dirty flag when requestIdleCallback is available, so image loads never stall thread mount or scrolling on synchronous localStorage.setItem.",
       "budget": 38
+    },
+    "apps/app/src/hooks/queries/thread-queries.ts": {
+      "seam": "thread-switch-perf",
+      "intent": "startThreadOpenReads calls touchThreadOpenCache(queryClient, threadId) so hovered-but-unopened threads stay bounded by the 20-thread LRU eviction cap, and prefetches threadTimelineQueryKey(threadId) directly in parallel with threadDetailBootstrapQueryOptions (with staleTime: 2_000 and gcTime: THREAD_OPEN_CACHE_GC_MS) so warm already-visited threads still get hover timeline delta prefetches instead of being skipped by bootstrap's staleTime: Infinity.",
+      "budget": 24
+    },
+    "apps/app/src/hooks/usePromptDraftStorage.ts": {
+      "seam": "thread-switch-perf",
+      "intent": "Bounds promptDraftCache to MAX_PROMPT_DRAFT_CACHE_ENTRIES (120) with Map insertion-order LRU eviction (skipping keys in pendingPromptDraftStorageKeys so unsaved/quota-exceeded in-memory drafts are never dropped) to prevent unbounded memory growth over long sessions.",
+      "budget": 24
     }
   }
 }
