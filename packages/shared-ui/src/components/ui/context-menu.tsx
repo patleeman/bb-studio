@@ -3,6 +3,7 @@ import * as ContextMenuPrimitive from "@radix-ui/react-context-menu";
 
 import { cn } from "../../lib/utils";
 import { usePortalScopeProps } from "../../lib/portal-scope";
+import { useBrowserDimmingModal } from "../../hooks/useBrowserDimmingModal";
 import { COARSE_POINTER_CHECK_SLOT_CLASS } from "./coarse-pointer-sizing.js";
 import {
   MENU_ITEM_LAST_HOVERED_CLASS,
@@ -146,6 +147,11 @@ const ContextMenuSubContent = React.forwardRef<
 ));
 ContextMenuSubContent.displayName = ContextMenuPrimitive.SubContent.displayName;
 
+function ContextMenuBrowserDimmingGuard() {
+  useBrowserDimmingModal(true);
+  return null;
+}
+
 const ContextMenuContent = React.forwardRef<
   ContextMenuContentElement,
   ContextMenuContentProps
@@ -166,6 +172,7 @@ const ContextMenuContent = React.forwardRef<
         if (event.button !== 0) event.preventDefault();
       }}
     >
+      <ContextMenuBrowserDimmingGuard />
       <MenuHoverProvider>{children}</MenuHoverProvider>
     </ContextMenuPrimitive.Content>
   </ContextMenuPrimitive.Portal>
