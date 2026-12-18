@@ -9,6 +9,7 @@ export function useThreadScrollPositionKeeper(
   positionKeeper: ScrollPositionKeeper;
   isCurrentThread: (candidateThreadId: string | undefined) => boolean;
 } {
+  "use no memo";
   const latestThreadIdRef = useLatestRef(threadId);
   const isCurrentThread = useCallback(
     (candidateThreadId: string | undefined) =>

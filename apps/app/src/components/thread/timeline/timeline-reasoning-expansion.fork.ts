@@ -8,6 +8,7 @@ interface ThreadOverridesState {
 export function useThreadReasoningOverrides(
   threadId?: string,
 ): Map<string, boolean> {
+  "use no memo";
   const stateRef = useRef<ThreadOverridesState | null>(null);
   if (stateRef.current === null || stateRef.current.threadId !== threadId) {
     stateRef.current = {
