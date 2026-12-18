@@ -4,6 +4,10 @@ import { act, cleanup, render, renderHook } from "@testing-library/react";
 import type { EnvironmentPullRequest, PullRequest } from "../contract";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { usePullRequestActions, useEnvironmentPullRequest } from "./queries";
+import {
+  REFRESH_COOLDOWN_MS,
+  resetRefreshCooldownForTest,
+} from "./refetch-on-show";
 
 const keyedQuery = vi.hoisted(() => ({
   markReady: vi.fn(async (_input: { environmentId: string }) => ({
@@ -76,6 +80,8 @@ async function showPage(): Promise<void> {
 
 afterEach(() => {
   cleanup();
+  resetRefreshCooldownForTest();
+  vi.restoreAllMocks();
   keyedQuery.refetch.mockClear();
   keyedQuery.refresh.mockClear();
   keyedQuery.data = {};
@@ -162,6 +168,15 @@ describe("useEnvironmentPullRequest refreshes", () => {
     banner.unmount();
     infoRow.unmount();
     await settle();
+    const withinCooldown = renderHook(() =>
+      useEnvironmentPullRequest("env-shared"),
+    );
+    await settle();
+    expect(keyedQuery.refresh).toHaveBeenCalledTimes(1);
+
+    withinCooldown.unmount();
+    await settle();
+    vi.spyOn(Date, "now").mockReturnValue(Date.now() + REFRESH_COOLDOWN_MS);
     renderHook(() => useEnvironmentPullRequest("env-shared"));
     await settle();
     expect(keyedQuery.refresh).toHaveBeenCalledTimes(2);

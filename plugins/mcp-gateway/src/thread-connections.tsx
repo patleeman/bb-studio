@@ -26,6 +26,21 @@ type Probe = StandardSchemaV1InferOutput<
 >;
 
 const EXPERIMENT = "mcpGateway";
+const MAX_CACHED_THREADS = 200;
+const threadAccessCache = new Map<string, ThreadAccess>();
+
+function cacheThreadAccess(threadId: string, value: ThreadAccess): void {
+  threadAccessCache.delete(threadId);
+  threadAccessCache.set(threadId, value);
+  if (threadAccessCache.size > MAX_CACHED_THREADS) {
+    const oldest = threadAccessCache.keys().next().value;
+    if (oldest !== undefined) threadAccessCache.delete(oldest);
+  }
+}
+
+export function resetThreadConnectionsCacheForTest(): void {
+  threadAccessCache.clear();
+}
 
 function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -67,7 +82,9 @@ interface ThreadConnectionsState {
 
 function useThreadConnections(threadId: string): ThreadConnectionsState | null {
   const rpc = useRpc<Contract>();
-  const [access, setAccess] = useState<ThreadAccess | null>(null);
+  const [access, setAccess] = useState<ThreadAccess | null>(
+    () => threadAccessCache.get(threadId) ?? null,
+  );
   const [probes, setProbes] = useState<Record<string, Probe>>({});
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -93,6 +110,7 @@ function useThreadConnections(threadId: string): ThreadConnectionsState | null {
     rpc
       .call("access.thread", { threadId })
       .then((next) => {
+        cacheThreadAccess(threadId, next);
         setAccess(next);
         if (probed.current) return;
         probed.current = true;
@@ -101,10 +119,25 @@ function useThreadConnections(threadId: string): ThreadConnectionsState | null {
       .catch(() => setAccess(null));
   }, [probe, rpc, threadId]);
 
-  useEffect(load, [load]);
+  useEffect(() => {
+    const cached = threadAccessCache.get(threadId);
+    if (cached !== undefined) {
+      setAccess(cached);
+      if (!probed.current) {
+        probed.current = true;
+        probe(cached.connections);
+      }
+      return;
+    }
+    load();
+  }, [load, probe, threadId]);
 
-  useRealtime("access", load);
+  useRealtime("access", () => {
+    threadAccessCache.clear();
+    load();
+  });
   useRealtime("sign-in", () => {
+    threadAccessCache.clear();
     load();
     if (access !== null) probe(access.connections);
   });
@@ -137,6 +170,7 @@ function useThreadConnections(threadId: string): ThreadConnectionsState | null {
     } catch (flipError) {
       setError(errorMessage(flipError));
     } finally {
+      threadAccessCache.delete(threadId);
       setBusy(null);
       load();
     }
