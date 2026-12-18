@@ -42,6 +42,7 @@ const LOOKUP_CACHE_MAX = 64;
 /** Every mounted lookup's reload, for a change that moves a thread (Make a conversation): menus show the new state at once. */
 const lookupReloads = new Set<() => void>();
 export function reloadThreadLookups(): void {
+  ownerCalls.clear();
   for (const reload of lookupReloads) reload();
 }
 
@@ -87,6 +88,7 @@ export function useThreadLookup<T>(threadIds: readonly string[], load: (threadId
     const fetch = (all: boolean) => {
       const now = Date.now();
       prune(now);
+      const pendingIds: string[] = [];
       for (const id of ids) {
         const at = loaded.current.get(id);
         if (!all && at !== undefined && now - at < LOOKUP_CACHE_TTL_MS) {
@@ -94,16 +96,30 @@ export function useThreadLookup<T>(threadIds: readonly string[], load: (threadId
           loaded.current.set(id, at);
           continue;
         }
-        const settle = (value: T | null) => {
-          if (stopped) return;
-          const settledAt = Date.now();
+        pendingIds.push(id);
+      }
+      if (!pendingIds.length) return;
+      void Promise.allSettled(pendingIds.map((id) => load(id))).then((results) => {
+        if (stopped) return;
+        const settledAt = Date.now();
+        for (const id of pendingIds) {
           loaded.current.delete(id);
           loaded.current.set(id, settledAt);
-          prune(settledAt);
-          setValues((previous) => previous.get(id) === value ? previous : new Map(previous).set(id, value));
-        };
-        load(id).then(settle, () => settle(null));
-      }
+        }
+        prune(settledAt);
+        setValues((previous) => {
+          let next: Map<string, T | null> | null = null;
+          for (let i = 0; i < pendingIds.length; i++) {
+            const id = pendingIds[i]!;
+            const result = results[i]!;
+            const value = result.status === "fulfilled" ? result.value : null;
+            if (previous.get(id) === value) continue;
+            next ??= new Map(previous);
+            next.set(id, value);
+          }
+          return next ?? previous;
+        });
+      });
     };
     fetch(false);
     const stop = visiblePoll(() => fetch(true), pollMs);
@@ -194,17 +210,28 @@ export const pageLinkHeaderAction: PluginThreadActionRegistration<ReadonlyMap<st
   },
 };
 
-/** bot_conversation_owner, one call per thread for both menu items that read it (Make this the Main, Make a conversation). */
-const OWNER_SHARE_MS = 5_000;
+/** Shared module-level TTL cache for `bot_conversation_owner` across Make this the Main and Make a conversation. */
 const ownerCalls = new Map<string, { at: number; answer: Promise<{ botId: string | null; workerOf?: string | null }> }>();
 function conversationOwner(call: ReturnType<typeof useCall>, threadId: string) {
   const now = Date.now();
-  for (const [id, each] of ownerCalls) if (now - each.at > OWNER_SHARE_MS) ownerCalls.delete(id);
+  for (const [id, each] of ownerCalls) {
+    if (now - each.at >= LOOKUP_CACHE_TTL_MS) ownerCalls.delete(id);
+  }
   const shared = ownerCalls.get(threadId);
-  if (shared) return shared.answer;
+  if (shared) {
+    ownerCalls.delete(threadId);
+    ownerCalls.set(threadId, shared);
+    return shared.answer;
+  }
   const answer = call("bot_conversation_owner", { threadId });
   ownerCalls.set(threadId, { at: now, answer });
-  answer.catch(() => ownerCalls.delete(threadId));
+  if (ownerCalls.size > LOOKUP_CACHE_MAX) {
+    const oldest = ownerCalls.keys().next().value;
+    if (oldest !== undefined) ownerCalls.delete(oldest);
+  }
+  answer.catch(() => {
+    if (ownerCalls.get(threadId)?.answer === answer) ownerCalls.delete(threadId);
+  });
   return answer;
 }
 
@@ -244,6 +271,7 @@ export const makeMainAction: PluginThreadActionRegistration<MakeMainData> = {
       run: async () => {
         try {
           await data.call("bot_make_main", { botId: bot.id, threadId: thread.id });
+          ownerCalls.delete(thread.id);
           toast.success(`This is ${bot.name}'s Main now.`);
         } catch (error) {
           toast.error(errorMessage(error) || "Couldn't make it the Main.");

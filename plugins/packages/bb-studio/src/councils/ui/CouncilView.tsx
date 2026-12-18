@@ -1,5 +1,6 @@
 import { experimental_NewThreadComposer as NewThreadComposer, type NewThreadRequest } from "@get-bb/plugin-sdk/app";
 import {
+  memo,
   useCallback,
   useEffect,
   useMemo,
@@ -28,6 +29,7 @@ import {
 } from "lucide-react";
 import { toast } from "sonner";
 import { openAppPath, Tooltip } from "../../kit/app/index";
+import { visiblePoll } from "../../kit/app/visible-poll";
 import { errorMessage } from "../../kit/format";
 import { Popover, PopoverContent, PopoverTrigger } from "../../kit/ui/popover";
 import { useCall, useLive } from "../../ui/live";
@@ -274,7 +276,17 @@ function buildUnifiedStream(
   });
 }
 
-function SynthesisCard({
+const EMPTY_TIMELINE_ROWS: RawTimelineRow[] = [];
+
+function timelineRowsEqual(prev: readonly RawTimelineRow[] | undefined, next: readonly RawTimelineRow[]): boolean {
+  if (!prev || prev.length !== next.length) return false;
+  if (prev.length === 0) return true;
+  const a = prev[prev.length - 1]!;
+  const b = next[next.length - 1]!;
+  return a.id === b.id && a.text === b.text && a.status === b.status;
+}
+
+const SynthesisCard = memo(function SynthesisCard({
   synthesis,
   canSynthesize,
   synthesizing,
@@ -334,9 +346,9 @@ function SynthesisCard({
       )}
     </div>
   );
-}
+});
 
-function StreamMemberMessage({
+const StreamMemberMessage = memo(function StreamMemberMessage({
   turn,
   onPingMember,
 }: {
@@ -398,9 +410,9 @@ function StreamMemberMessage({
       </div>
     </div>
   );
-}
+});
 
-function MemberColumn({
+const MemberColumn = memo(function MemberColumn({
   member,
   memberIndex,
   rows,
@@ -414,8 +426,8 @@ function MemberColumn({
   rows: RawTimelineRow[];
   focused: boolean;
   canRemove: boolean;
-  onToggleFocus: () => void;
-  onRemove: () => void;
+  onToggleFocus: (memberId: string) => void;
+  onRemove: (member: CouncilMemberState) => void;
 }) {
   const scrollRef = useRef<HTMLDivElement | null>(null);
   const prevRowCount = useRef(0);
@@ -443,7 +455,7 @@ function MemberColumn({
           <Tooltip label={focused ? "Show all columns" : "Focus column"} side="bottom">
             <button
               type="button"
-              onClick={onToggleFocus}
+              onClick={() => onToggleFocus(member.id)}
               className="flex size-6 items-center justify-center rounded text-muted-foreground hover:bg-state-hover hover:text-foreground"
             >
               {focused ? <Minimize2 className="size-3.5" /> : <Maximize2 className="size-3.5" />}
@@ -464,7 +476,7 @@ function MemberColumn({
             <Tooltip label={`Remove ${member.name}`} side="bottom">
               <button
                 type="button"
-                onClick={onRemove}
+                onClick={() => onRemove(member)}
                 className="flex size-6 items-center justify-center rounded text-muted-foreground hover:bg-state-hover hover:text-destructive"
               >
                 <X className="size-3.5" />
@@ -524,7 +536,7 @@ function MemberColumn({
       </div>
     </div>
   );
-}
+});
 
 function HeaderMembersPopover({
   councilId,
@@ -1242,25 +1254,37 @@ function ActiveCouncilView({
 
   const fetchTimelines = useCallback(async () => {
     const entries = await Promise.all(
-      council.members.map(async (member) => {
-        if (!member.threadId) return [member.id, []] as const;
+      council.members.map(async (member): Promise<[string, RawTimelineRow[]]> => {
+        if (!member.threadId) return [member.id, EMPTY_TIMELINE_ROWS];
         try {
           const res = await fetch(`/api/v1/threads/${encodeURIComponent(member.threadId)}/timeline?segmentLimit=16`);
-          if (!res.ok) return [member.id, []] as const;
+          if (!res.ok) return [member.id, EMPTY_TIMELINE_ROWS];
           const body = (await res.json()) as { rows?: RawTimelineRow[] };
-          return [member.id, Array.isArray(body.rows) ? body.rows : []] as const;
+          return [member.id, Array.isArray(body.rows) && body.rows.length > 0 ? body.rows : EMPTY_TIMELINE_ROWS];
         } catch {
-          return [member.id, []] as const;
+          return [member.id, EMPTY_TIMELINE_ROWS];
         }
       }),
     );
-    setTimelinesByMember(Object.fromEntries(entries));
+    setTimelinesByMember((previous) => {
+      let changed = Object.keys(previous).length !== entries.length;
+      const next: Record<string, RawTimelineRow[]> = {};
+      for (const [memberId, rows] of entries) {
+        const prevRows = previous[memberId];
+        if (timelineRowsEqual(prevRows, rows)) {
+          next[memberId] = prevRows!;
+        } else {
+          next[memberId] = rows;
+          changed = true;
+        }
+      }
+      return changed ? next : previous;
+    });
   }, [council.members]);
 
   useEffect(() => {
     void fetchTimelines();
-    const timer = setInterval(() => void fetchTimelines(), anyRunning ? 2500 : 12000);
-    return () => clearInterval(timer);
+    return visiblePoll(() => void fetchTimelines(), anyRunning ? 2500 : 12000);
   }, [fetchTimelines, anyRunning, council.updatedAt]);
 
   const streamTurns = useMemo(
@@ -1338,7 +1362,7 @@ function ActiveCouncilView({
     }
   };
 
-  const handleSynthesize = async () => {
+  const handleSynthesize = useCallback(async () => {
     if (synthesizing) return;
     setSynthesizing(true);
     try {
@@ -1349,16 +1373,22 @@ function ActiveCouncilView({
     } finally {
       setSynthesizing(false);
     }
-  };
+  }, [synthesizing, call, council.id, onRefresh]);
 
-  const handleRemoveMember = async (member: CouncilMemberState) => {
-    try {
-      await call("councils.memberRemove", { councilId: council.id, memberId: member.id });
-      onRefresh();
-    } catch (cause) {
-      toast.error(errorMessage(cause) || "Couldn't remove member.");
-    }
-  };
+  const onSynthesizeClick = useCallback(() => {
+    void handleSynthesize();
+  }, [handleSynthesize]);
+
+  const handleToggleFocus = useCallback((memberId: string) => {
+    setFocusedMemberId((cur) => (cur === memberId ? null : memberId));
+  }, []);
+
+  const handleRemoveMember = useCallback((member: CouncilMemberState) => {
+    void call("councils.memberRemove", { councilId: council.id, memberId: member.id }).then(
+      () => onRefresh(),
+      (cause) => toast.error(errorMessage(cause) || "Couldn't remove member."),
+    );
+  }, [call, council.id, onRefresh]);
 
   const handleArchive = async () => {
     try {
@@ -1475,7 +1505,7 @@ function ActiveCouncilView({
                 <StreamMemberMessage
                   key={turn.key}
                   turn={turn}
-                  onPingMember={(name) => setPendingPing(name)}
+                  onPingMember={setPendingPing}
                 />
               );
             })}
@@ -1516,7 +1546,7 @@ function ActiveCouncilView({
               synthesis={latestSynthesis}
               canSynthesize={!anyRunning && repliedCount >= 2}
               synthesizing={synthesizing}
-              onSynthesize={() => void handleSynthesize()}
+              onSynthesize={onSynthesizeClick}
             />
           </div>
         </div>
@@ -1529,11 +1559,11 @@ function ActiveCouncilView({
                 <MemberColumn
                   member={member}
                   memberIndex={idx >= 0 ? idx : 0}
-                  rows={timelinesByMember[member.id] ?? []}
+                  rows={timelinesByMember[member.id] ?? EMPTY_TIMELINE_ROWS}
                   focused={focusedMemberId === member.id}
                   canRemove={council.members.length > 1}
-                  onToggleFocus={() => setFocusedMemberId((cur) => (cur === member.id ? null : member.id))}
-                  onRemove={() => void handleRemoveMember(member)}
+                  onToggleFocus={handleToggleFocus}
+                  onRemove={handleRemoveMember}
                 />
               </div>
             );

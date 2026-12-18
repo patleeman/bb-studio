@@ -169,10 +169,16 @@ function useHoverPrefetch(threadId: string, selected: boolean, onPrefetch?: (thr
   return { onPointerDown, onMouseEnter, onMouseLeave: cancel };
 }
 
-export const ConversationRowView = memo(function ConversationRowView({ row, now, onOpen, onPrefetch, onHandled, menuTarget, providers = NO_PROVIDERS, toggle = null, showMachine = false, draggingThreadId = null, onThreadDragStart, onThreadDragEnd, onReparent }: { row: ConversationLine; now: number; onOpen(row: ConversationLine, event?: ReactMouseEvent<HTMLButtonElement>): void; onPrefetch?(threadId: string): void; onHandled?(row: ConversationLine): void; menuTarget: PluginThreadActionTarget | null; providers?: readonly ProviderCatalogEntry[]; toggle?: ReactNode; showMachine?: boolean; draggingThreadId?: string | null; onThreadDragStart?(threadId: string): void; onThreadDragEnd?(): void; onReparent?(threadId: string, parentThreadId: string): void; currentBotId?: string | null; assignableBots?: readonly BotSpace[]; onAssignBot?(threadId: string, botId: string | null): void; onArchiveThread?(threadId: string): void; onDeleteThread?(threadId: string): void }) {
+export const ConversationRowView = memo(function ConversationRowView({ row, now, onOpen, onPrefetch, onHandled, menuTarget, providers = NO_PROVIDERS, toggle = null, nest = null, nestOpen = false, onToggleNest, showMachine = false, draggingThreadId = null, onThreadDragStart, onThreadDragEnd, onReparent }: { row: ConversationLine; now: number; onOpen(row: ConversationLine, event?: ReactMouseEvent<HTMLButtonElement>): void; onPrefetch?(threadId: string): void; onHandled?(row: ConversationLine): void; menuTarget: PluginThreadActionTarget | null; providers?: readonly ProviderCatalogEntry[]; toggle?: ReactNode; nest?: Pick<WorkerNest<unknown>, "total" | "running" | "needsYou"> | null; nestOpen?: boolean; onToggleNest?(threadId: string, open: boolean): void; showMachine?: boolean; draggingThreadId?: string | null; onThreadDragStart?(threadId: string): void; onThreadDragEnd?(): void; onReparent?(threadId: string, parentThreadId: string): void; currentBotId?: string | null; assignableBots?: readonly BotSpace[]; onAssignBot?(threadId: string, botId: string | null): void; onArchiveThread?(threadId: string): void; onDeleteThread?(threadId: string): void }) {
   const line = secondLine(row);
   const prefetch = useHoverPrefetch(row.threadId, row.selected, onPrefetch);
   const [dropActive, setDropActive] = useState(false);
+  const handleToggleNest = useCallback(() => {
+    onToggleNest?.(row.threadId, !nestOpen);
+  }, [onToggleNest, row.threadId, nestOpen]);
+  const resolvedToggle = nest && onToggleNest
+    ? <WorkersToggle nest={nest} open={nestOpen} title={row.title} onToggle={handleToggleNest} />
+    : toggle;
   // Mark handled: a check at the end of the "Needs you" line, shown on hover or focus (a button can't sit inside the row's button).
   const dismiss = line.tone === "needs-you" && onHandled ? (
     <Tooltip label="Mark handled" side="right">
@@ -185,7 +191,7 @@ export const ConversationRowView = memo(function ConversationRowView({ row, now,
   ) : null;
   const IDLE_FADE_MS = 12 * 3_600_000;
   const isIdle = !row.needsYou && !row.running && !row.selected && !row.unread && !row.failed && row.updatedAt > 0 && now - row.updatedAt > IDLE_FADE_MS;
-  const reserve = dismiss ? (toggle ? "pr-12 group-hover/row:pr-[68px] group-focus-within/row:pr-[68px]" : "group-hover/row:pr-5 group-focus-within/row:pr-5") : toggle ? "pr-12" : "";
+  const reserve = dismiss ? (resolvedToggle ? "pr-12 group-hover/row:pr-[68px] group-focus-within/row:pr-[68px]" : "group-hover/row:pr-5 group-focus-within/row:pr-5") : resolvedToggle ? "pr-12" : "";
   const hoverMetaClass = "opacity-0 group-hover/row:opacity-100 group-focus-within/row:opacity-100";
   const button = (
     <button type="button" data-testid="conversation-row" data-thread-id={row.threadId} data-is-main={row.isMain ? "" : undefined} data-sidebar-nav-item="" data-needs-you={row.needsYou ? "" : undefined} data-unread={row.unread ? "" : undefined} data-idle={isIdle ? "" : undefined} aria-current={row.selected ? "page" : undefined}
@@ -244,7 +250,7 @@ export const ConversationRowView = memo(function ConversationRowView({ row, now,
         ) : null}
         <span data-testid="conversation-time" className={`shrink-0 text-xs tabular-nums ${INK_55} ${hoverMetaClass}`}>{shortAge(row.updatedAt, now)}</span>
       </span>
-      {(!isIdle || toggle) && (line.text || line.tone !== "quiet" || toggle) ? (
+      {(!isIdle || resolvedToggle) && (line.text || line.tone !== "quiet" || resolvedToggle) ? (
         <span data-testid="conversation-line" data-tone={line.tone} className={`flex min-h-[17px] min-w-0 items-center gap-1.5 text-xs leading-[17px] ${reserve} ${line.tone === "needs-you" ? "text-warning" : line.tone === "failed" ? "text-destructive" : INK_55}`}>
           {line.tone === "running" ? <span role="img" aria-label="Working" className="size-2.5 shrink-0 animate-spin rounded-full border-[1.5px] border-success border-r-transparent" /> : null}
           {line.tone === "failed" ? <Icon name="X" className="size-3 shrink-0" aria-hidden /> : null}
@@ -256,7 +262,7 @@ export const ConversationRowView = memo(function ConversationRowView({ row, now,
   const item = (
     <div className="group/row relative">
       {button}
-      {toggle || dismiss ? <span className="absolute bottom-[5px] right-1.5 flex items-center gap-1">{dismiss}{toggle}</span> : null}
+      {resolvedToggle || dismiss ? <span className="absolute bottom-[5px] right-1.5 flex items-center gap-1">{dismiss}{resolvedToggle}</span> : null}
     </div>
   );
   return menuTarget ? <ThreadActionsContextMenu thread={menuTarget}><div>{item}</div></ThreadActionsContextMenu> : item;
@@ -370,7 +376,7 @@ interface BotGroupSectionProps {
   live: ReadonlyMap<string, LiveThread>;
   targets: ReadonlyMap<string, PluginThreadActionTarget>;
   activeThreadId: string | null;
-  pathname: string;
+  isLaunch: boolean;
   now: number;
   providers: readonly ProviderCatalogEntry[];
   cleared: (threadId: string) => boolean;
@@ -409,7 +415,7 @@ interface BotGroupSectionProps {
 const BotGroupSection = memo(function BotGroupSection({
   space, isActive, collapsed, onToggleCollapse, onOpenBot, onNewConversation, onOpenConversation, onOpenWorker, onPrefetchThread,
   onHandled, onEdit, onSettings, onDefaultModel, onResume, onTheme, themes, themeId, botRow, welcomeProblem,
-  live, targets, activeThreadId, pathname, now, providers, cleared, openNests, nestChoices, onToggleNest,
+  live, targets, activeThreadId, isLaunch, now, providers, cleared, openNests, nestChoices, onToggleNest,
   folds, onFold, sceneEffectsWorkers, mainProjectsRef, listedByBotRef, stayOnRef, onLand,
   canReorder, isDragging, dropPosition, onBotDragStart, onBotDragOver, onBotDragLeave, onBotDrop, onBotDragEnd,
   draggingThreadId, onThreadDragStart, onThreadDragEnd, onAssignBot, onReparent, assignableBots, onArchiveThread, onDeleteThread,
@@ -450,12 +456,12 @@ const BotGroupSection = memo(function BotGroupSection({
     if (!isActive || !data) return;
     const first = !hasLanded();
     markLanded();
-    if (activeThreadId || !isLaunchPage(window.location.pathname)) return;
+    if (activeThreadId || !isLaunch) return;
     if (!first && newThreadAsked()) return;
     const main = data.conversations.find((row) => row.isMain)?.threadId ?? landingThread(space, null, null);
     const target = first ? landingThread(space, lastConversation(space.id), listed) : main;
     if (target) onLand(target, main);
-  }, [isActive, space.id, hasData, pathname, activeThreadId]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [isActive, space.id, hasData, isLaunch, activeThreadId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Scene signals for the active bot.
   const sceneSignalsKey = useMemo(() => {
@@ -628,7 +634,7 @@ const BotGroupSection = memo(function BotGroupSection({
                 <ConversationRowView row={row} now={now} onOpen={handleConversation} onPrefetch={onPrefetchThread} onHandled={onHandled} menuTarget={rowTargets.get(row.threadId) ?? null} providers={providers} showMachine={showMachine}
                   draggingThreadId={draggingThreadId} onThreadDragStart={onThreadDragStart} onThreadDragEnd={onThreadDragEnd} onReparent={onReparent}
                   currentBotId={space.id} assignableBots={assignableBots} onAssignBot={onAssignBot} onArchiveThread={onArchiveThread} onDeleteThread={onDeleteThread}
-                  toggle={nest ? <WorkersToggle nest={nest} open={open} title={row.title} onToggle={() => onToggleNest(row.threadId, !open)} /> : null} />
+                  nest={nest ?? null} nestOpen={open} onToggleNest={onToggleNest} />
                 {nest && open ? (
                   <div role="group" aria-label={`${row.title}'s workers`} data-testid="worker-nest" data-conversation={row.threadId} className={NEST_INDENT}>
                     <WorkerNestLevel nodes={nest.nodes} foldKey={row.threadId} now={now} row={workerRow} folds={folds} onFold={onFold} />
@@ -817,6 +823,28 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
     setCurrentBot(botId);
     toPanel(`bot/${encodeURIComponent(botId)}`);
   }, [toPanel]);
+
+  const handleNewConversation = useCallback((id: string, projectId: string | null) => {
+    startNewForBot(id, projectId, true);
+  }, [startNewForBot]);
+
+  const handleEditBot = useCallback((id: string) => {
+    setCurrentBot(id);
+    toPanel(`bot/${encodeURIComponent(id)}/edit`);
+  }, [toPanel]);
+
+  const handleSettingsBot = useCallback((id: string) => {
+    setCurrentBot(id);
+    toPanel(`bot/${encodeURIComponent(id)}/controls`);
+  }, [toPanel]);
+
+  const handleDeleteBot = useCallback((id: string, name: string) => {
+    setDeletingBot({ id, name });
+  }, []);
+
+  const handleDefaultModel = useCallback((id: string) => {
+    setPickingModel(id);
+  }, []);
 
   const openConversation = useCallback((botId: string, row: ConversationLine, event?: ReactMouseEvent<HTMLButtonElement>) => {
     if (event?.altKey) {
@@ -1243,36 +1271,41 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
         {editingBot ? <EditSpace key={editingBot.id} bot={editingBot} bots={bots} stage={stage} onClose={() => setEditing(null)} /> : null}
         {editingInSidebar ? null : (
           <div data-testid="bot-groups" className="flex flex-col pb-2">
-            {bots.map((space, index) => (
+            {bots.map((space, index) => {
+              const isActive = space.id === bot?.id;
+              const groupActiveThreadId = activeThreadId && (isActive || listedByBotRef.current.get(space.id)?.has(activeThreadId))
+                ? activeThreadId
+                : null;
+              return (
               <BotGroupSection
                 key={space.id}
                 space={space}
                 botShortcutIndex={index < 9 ? index + 1 : null}
                 modifierHeld={modifierHeld}
-                isActive={space.id === bot?.id}
+                isActive={isActive}
                 collapsed={collapsed.has(space.id)}
                 onToggleCollapse={toggleCollapse}
                 onOpenBot={openBotOverview}
-                onNewConversation={(id, projectId) => startNewForBot(id, projectId, true)}
+                onNewConversation={handleNewConversation}
                 onOpenConversation={openConversation}
                 onOpenWorker={openWorker}
                 onPrefetchThread={prefetchThread}
                 onHandled={markHandled}
-                onEdit={(id) => { setCurrentBot(id); toPanel(`bot/${encodeURIComponent(id)}/edit`); }}
-                onSettings={(id) => { setCurrentBot(id); toPanel(`bot/${encodeURIComponent(id)}/controls`); }}
+                onEdit={handleEditBot}
+                onSettings={handleSettingsBot}
                 onArchiveBot={handleArchiveBot}
-                onDeleteBot={(id, name) => setDeletingBot({ id, name })}
-                onDefaultModel={(id) => setPickingModel(id)}
+                onDeleteBot={handleDeleteBot}
+                onDefaultModel={handleDefaultModel}
                 onResume={handleResume}
                 onTheme={applyTheme}
                 themes={themes}
                 themeId={themeOf[space.id] ?? null}
                 botRow={list.data?.bots.find((each) => each.id === space.id)}
-                welcomeProblem={space.id === bot?.id && welcome.data?.pending && welcome.data.problem ? welcome.data.problem : null}
+                welcomeProblem={isActive && welcome.data?.pending && welcome.data.problem ? welcome.data.problem : null}
                 live={live}
                 targets={targets}
-                activeThreadId={activeThreadId}
-                pathname={pathname}
+                activeThreadId={groupActiveThreadId}
+                isLaunch={isActive && isLaunchPage(pathname)}
                 now={now}
                 providers={providers}
                 cleared={cleared}
@@ -1303,7 +1336,8 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
                 onArchiveThread={handleArchiveThread}
                 onDeleteThread={handleDeleteThread}
               />
-            ))}
+              );
+            })}
             <UnassignedThreadsSection
               bots={bots}
               activeThreadId={activeThreadId}

@@ -38,8 +38,67 @@ function actionsForBtw(note: BtwNote): string[] {
   return isBug(note) ? ["Fix it", "Spin off thread"] : ["Follow up", "Spin off thread"];
 }
 
+interface ActiveCardEntry {
+  id: string;
+  trigger: (index: number) => boolean;
+}
+
 // Track the latest mounted NextDirective per thread so digits 1-9 trigger only the newest card.
-const activeCardRegistry = new Map<string, { id: string; trigger: (index: number) => void }>();
+const activeCardRegistry = new Map<string, ActiveCardEntry>();
+let keydownAttached = false;
+
+function currentThreadIdFromLocation(): string | null {
+  if (typeof window === "undefined") return null;
+  const match = /^\/threads\/([^/?#]+)/u.exec(window.location.pathname);
+  if (!match) return null;
+  try {
+    return decodeURIComponent(match[1]!);
+  } catch {
+    return match[1]!;
+  }
+}
+
+function activeCardForCurrentThread(): ActiveCardEntry | undefined {
+  const currentThreadId = currentThreadIdFromLocation();
+  if (currentThreadId) {
+    const match = activeCardRegistry.get(currentThreadId);
+    if (match) return match;
+  }
+  let latest: ActiveCardEntry | undefined;
+  for (const entry of activeCardRegistry.values()) latest = entry;
+  return latest;
+}
+
+function handleGlobalNextKeyDown(event: KeyboardEvent): void {
+  if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
+  if (isTypingTarget(event)) return;
+  const digit = Number(event.key);
+  if (!Number.isInteger(digit) || digit < 1 || digit > 9) return;
+  const entry = activeCardForCurrentThread();
+  if (!entry) return;
+  if (entry.trigger(digit - 1)) {
+    event.preventDefault();
+  }
+}
+
+function registerActiveCard(threadId: string, entry: ActiveCardEntry): void {
+  activeCardRegistry.delete(threadId);
+  activeCardRegistry.set(threadId, entry);
+  if (!keydownAttached && typeof window !== "undefined") {
+    window.addEventListener("keydown", handleGlobalNextKeyDown);
+    keydownAttached = true;
+  }
+}
+
+function unregisterActiveCard(threadId: string, messageId: string): void {
+  if (activeCardRegistry.get(threadId)?.id === messageId) {
+    activeCardRegistry.delete(threadId);
+  }
+  if (activeCardRegistry.size === 0 && keydownAttached && typeof window !== "undefined") {
+    window.removeEventListener("keydown", handleGlobalNextKeyDown);
+    keydownAttached = false;
+  }
+}
 
 export function NextDirective({ attributes, message }: PluginMessageDirectiveProps) {
   const rpc = useExploreRpc();
@@ -53,7 +112,7 @@ export function NextDirective({ attributes, message }: PluginMessageDirectivePro
     ],
     [items],
   );
-  const shownKey = JSON.stringify(shown);
+  const shownKey = useMemo(() => JSON.stringify(shown), [shown]);
   const readOnly = useReadOnly(threadId) !== null;
 
   useEffect(() => {
@@ -72,35 +131,21 @@ export function NextDirective({ attributes, message }: PluginMessageDirectivePro
 
   const actionsRef = useRef<Array<() => void>>([]);
 
+  const hasItems = nextItemCount(items) > 0;
   useEffect(() => {
-    if (readOnly || nextItemCount(items) === 0) return;
-    const entry = {
+    if (readOnly || !hasItems) return;
+    const entry: ActiveCardEntry = {
       id: messageId,
       trigger: (index: number) => {
-        actionsRef.current[index]?.();
+        const fn = actionsRef.current[index];
+        if (!fn) return false;
+        fn();
+        return true;
       },
     };
-    activeCardRegistry.set(threadId, entry);
-
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
-      if (activeCardRegistry.get(threadId)?.id !== messageId) return;
-      if (isTypingTarget(event)) return;
-      const digit = Number(event.key);
-      if (!Number.isInteger(digit) || digit < 1 || digit > 9) return;
-      const fn = actionsRef.current[digit - 1];
-      if (!fn) return;
-      event.preventDefault();
-      fn();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => {
-      window.removeEventListener("keydown", onKeyDown);
-      if (activeCardRegistry.get(threadId)?.id === messageId) {
-        activeCardRegistry.delete(threadId);
-      }
-    };
-  }, [threadId, messageId, readOnly, items]);
+    registerActiveCard(threadId, entry);
+    return () => unregisterActiveCard(threadId, messageId);
+  }, [threadId, messageId, readOnly, hasItems]);
 
   if (nextItemCount(items) === 0 || readOnly) return null;
 

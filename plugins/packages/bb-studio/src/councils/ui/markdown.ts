@@ -340,7 +340,22 @@ export function cleanAssistantMarkdown(text: string): string {
   return text.replace(/^\s*::next\{[^\n]*\}\s*$/gmu, "").trim();
 }
 
+const MARKDOWN_HTML_CACHE_MAX = 200;
+const markdownHtmlCache = new Map<string, string>();
+
 export function renderMarkdownHtml(text: string): string {
+  const cached = markdownHtmlCache.get(text);
+  if (cached !== undefined) {
+    markdownHtmlCache.delete(text);
+    markdownHtmlCache.set(text, cached);
+    return cached;
+  }
   const raw = marked.parse(cleanAssistantMarkdown(text), { async: false });
-  return sanitizeHtml(String(raw));
+  const html = sanitizeHtml(String(raw));
+  markdownHtmlCache.set(text, html);
+  if (markdownHtmlCache.size > MARKDOWN_HTML_CACHE_MAX) {
+    const oldest = markdownHtmlCache.keys().next().value;
+    if (oldest !== undefined) markdownHtmlCache.delete(oldest);
+  }
+  return html;
 }
