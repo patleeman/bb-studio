@@ -19,6 +19,7 @@ import {
   type ForkThemeMode,
 } from "@/lib/fork-theme-mode";
 import { usePluginSlotKind } from "@/lib/plugin-slots";
+import { pluginRootProps } from "@/lib/portal-scope";
 import {
   clearLaunchAppearance,
   hasLaunchAppearance,
@@ -320,8 +321,7 @@ const BackdropLayer = memo(function BackdropLayer({
     <div
       aria-hidden
       data-fork-app-backdrop={`${slot.pluginId}/${slot.id}`}
-      data-bb-plugin-root=""
-      data-bb-plugin={slot.pluginId}
+      {...pluginRootProps(slot.pluginId)}
       className="pointer-events-none fixed inset-0 -z-10 overflow-hidden"
     >
       <Component />

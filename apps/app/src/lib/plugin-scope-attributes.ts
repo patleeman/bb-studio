@@ -4,11 +4,17 @@ import { pluginScopeAttribute } from "./portal-scope";
 const PLUGIN_NAME_ATTRIBUTE = "data-bb-plugin";
 
 let observer: MutationObserver | null = null;
+const scopeAttributeCache = new Map<string, string | null>();
 
 function scopeAttributeFor(pluginId: string | null): string | null {
-  return pluginId !== null && pluginIdSchema.safeParse(pluginId).success
+  if (pluginId === null) return null;
+  const cached = scopeAttributeCache.get(pluginId);
+  if (cached !== undefined) return cached;
+  const attribute = pluginIdSchema.safeParse(pluginId).success
     ? pluginScopeAttribute(pluginId)
     : null;
+  scopeAttributeCache.set(pluginId, attribute);
+  return attribute;
 }
 
 function addScopeAttribute(element: Element): void {
@@ -22,6 +28,7 @@ function addScopeAttribute(element: Element): void {
 
 function addScopeAttributesWithin(root: Element): void {
   if (root.hasAttribute(PLUGIN_NAME_ATTRIBUTE)) addScopeAttribute(root);
+  if (root.firstElementChild === null) return;
   for (const element of root.querySelectorAll(`[${PLUGIN_NAME_ATTRIBUTE}]`)) {
     addScopeAttribute(element);
   }
