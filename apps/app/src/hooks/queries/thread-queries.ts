@@ -67,7 +67,10 @@ import {
   resolveThreadTimelineSegmentLimit,
 } from "../cache-owners/thread-timeline-push-owner";
 import { markStreamTrace } from "@/lib/stream-trace";
-import { THREAD_OPEN_CACHE_GC_MS } from "../cache-owners/thread-open-cache-owner";
+import {
+  THREAD_OPEN_CACHE_GC_MS,
+  touchThreadOpenCache,
+} from "../cache-owners/thread-open-cache-owner";
 
 export interface QueryOptions {
   enabled?: boolean;
@@ -700,15 +703,24 @@ export function threadDetailBootstrapQueryOptions(
   });
 }
 
+const THREAD_TIMELINE_PREFETCH_STALE_TIME_MS = 2_000;
+
 export function startThreadOpenReads(
   queryClient: QueryClient,
   threadId: string,
 ): void {
+  if (!threadId) return;
+  touchThreadOpenCache(queryClient, threadId);
   void queryClient.prefetchQuery(
-    threadDetailBootstrapQueryOptions(queryClient, threadId, {
-      timelinePrefetch: true,
-    }),
+    threadDetailBootstrapQueryOptions(queryClient, threadId),
   );
+  void queryClient.prefetchQuery({
+    queryKey: threadTimelineQueryKey(threadId),
+    queryFn: ({ signal }) =>
+      fetchThreadTimeline({ queryClient, signal, threadId }),
+    staleTime: THREAD_TIMELINE_PREFETCH_STALE_TIME_MS,
+    gcTime: THREAD_OPEN_CACHE_GC_MS,
+  });
 }
 
 export function useThreadDetailBootstrap(

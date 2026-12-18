@@ -21,6 +21,7 @@ let highlightCacheChars = 0;
 interface HighlightMarkdownCodeArgs {
   code: string;
   language: string | null;
+  skipCache?: boolean;
 }
 
 function highlightUncached({
@@ -44,7 +45,7 @@ function highlightCacheKey({
 }
 
 export function highlightMarkdownCode(args: HighlightMarkdownCodeArgs): string {
-  if (args.code.length > HIGHLIGHT_CACHE_MAX_CODE_LENGTH) {
+  if (args.skipCache || args.code.length > HIGHLIGHT_CACHE_MAX_CODE_LENGTH) {
     return highlightUncached(args);
   }
   const key = highlightCacheKey(args);
