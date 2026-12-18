@@ -205,6 +205,9 @@ export function SecondaryPanelTabStrip({
   }, []);
 
   const revealActiveTab = useCallback(() => {
+    if (!hasOverflowRef.current || (stripRef.current?.clientWidth ?? 0) === 0) {
+      return;
+    }
     activeTabRef.current?.scrollIntoView({
       inline: "nearest",
       block: "nearest",

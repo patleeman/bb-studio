@@ -100,7 +100,7 @@ describe("ForkApprovalHost polling", () => {
     expect(listPendingApprovalsMock).toHaveBeenCalledTimes(2);
   });
 
-  it("pauses when hidden and refreshes immediately on visibilitychange and focus", async () => {
+  it("pauses when hidden, refreshes on visibilitychange, and cools down window focus for 15s", async () => {
     render(<ForkApprovalHost />);
     await act(async () => {
       await Promise.resolve();
@@ -125,6 +125,30 @@ describe("ForkApprovalHost polling", () => {
     });
     expect(listPendingApprovalsMock).toHaveBeenCalledTimes(2);
 
+    // Immediate window focus within 15s cooldown should not trigger another fetch.
+    await act(async () => {
+      window.dispatchEvent(new Event("focus"));
+      await Promise.resolve();
+    });
+    expect(listPendingApprovalsMock).toHaveBeenCalledTimes(2);
+
+    // Focus right before cooldown expires still skips.
+    await act(async () => {
+      vi.advanceTimersByTime(IDLE_POLL_MS - 1);
+      window.dispatchEvent(new Event("focus"));
+      await Promise.resolve();
+    });
+    expect(listPendingApprovalsMock).toHaveBeenCalledTimes(2);
+
+    // Once the 15s cooldown has elapsed (even if timer hasn't fired yet), focus refreshes.
+    setDocumentHidden(true);
+    act(() => {
+      document.dispatchEvent(new Event("visibilitychange"));
+    });
+    await act(async () => {
+      vi.advanceTimersByTime(IDLE_POLL_MS);
+    });
+    setDocumentHidden(false);
     await act(async () => {
       window.dispatchEvent(new Event("focus"));
       await Promise.resolve();

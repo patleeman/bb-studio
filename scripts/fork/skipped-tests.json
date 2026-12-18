@@ -1094,6 +1094,22 @@
     {
       "file": "apps/app/src/components/ui/markdown-code-highlight.test.ts",
       "title": "recomputes the least recently used code block past 128 entries and past the character budget"
+    },
+    {
+      "file": "apps/app/src/components/ui/scroll-position-keeper.test.ts",
+      "title": "keeps the end in view in the same task as rows are added, before any resize is observed"
+    },
+    {
+      "file": "apps/app/src/components/ui/scroll-position-keeper.test.ts",
+      "title": "skips remeasuring for content changes that leave the content height alone"
+    },
+    {
+      "file": "apps/app/src/components/ui/scroll-position-keeper.test.ts",
+      "title": "keeps the end in view after every height change of a burst, before any frame runs"
+    },
+    {
+      "file": "apps/app/src/components/ui/scroll-position-keeper.test.ts",
+      "title": "holds a reader who scrolled up on their row in the same task as a row mounts above it"
     }
   ]
 }
