@@ -303,7 +303,10 @@ export interface PluginService {
    * Bind the in-process BB SDK to the running server. Call once the HTTP
    * listener is up, before start(): bb.sdk throws until this runs.
    */
-  bindSdk(args: { baseUrl: string }): void;
+  bindSdk(args: {
+    baseUrl: string;
+    fetch?: (request: Request) => Response | Promise<Response>;
+  }): void;
   start(options?: PluginStartOptions): Promise<void>;
   stop(): Promise<void>;
   handleUncaughtException(error: unknown): boolean;
@@ -316,6 +319,19 @@ export interface PluginService {
     displayName: string;
     pluginId: string;
   }>;
+  listProviderCatalogMeta(): {
+    plugins: Array<{
+      id: string;
+      name: string | null;
+      enabled: boolean;
+      iconUrl: string | null;
+    }>;
+    providers: Array<{
+      id: string;
+      displayName: string;
+      pluginId: string;
+    }>;
+  };
   listThemes(): PluginThemeMeta[];
   readThemeCss(themeId: string): Promise<string | null>;
   readThemeCodeTheme(themeId: string): DeclaredCodeTheme | null;
@@ -1940,6 +1956,27 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
           pluginId: row.id,
         })),
       );
+    },
+    listProviderCatalogMeta() {
+      const rows = installedRowsById();
+      return {
+        plugins: rows.map((row) => {
+          const manifest =
+            loaded.get(row.id)?.manifest ?? identities.get(row.id)?.manifest;
+          return {
+            id: row.id,
+            name: manifest?.name ?? null,
+            enabled: row.enabled,
+            iconUrl: brandingAssetSetFor(row.id)?.compactIcon?.url ?? null,
+          };
+        }),
+        providers: rows.flatMap((row) =>
+          pluginProviderCatalog(row).map((provider) => ({
+            ...provider,
+            pluginId: row.id,
+          })),
+        ),
+      };
     },
 
     async install(source, selection) {
