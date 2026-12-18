@@ -200,10 +200,9 @@ function noteTransactionStatement(
 function runTimedStatementOperation<TValue>(
   args: TimedStatementOperationArgs<TValue>,
 ): TValue {
-  const startedUsage = args.config.diagnosticsEnabled()
-    ? resourceUsage()
-    : null;
-  const startedCpu = threadCpuUsage();
+  const diagnostics = args.config.diagnosticsEnabled();
+  const startedUsage = diagnostics ? resourceUsage() : null;
+  const startedCpu = diagnostics ? threadCpuUsage() : null;
   const startedAt = performance.now();
   try {
     return args.work();
@@ -219,22 +218,24 @@ function runTimedStatementOperation<TValue>(
       args.operation !== "transaction" &&
       durationMs >= SYNCHRONOUS_WORK_STATEMENT_FLOOR_MS
     ) {
-      const cpu = threadCpuUsage(startedCpu);
+      const cpu = startedCpu ? threadCpuUsage(startedCpu) : null;
       tracker.record(
         statementWorkLabel(args.operation, args.source),
         durationMs,
-        (cpu.user + cpu.system) / 1_000,
+        cpu ? (cpu.user + cpu.system) / 1_000 : 0,
       );
     }
     const logger = args.config.logger;
     if (logger !== null && durationMs >= thresholdMs) {
-      const cpu = threadCpuUsage(startedCpu);
+      const cpu = startedCpu ? threadCpuUsage(startedCpu) : null;
       const finishedUsage = startedUsage ? resourceUsage() : null;
       logger.info(
         {
           bindingArgumentCount: args.bindingArgumentCount,
           durationMs: roundDurationMs(durationMs),
-          cpuDurationMs: roundDurationMs((cpu.user + cpu.system) / 1_000),
+          cpuDurationMs: cpu
+            ? roundDurationMs((cpu.user + cpu.system) / 1_000)
+            : 0,
           operation: args.operation,
           sql: formatSqlForLog(args.source),
           thresholdMs,
@@ -428,6 +429,7 @@ export function createConnection(
   sqlite.pragma("journal_mode = WAL");
   sqlite.pragma("foreign_keys = ON");
   sqlite.pragma("synchronous = NORMAL");
+  sqlite.pragma("temp_store = MEMORY");
   sqlite.pragma(`cache_size = -${SQLITE_CACHE_SIZE_KIB}`);
   sqlite.pragma(`mmap_size = ${resolveSqliteMmapSize(sqlite, SQLITE_MMAP_SIZE_BYTES)}`);
   sqlite.pragma(`busy_timeout = ${SQLITE_BUSY_TIMEOUT_MS}`);

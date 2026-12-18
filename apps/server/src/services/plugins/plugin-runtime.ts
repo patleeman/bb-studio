@@ -522,6 +522,9 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
   const handlerStats = new Map<string, PluginHandlerStats>();
   let boundSdk: BbSdk | undefined;
   let boundLoopbackBaseUrl: string | undefined;
+  let boundInProcessFetch:
+    | ((request: Request) => Response | Promise<Response>)
+    | undefined;
   const rpcCallers = createPluginRpcCallerRegistry();
   let loadHold: PluginLoadHold | null = null;
 
@@ -2074,6 +2077,7 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
       getAppUrl: deps.getAppUrl ?? (() => null),
       tunnelMarker: deps.tunnelMarker ?? null,
       getLoopbackBaseUrl: () => boundLoopbackBaseUrl,
+      getInProcessFetch: () => boundInProcessFetch,
       rpcCaller: rpcCallers.issue(row.id),
       invalidateRpc: (tags) => {
         if (!preview) return deps.hub.notifyPluginChanged(row.id, tags);
@@ -2772,9 +2776,13 @@ export function createPluginRuntime(context: PluginRuntimeContext) {
     return { outcome: "found", value, owner: plugin };
   }
 
-  function bindSdk(args: { baseUrl: string }): void {
+  function bindSdk(args: {
+    baseUrl: string;
+    fetch?: (request: Request) => Response | Promise<Response>;
+  }): void {
     boundSdk = createNodeBbSdk({ baseUrl: args.baseUrl });
     boundLoopbackBaseUrl = args.baseUrl;
+    boundInProcessFetch = args.fetch;
   }
 
   return {

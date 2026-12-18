@@ -549,6 +549,9 @@ export function createPluginApi(options: {
   getAppUrl: () => string | null;
   tunnelMarker: { header: string; value: string } | null;
   getLoopbackBaseUrl: () => string | undefined;
+  getInProcessFetch?: () =>
+    | ((request: Request) => Response | Promise<Response>)
+    | undefined;
   /**
    * This load's rpc caller token, attached to the plugin's
    * `bb.sdk.plugins.callRpc` requests so handlers see it as the caller.
@@ -626,6 +629,7 @@ export function createPluginApi(options: {
     getAppUrl,
     tunnelMarker,
     getLoopbackBaseUrl,
+    getInProcessFetch,
     rpcCaller,
     publishSignal,
     invalidateRpc: optionsInvalidate,
@@ -663,6 +667,7 @@ export function createPluginApi(options: {
     return (caller ??= createPluginRpcCallerSdk({
       baseUrl: loopbackBaseUrl,
       token: rpcCaller.token,
+      inProcessFetch: getInProcessFetch?.(),
     }));
   }
   let operations: PluginBbSdk["threads"] | undefined;
