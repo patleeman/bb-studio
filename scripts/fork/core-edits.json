@@ -1000,6 +1000,16 @@
       "seam": "server-perf",
       "intent": "Memoizes getOwnerUserId per root DbConnection in a WeakMap after a valid lookup so every authenticated request does not re-query the users table.",
       "budget": 16
+    },
+    "packages/shared-ui/src/components/ui/context-menu.tsx": {
+      "seam": "browser-overlay",
+      "intent": "Calls useBrowserDimmingModal(true) while ContextMenuContent is mounted so native Electron WebContentsView browser tabs hide underneath tab and workspace context menus.",
+      "budget": 8
+    },
+    "packages/shared-ui/src/components/ui/dropdown-menu.tsx": {
+      "seam": "browser-overlay",
+      "intent": "Calls useBrowserDimmingModal(open) in DropdownMenuContent so native Electron WebContentsView browser tabs hide underneath tab-strip and workspace dropdown menus.",
+      "budget": 4
     }
   }
 }
