@@ -54,16 +54,20 @@ export function useDrawingSync(
 ) {
   // Latest revision this editor has fetched and reconciled (poll gate only).
   const serverRevRef = useRef(0);
+  // Last revision acknowledged from this editor's own save (skips echo refetch).
+  const ownAckRevRef = useRef(0);
   const busyRef = useRef(false);
   // A signal arrived mid-apply; run again so it isn't lost.
   const rerunRef = useRef(false);
+  const getApiRef = useRef(getApi);
+  getApiRef.current = getApi;
   const onRemoteAppliedRef = useRef(onRemoteApplied);
   onRemoteAppliedRef.current = onRemoteApplied;
   const onApplyingRef = useRef(onApplying);
   onApplyingRef.current = onApplying;
 
   const applyOnce = useCallback(async () => {
-    const api = getApi();
+    const api = getApiRef.current();
     if (!api) return;
     const res = await rpc.call("drawings.getDrawing", { id: drawingId });
     const drawing = res?.drawing;
@@ -97,7 +101,7 @@ export function useDrawingSync(
     } finally {
       onApplyingRef.current?.(false);
     }
-  }, [drawingId, rpc, getApi]);
+  }, [drawingId, rpc]);
 
   const applyRemote = useCallback(async () => {
     if (busyRef.current) {
@@ -121,8 +125,12 @@ export function useDrawingSync(
 
   // Realtime push: the server publishes after every successful write.
   useRealtime("excalidraw", (payload) => {
-    const p = payload as { type?: string; drawingId?: string };
+    const p = payload as { type?: string; drawingId?: string; updatedAt?: number };
     if (p.type === "drawing:updated" && p.drawingId === drawingId) {
+      if (typeof p.updatedAt === "number" && p.updatedAt === ownAckRevRef.current) {
+        serverRevRef.current = Math.max(serverRevRef.current, p.updatedAt);
+        return;
+      }
       void applyRemote();
     }
   });
@@ -155,6 +163,10 @@ export function useDrawingSync(
      */
     setServerRev(rev: number) {
       serverRevRef.current = rev;
+    },
+    /** Record this editor's own acknowledged save revision to skip its realtime echo. */
+    noteOwnSave(rev: number) {
+      ownAckRevRef.current = Math.max(ownAckRevRef.current, rev);
     },
   };
 }

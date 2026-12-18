@@ -496,7 +496,8 @@ export function registerDesign(bb: BbPluginApi, db: Database.Database, services:
     execute() {
       const rows = store.list({ limit: 100 });
       if (!rows.length) return 'No designs yet. Use pages_create type "design" to make one.';
-      return `Designs:\n${rows.map((row) => `- ${displayName(row)} (id ${row.id}): ${store.screens(row.id).length} screen(s), updated ${new Date(row.updated_at).toISOString()}, link ${designHref(row.id)}`).join("\n")}`;
+      const counts = store.screenCounts();
+      return `Designs:\n${rows.map((row) => `- ${displayName(row)} (id ${row.id}): ${counts.get(row.id) ?? 0} screen(s), updated ${new Date(row.updated_at).toISOString()}, link ${designHref(row.id)}`).join("\n")}`;
     },
   });
 
@@ -877,10 +878,11 @@ export function registerDesign(bb: BbPluginApi, db: Database.Database, services:
     label: "Designs",
     search({ query }) {
       const q = query.trim().toLowerCase();
+      const counts = store.screenCounts();
       return store
         .list({ limit: 50 })
         .filter((row) => !q || displayName(row).toLowerCase().includes(q))
-        .map((row) => ({ id: row.id, title: displayName(row), subtitle: `${store.screens(row.id).length} screens` }));
+        .map((row) => ({ id: row.id, title: displayName(row), subtitle: `${counts.get(row.id) ?? 0} screens` }));
     },
     resolve: (itemId) => ({ context: mentionContext(itemId) }),
   }));
@@ -894,7 +896,8 @@ export function registerDesign(bb: BbPluginApi, db: Database.Database, services:
       case "list": {
         const rows = store.list();
         if (!rows.length) return { exitCode: 0, stdout: "No designs yet.\n" };
-        return { exitCode: 0, stdout: `${rows.map((row) => `${row.id}\t${displayName(row)}\t${store.screens(row.id).length} screens\t${new Date(row.updated_at).toISOString()}`).join("\n")}\n` };
+        const counts = store.screenCounts();
+        return { exitCode: 0, stdout: `${rows.map((row) => `${row.id}\t${displayName(row)}\t${counts.get(row.id) ?? 0} screens\t${new Date(row.updated_at).toISOString()}`).join("\n")}\n` };
       }
       case "show": {
         const [id] = rest;

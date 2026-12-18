@@ -44,6 +44,7 @@ import {
   parseScene,
   resolveThemeColor,
   sanitizeAppStateForStorage,
+  sceneFingerprint,
   serializeSceneWithTombstones,
   useIsDark,
 } from "./scene";
@@ -53,6 +54,15 @@ import { DraftOwnership, DrawingDraftSession, drawingDraftStore, type DrawingDra
 import { DRAWING_UPDATE_TYPE, REALTIME_CHANNEL, drawingHref } from "../shared";
 
 const SPIN = "animate-spin motion-reduce:animate-none";
+const SERIALIZE_DEBOUNCE_MS = 300;
+const EXCALIDRAW_UI_OPTIONS = {
+  canvasActions: {
+    toggleTheme: true,
+    export: false as const,
+    saveToActiveFile: false,
+    loadScene: false,
+  },
+};
 
 export function DrawingEditor({
   drawingId,
@@ -111,9 +121,13 @@ export function DrawingEditor({
   const touchedRef = useRef(false);
   const loadedRef = useRef(false);
   const saveQueueRef = useRef<DrawingSaveQueue | null>(null);
+  const noteOwnSaveRef = useRef<(rev: number) => void>(() => {});
+  const lastOwnSaveRevRef = useRef(0);
   if (!saveQueueRef.current) saveQueueRef.current = new DrawingSaveQueue(async (data) => {
     const result = await rpc.call("drawings.saveDrawing", { id: drawingId, data });
     baseRevision.current = Math.max(baseRevision.current, result.updatedAt);
+    lastOwnSaveRevRef.current = Math.max(lastOwnSaveRevRef.current, result.updatedAt);
+    noteOwnSaveRef.current(result.updatedAt);
     await draftSession.acknowledged(data, result.updatedAt);
     return result;
   });
@@ -123,6 +137,12 @@ export function DrawingEditor({
   // saves only real changes, so the editor doesn't keep rewriting the scene
   // (and hearing its own write back as a remote update).
   const savedSceneRef = useRef<string | null>(null);
+  // Cheap structural fingerprint of the last seen scene, to skip no-op frames
+  // without running JSON.stringify.
+  const lastFingerprintRef = useRef<string | null>(null);
+  const serializeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pendingSerializeRef = useRef(false);
+  const latestSceneArgsRef = useRef<{ elements: readonly unknown[]; appState: unknown; files: unknown } | null>(null);
   // Set while a remote scene is being applied, so the onChange it causes is
   // recorded as saved rather than written back.
   const applyingRemoteRef = useRef(false);
@@ -222,11 +242,15 @@ export function DrawingEditor({
       // causes isn't saved back (that would ping-pong between writers).
       const api = apiRef.current;
       if (api) {
+        const allElements = [...api.getSceneElementsIncludingDeleted()];
+        const appState = api.getAppState();
+        const files = api.getFiles();
         savedSceneRef.current = serializeSceneWithTombstones(
-          [...api.getSceneElementsIncludingDeleted()],
-          api.getAppState(),
-          api.getFiles(),
+          allElements,
+          appState,
+          files,
         );
+        lastFingerprintRef.current = sceneFingerprint(allElements, appState, files);
       }
       setSyncedAt(updatedAt);
     },
@@ -235,6 +259,7 @@ export function DrawingEditor({
     },
   );
   serverRevSetterRef.current = sync.setServerRev;
+  noteOwnSaveRef.current = sync.noteOwnSave;
 
   // Briefly show "Synced" after a remote update lands.
   useEffect(() => {
@@ -264,6 +289,41 @@ export function DrawingEditor({
     };
   }, [loading, inlineHeader]);
 
+  const cancelPendingSerialize = useCallback(() => {
+    if (serializeTimerRef.current !== null) {
+      clearTimeout(serializeTimerRef.current);
+      serializeTimerRef.current = null;
+    }
+    pendingSerializeRef.current = false;
+  }, []);
+
+  const flushPendingSerialize = useCallback(() => {
+    if (serializeTimerRef.current !== null) {
+      clearTimeout(serializeTimerRef.current);
+      serializeTimerRef.current = null;
+    }
+    if (!pendingSerializeRef.current) return;
+    pendingSerializeRef.current = false;
+    if (!loadedRef.current || applyingRemoteRef.current || recoveryBlocked.current) return;
+    try {
+      const api = apiRef.current;
+      const latest = latestSceneArgsRef.current;
+      if (!api && !latest) return;
+      const allElements = api
+        ? [...api.getSceneElementsIncludingDeleted()]
+        : [...latest!.elements];
+      const appState = api ? api.getAppState() : latest!.appState;
+      const files = api ? api.getFiles() : latest!.files;
+      const serialized = serializeSceneWithTombstones(allElements, appState, files);
+      if (serialized === savedSceneRef.current) return;
+      savedSceneRef.current = serialized;
+      draftSession.stage(serialized, baseRevision.current);
+      saveQueue.enqueue(serialized);
+    } catch (error) {
+      console.error("serialize failed", error);
+    }
+  }, [saveQueue, draftSession]);
+
   // Leaving the editor flushes the newest scene; bounded retries continue after
   // unmount. Warn before closing the browser while a scene remains unacknowledged.
   useEffect(() => {
@@ -272,6 +332,7 @@ export function DrawingEditor({
       setSaveError(error ? errorMessage(error) : null);
     });
     const beforeUnload = (event: BeforeUnloadEvent) => {
+      flushPendingSerialize();
       if (!saveQueue.hasPending) return;
       event.preventDefault();
       event.returnValue = "";
@@ -280,9 +341,10 @@ export function DrawingEditor({
     return () => {
       unsubscribe();
       window.removeEventListener("beforeunload", beforeUnload);
+      flushPendingSerialize();
       void saveQueue.flush();
     };
-  }, [saveQueue]);
+  }, [saveQueue, flushPendingSerialize]);
 
   const handleChange = useCallback(
     (elements: readonly unknown[], appState: unknown, files: unknown) => {
@@ -292,29 +354,34 @@ export function DrawingEditor({
         // through the server-side merge instead of silently resurrecting.
         const api = apiRef.current;
         const allElements = api
-          ? [...api.getSceneElementsIncludingDeleted()]
-          : [...elements];
-        const serialized = serializeSceneWithTombstones(
-          allElements,
-          appState,
-          files,
-        );
+          ? api.getSceneElementsIncludingDeleted()
+          : elements;
+        const fingerprint = sceneFingerprint(allElements, appState, files);
         // The first change after mount is Excalidraw normalizing the loaded
         // scene, and a remote scene being applied is already on the server;
         // record either as the saved scene without writing it back.
         if (savedSceneRef.current === null || applyingRemoteRef.current || recoveryBlocked.current) {
-          savedSceneRef.current = serialized;
+          if (savedSceneRef.current === null || fingerprint !== lastFingerprintRef.current) {
+            savedSceneRef.current = serializeSceneWithTombstones(
+              [...allElements],
+              appState,
+              files,
+            );
+            lastFingerprintRef.current = fingerprint;
+          }
           return;
         }
-        if (serialized === savedSceneRef.current) return;
-        savedSceneRef.current = serialized;
-        draftSession.stage(serialized, baseRevision.current);
-        saveQueue.enqueue(serialized);
+        if (fingerprint === lastFingerprintRef.current) return;
+        lastFingerprintRef.current = fingerprint;
+        latestSceneArgsRef.current = { elements, appState, files };
+        pendingSerializeRef.current = true;
+        if (serializeTimerRef.current !== null) clearTimeout(serializeTimerRef.current);
+        serializeTimerRef.current = setTimeout(flushPendingSerialize, SERIALIZE_DEBOUNCE_MS);
       } catch (error) {
         console.error("serialize failed", error);
       }
     },
-    [saveQueue, draftSession],
+    [flushPendingSerialize],
   );
 
   async function checkDrafts() {
@@ -351,7 +418,9 @@ export function DrawingEditor({
           projectId.current = drawing.projectId;
           setName(drawing.name);
           serverRevSetterRef.current(drawing.updatedAt);
+          cancelPendingSerialize();
           savedSceneRef.current = null;
+          lastFingerprintRef.current = null;
           apiRef.current = null;
           setInitialData(scene ? { ...scene, appState: sanitizeAppStateForStorage(scene.appState), scrollToContent: true } as unknown as ExcalidrawInitialDataState : null);
           setCanvasGeneration(value => value + 1);
@@ -416,10 +485,12 @@ export function DrawingEditor({
   const deleting = useRef(false);
   // Deleted elsewhere (Studio, the CLI, another window) while open.
   useRealtime(REALTIME_CHANNEL, (payload) => {
-    const event = payload as { type?: string; drawingId?: string } | null;
+    const event = payload as { type?: string; drawingId?: string; updatedAt?: number } | null;
     if (event?.type !== DRAWING_UPDATE_TYPE || event.drawingId !== drawingId || deleting.current) return;
+    if (typeof event.updatedAt === "number" && event.updatedAt === lastOwnSaveRevRef.current) return;
     void rpc.call("drawings.getDrawingUpdatedAt", { id: drawingId }).then(({ updatedAt }) => {
       if (updatedAt !== 0 || deleting.current) return;
+      cancelPendingSerialize();
       saveQueue.cancel();
       toast.info("This whiteboard was deleted.");
       onBack(true);
@@ -458,6 +529,7 @@ export function DrawingEditor({
     deleting.current = true;
     try {
       await rpc.call("drawings.deleteDrawing", { id: drawingId });
+      cancelPendingSerialize();
       saveQueue.cancel();
       await draftSession.discard().catch(error => toast.error(`Whiteboard deleted, but its local recovery draft could not be removed: ${errorMessage(error)}`));
       toast.success("Whiteboard deleted");
@@ -582,14 +654,7 @@ export function DrawingEditor({
             }}
             onLinkOpen={(element, event) => { openWhiteboardLink(element, event, threadId, openLink); }}
             theme={isDark ? "dark" : "light"}
-            UIOptions={{
-              canvasActions: {
-                toggleTheme: true,
-                export: false,
-                saveToActiveFile: false,
-                loadScene: false,
-              },
-            }}
+            UIOptions={EXCALIDRAW_UI_OPTIONS}
           />
         )}
       </div>

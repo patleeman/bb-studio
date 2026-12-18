@@ -78,6 +78,12 @@ export class DrawingStore {
     return (this.db.prepare("SELECT * FROM drawings WHERE id = ?").get(id) as DrawingRow | undefined) ?? null;
   }
 
+  /** Lightweight revision lookup without loading the multi-MB `data` JSON blob. */
+  getUpdatedAt(id: string): number | null {
+    const row = this.db.prepare("SELECT updated_at FROM drawings WHERE id = ?").get(id) as { updated_at: number } | undefined;
+    return row ? row.updated_at : null;
+  }
+
   list(options: { includeArchived?: boolean; limit?: number } = {}): DrawingRow[] {
     return this.db
       .prepare(
@@ -145,7 +151,7 @@ export class DrawingStore {
    * same millisecond must still get distinct revisions.
    */
   private nextRevision(id: string): number {
-    const current = this.get(id)?.updated_at ?? 0;
+    const current = this.getUpdatedAt(id) ?? 0;
     return Math.max(this.now(), current + 1);
   }
 }

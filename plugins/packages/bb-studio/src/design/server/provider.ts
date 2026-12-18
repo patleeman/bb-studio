@@ -40,10 +40,37 @@ export function designText(store: DesignStore, id: string): string {
   return store.screens(id).map((screen) => [`${screen.id} ${screen.caption}`.trim(), screenText(screen.html)].filter(Boolean).join("\n")).join("\n\n");
 }
 
-export function toStudioItem(store: DesignStore, row: DesignRow): StudioItem {
+type DesignSummary = { screenCount: number; preview: string | null; text: string };
+type SummaryCache = Map<string, { updatedAt: number; summary: DesignSummary }>;
+const SUMMARY_CACHE_ENTRIES = 10_000;
+
+/** Screen count, preview, and searchable text, cached per revision: screens can be large HTML blobs. */
+function summarize(store: DesignStore, row: DesignRow, summaries: SummaryCache): DesignSummary {
+  const cached = summaries.get(row.id);
+  if (cached?.updatedAt === row.updated_at) {
+    summaries.delete(row.id);
+    summaries.set(row.id, cached);
+    return cached.summary;
+  }
   const screens = store.screens(row.id);
+  const screenTexts = screens.map((screen) => screenText(screen.html));
   const latest = screens[0];
-  const text = latest ? [latest.caption, screenText(latest.html)].filter(Boolean).join(" · ") : "";
+  const latestPreview = latest ? [latest.caption, screenTexts[0]].filter(Boolean).join(" · ") : "";
+  const preview = latestPreview
+    ? (latestPreview.length > PREVIEW_CHARS ? `${latestPreview.slice(0, PREVIEW_CHARS - 1).trimEnd()}…` : latestPreview)
+    : null;
+  const text = screens
+    .map((screen, index) => [`${screen.id} ${screen.caption}`.trim(), screenTexts[index]].filter(Boolean).join("\n"))
+    .join("\n\n");
+  const summary: DesignSummary = { screenCount: screens.length, preview, text };
+  summaries.delete(row.id);
+  summaries.set(row.id, { updatedAt: row.updated_at, summary });
+  if (summaries.size > SUMMARY_CACHE_ENTRIES) summaries.delete(summaries.keys().next().value!);
+  return summary;
+}
+
+function makeStudioItem(store: DesignStore, row: DesignRow, summaries: SummaryCache): StudioItem {
+  const { screenCount, preview } = summarize(store, row, summaries);
   return {
     id: row.id,
     kind: DESIGN_KIND.id,
@@ -54,8 +81,8 @@ export function toStudioItem(store: DesignStore, row: DesignRow): StudioItem {
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     updatedBy: row.updated_by === "user" || row.updated_by === "agent" ? row.updated_by : null,
-    preview: text ? (text.length > PREVIEW_CHARS ? `${text.slice(0, PREVIEW_CHARS - 1).trimEnd()}…` : text) : null,
-    facts: [{ id: "screens", value: screens.length.toLocaleString("en-US"), sort: screens.length }],
+    preview,
+    facts: [{ id: "screens", value: screenCount.toLocaleString("en-US"), sort: screenCount }],
     badge: null,
     thumbnailUrl: null,
     href: designHref(row.id),
@@ -64,28 +91,33 @@ export function toStudioItem(store: DesignStore, row: DesignRow): StudioItem {
   };
 }
 
+export function toStudioItem(store: DesignStore, row: DesignRow): StudioItem {
+  return makeStudioItem(store, row, new Map());
+}
+
 /** Studio lists at most this many; past it, Studio keeps tags of items it didn't see. */
 const LIST_LIMIT = 10_000;
 
 export function designProvider(deps: { store: DesignStore; changed(id: string): void }): StudioProviderHandlers {
   const { store } = deps;
+  const summaries: SummaryCache = new Map();
   const mustGet = (id: string) => requireItem((key) => store.get(key), id, "Design not found.");
-  const item = (id: string) => toStudioItem(store, mustGet(id));
+  const item = (id: string) => makeStudioItem(store, mustGet(id), summaries);
 
   return {
     // No panel of its own: the kind's collection is Studio's library filtered to it.
     studio_describe: () => ({ pluginId: PLUGIN_ID, version: 2, panel: null, kinds: [DESIGN_KIND] }),
-    studio_get: ({ ids }) => ({ items: ids.flatMap((id) => { const row = store.get(id); return row ? [toStudioItem(store, row)] : []; }) }),
-    studio_read: ({ id }) => ({ content: store.get(id) ? designText(store, id) : null }),
+    studio_get: ({ ids }) => ({ items: ids.flatMap((id) => { const row = store.get(id); return row ? [makeStudioItem(store, row, summaries)] : []; }) }),
+    studio_read: ({ id }) => { const row = store.get(id); return { content: row ? summarize(store, row, summaries).text : null }; },
     studio_list: () => {
       const rows = store.list({ includeArchived: true, limit: LIST_LIMIT });
-      return { items: rows.map((row) => toStudioItem(store, row)), truncated: rows.length === LIST_LIMIT };
+      return { items: rows.map((row) => makeStudioItem(store, row, summaries)), truncated: rows.length === LIST_LIMIT };
     },
     studio_create: ({ kind, projectId }) => {
       if (kind !== DESIGN_KIND.id) throw new Error(`Unknown kind "${kind}".`);
       const row = store.create({ name: "", projectId, by: "app" });
       deps.changed(row.id);
-      return { item: toStudioItem(store, row) };
+      return { item: makeStudioItem(store, row, summaries) };
     },
     studio_rename: ({ id, title }) =>
       eachId([id], () => {
@@ -124,12 +156,13 @@ export function designProvider(deps: { store: DesignStore; changed(id: string): 
       delete: (id: string) => {
         mustGet(id);
         store.delete(id);
+        summaries.delete(id);
         deps.changed(id);
       },
     }),
     studio_search: storeSearch({
       find: (query) => store.list({ limit: LIST_LIMIT })
-        .map((row) => ({ id: row.id, text: `${displayName(row)}\n${designText(store, row.id)}` }))
+        .map((row) => ({ id: row.id, text: `${displayName(row)}\n${summarize(store, row, summaries).text}` }))
         .filter((row) => row.text.toLowerCase().includes(query.toLowerCase()))
         .slice(0, 200),
       text: (row) => row.text,

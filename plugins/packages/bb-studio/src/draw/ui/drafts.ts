@@ -26,7 +26,7 @@ export function drawingDraftStore(): DraftStore {
   const transaction = async <T>(mode: IDBTransactionMode, run: (store: IDBObjectStore, result: (value: T) => void) => void): Promise<T> => {
     const db = await open();
     return new Promise<T>((resolve, reject) => {
-      const tx = db.transaction("drafts", mode, { durability: "strict" });
+      const tx = db.transaction("drafts", mode, { durability: "relaxed" });
       let value: T;
       tx.oncomplete = () => resolve(value);
       tx.onerror = tx.onabort = () => reject(tx.error ?? new Error("Local drawing storage transaction failed."));

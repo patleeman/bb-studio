@@ -24,26 +24,57 @@ export function parseScene(data: string): StoredScene | null {
  * multi-writer merges. The server filters tombstones for rendering and
  * reading, so the stored format stays Excalidraw-compatible.
  */
-import { sanitizeAppStateForStorage } from "../shared";
+import { EXPORT_APP_STATE_KEYS, sanitizeAppStateForStorage } from "../shared";
 export { sanitizeAppStateForStorage };
+
+/**
+ * Cheap structural fingerprint of the persisted parts of a scene. Used in
+ * Excalidraw's high-frequency `onChange` callback to skip no-op frames
+ * (pointer moves, selection, scroll) without running `JSON.stringify`.
+ */
+export function sceneFingerprint(
+  elements: readonly unknown[],
+  appState: unknown,
+  files: unknown,
+): string {
+  let elHash = 0;
+  for (let i = 0; i < elements.length; i++) {
+    const el = elements[i] as { version?: number; versionNonce?: number; isDeleted?: boolean } | null;
+    if (!el) continue;
+    const v = (el.version ?? 0) ^ (el.versionNonce ?? 0) ^ (el.isDeleted ? 0x55555555 : 0);
+    elHash = (Math.imul(elHash, 31) + v) | 0;
+  }
+  let fileCount = 0;
+  let fileHash = 0;
+  if (files && typeof files === "object") {
+    for (const key in files as Record<string, unknown>) {
+      fileCount++;
+      fileHash = (Math.imul(fileHash, 31) + key.length + (key.charCodeAt(0) || 0)) | 0;
+    }
+  }
+  const src = appState && typeof appState === "object" ? (appState as Record<string, unknown>) : null;
+  let statePart = "";
+  if (src) {
+    for (let i = 0; i < EXPORT_APP_STATE_KEYS.length; i++) {
+      statePart += `|${String(src[EXPORT_APP_STATE_KEYS[i]!] ?? "")}`;
+    }
+  }
+  return `${elements.length}:${elHash}:${fileCount}:${fileHash}${statePart}`;
+}
 
 export function serializeSceneWithTombstones(
   elements: unknown[],
   appState: unknown,
   files: unknown,
 ): string {
-  return JSON.stringify(
-    {
-      type: "excalidraw",
-      version: 2,
-      source: "bb-plugin-excalidraw",
-      elements,
-      appState: sanitizeAppStateForStorage(appState),
-      files: files ?? {},
-    },
-    null,
-    2,
-  );
+  return JSON.stringify({
+    type: "excalidraw",
+    version: 2,
+    source: "bb-plugin-excalidraw",
+    elements,
+    appState: sanitizeAppStateForStorage(appState),
+    files: files ?? {},
+  });
 }
 
 export function blobToBase64(blob: Blob): Promise<string> {

@@ -261,6 +261,12 @@ export class DesignStore {
     return this.db.prepare("SELECT * FROM design_screens WHERE design_id = ? ORDER BY round DESC, id ASC").all(designId) as ScreenRow[];
   }
 
+  /** Number of screens per design, without loading HTML blobs. */
+  screenCounts(): Map<string, number> {
+    const rows = this.db.prepare("SELECT design_id, COUNT(*) AS count FROM design_screens GROUP BY design_id").all() as Array<{ design_id: string; count: number }>;
+    return new Map(rows.map((row) => [row.design_id, row.count]));
+  }
+
   screen(designId: string, screenId: string): ScreenRow | null {
     return (this.db.prepare("SELECT * FROM design_screens WHERE design_id = ? AND id = ?").get(designId, screenId) as ScreenRow | undefined) ?? null;
   }
@@ -482,6 +488,14 @@ export class DesignStore {
       round.screens.push(toScreenView(screen, versions.get(screen.id) ?? 1));
       rounds.set(screen.round, round);
     }
+    const allComments = this.comments(id, { includeResolved: true });
+    const comments: CommentView[] = [];
+    const resolvedComments: Array<CommentView & { resolvedAt: number }> = [];
+    for (const comment of allComments) {
+      const view = toCommentView(comment, replies.get(comment.id));
+      if (comment.resolved_at === null) comments.push(view);
+      else resolvedComments.push({ ...view, resolvedAt: comment.resolved_at });
+    }
     return {
       id: row.id,
       name: row.name,
@@ -490,11 +504,8 @@ export class DesignStore {
       updatedAt: row.updated_at,
       nextPin: this.nextPin(id),
       rounds: [...rounds.values()].sort((a, b) => b.round - a.round),
-      comments: this.comments(id).map((comment) => toCommentView(comment, replies.get(comment.id))),
-      resolvedComments: this.comments(id, { includeResolved: true }).filter((comment) => comment.resolved_at !== null).map((comment) => ({
-        ...toCommentView(comment, replies.get(comment.id)),
-        resolvedAt: comment.resolved_at!,
-      })),
+      comments,
+      resolvedComments,
       review: null,
     };
   }

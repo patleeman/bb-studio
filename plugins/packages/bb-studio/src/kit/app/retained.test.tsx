@@ -2,7 +2,7 @@
 import React, { act, useEffect, useState } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { RetainedPanels, retainPanel, useRetainedReturns } from "./retained";
+import { RetainedPanels, retainPanel, useRetainedActive, useRetainedReturns } from "./retained";
 
 vi.mock("@get-bb/plugin-sdk/app", () => ({ experimental_usePluginId: () => "pages" }));
 let roots: Root[];
@@ -104,6 +104,33 @@ it("counts the view's returns from parking, not its first showing or a pane spli
   await act(() => main.root.render(<p>A thread</p>));
   await act(() => main.root.render(<Main subPath="one" />));
   expect(returns()).toBe("2");
+});
+it("reports active state via useRetainedActive when parked and reactivated", async () => {
+  const states: boolean[] = [];
+  function Page() {
+    const active = useRetainedActive();
+    states.push(active);
+    return <output data-active="">{String(active)}</output>;
+  }
+  // Outside RetainedPanels, defaults to true.
+  const standalone = mount(<Page />);
+  expect(standalone.host.querySelector("[data-active]")?.textContent).toBe("true");
+  act(() => standalone.root.unmount());
+
+  states.length = 0;
+  const Main = retainPanel("pages", Page);
+  mount(<RetainedPanels path="pages" render={() => <Page />} />);
+  const main = mount(<Main subPath="one" />);
+  expect(main.host.querySelector("[data-active]")?.textContent).toBe("true");
+  expect(states.at(-1)).toBe(true);
+
+  await act(() => main.root.render(<p>A thread</p>));
+  expect(document.querySelector("[data-studio-retained-parking] [data-active]")?.textContent).toBe("false");
+  expect(states.at(-1)).toBe(false);
+
+  await act(() => main.root.render(<Main subPath="one" />));
+  expect(main.host.querySelector("[data-active]")?.textContent).toBe("true");
+  expect(states.at(-1)).toBe(true);
 });
 it("keeps only the most recent left views and disposes older ones", async () => {
   const disposed: string[] = [];

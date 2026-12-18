@@ -236,7 +236,7 @@ export function registerDraw(bb: BbPluginApi, db: Database.Database, services: P
     },
     /** Cheap per-drawing revision check for the editor's polling fallback. */
     "drawings.getDrawingUpdatedAt"({ id }) {
-      return { updatedAt: store.get(id)?.updated_at ?? 0 };
+      return { updatedAt: store.getUpdatedAt(id) ?? 0 };
     },
     "drawings.saveDrawing": saveDrawing,
     "drawings.recoverDrawingCopy"({ sourceDrawingId, draftId, draftToken, name, data, projectId }) {
@@ -529,7 +529,7 @@ export function registerDraw(bb: BbPluginApi, db: Database.Database, services: P
     store,
     getDrawing,
     saveDrawing,
-    provider: drawingProvider({ store, changed: (id) => changed(id, store.get(id)?.updated_at ?? Date.now(), "studio") }),
+    provider: drawingProvider({ store, changed: (id) => changed(id, store.getUpdatedAt(id) ?? Date.now(), "studio") }),
     backup: createDrawBackup({ db, store, changed: (id, updatedAt) => changed(id, updatedAt, "studio") }),
     connectPages: (connected) => { pages = connected; },
     cli,

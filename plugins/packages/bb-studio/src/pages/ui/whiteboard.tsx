@@ -2,8 +2,9 @@
 // sketches. Strokes are saved as Excalidraw elements, so "Open full size"
 // shows them in the full editor. The bottom handle sets its height in this
 // page, saved on the page's embed block.
-import { useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
+import { memo, useCallback, useEffect, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import { errorMessage } from "../../kit/format";
+import { useRetainedActive } from "../../kit/app/retained";
 import { Icon } from "../../kit/ui/index";
 import { cn } from "../../kit/ui/index";
 import { WHITEBOARD_COLORS, type WhiteboardStroke, type WhiteboardView } from "../whiteboard";
@@ -25,6 +26,15 @@ export function editWhiteboardWhenShown(id: string) {
   startInEditMode.add(id);
 }
 
+const WhiteboardMarkup = memo(function WhiteboardMarkup({ markup }: { markup: string }) {
+  return <g dangerouslySetInnerHTML={{ __html: markup }} />;
+});
+
+function formatPoints(points: [number, number][]): string {
+  const list = points.length === 1 ? [points[0]!, [points[0]![0] + 0.01, points[0]![1]] as [number, number]] : points;
+  return list.map(([x, y]) => `${x},${y}`).join(" ");
+}
+
 export function Whiteboard({ id, onOpen, height: saved, onResize }: {
   id: string;
   onOpen(): void;
@@ -34,6 +44,7 @@ export function Whiteboard({ id, onOpen, height: saved, onResize }: {
   onResize?: (height: number) => void;
 }) {
   const ui = usePagesUi();
+  const active = useRetainedActive();
   const [dragHeight, setDragHeight] = useState<number | null>(null);
   const height = dragHeight ?? (saved ? clampHeight(saved) : WHITEBOARD_HEIGHT.default);
   const [boxWidth, setBoxWidth] = useState(800);
@@ -44,7 +55,10 @@ export function Whiteboard({ id, onOpen, height: saved, onResize }: {
   const [error, setError] = useState<string | null>(null);
   // While editing, the frame stays put so strokes land where they're drawn.
   const [frame, setFrame] = useState<[number, number, number, number] | null>(null);
-  const [drawing, setDrawing] = useState<[number, number][] | null>(null);
+  const [isDrawing, setIsDrawing] = useState(false);
+  const activeStroke = useRef<[number, number][] | null>(null);
+  const activePoints = useRef("");
+  const activePolyline = useRef<SVGPolylineElement | null>(null);
   const [pending, setPending] = useState<WhiteboardStroke[]>([]);
   const [erased, setErased] = useState<Set<string>>(new Set());
   const queue = useRef<{ add: WhiteboardStroke[]; erase: string[] }>({ add: [], erase: [] });
@@ -68,7 +82,9 @@ export function Whiteboard({ id, onOpen, height: saved, onResize }: {
     if (!saving.current && !failedBatch.current && !queue.current.add.length && !queue.current.erase.length) load();
   });
   // Picks up edits made full size or by agents if a realtime signal was missed, unless a stroke is on its way.
+  // Paused while the panel is parked in RetainedPanels' hidden container.
   useEffect(() => {
+    if (!active) return;
     const poll = setInterval(() => {
       if (document.visibilityState === "visible" && !saving.current && !failedBatch.current && !queue.current.add.length && !queue.current.erase.length) load();
     }, POLL_MS);
@@ -83,7 +99,7 @@ export function Whiteboard({ id, onOpen, height: saved, onResize }: {
       window.removeEventListener("focus", refresh);
       document.removeEventListener("visibilitychange", refresh);
     };
-  }, [load]);
+  }, [active, load]);
   // The frame follows the box's shape, so a taller whiteboard gives more room to draw.
   useEffect(() => {
     const element = svg.current;
@@ -171,22 +187,34 @@ export function Whiteboard({ id, onOpen, height: saved, onResize }: {
     event.currentTarget.setPointerCapture(event.pointerId);
     if (tool === "eraser") return eraseAt(event);
     const p = point(event);
-    if (p) setDrawing([p]);
+    if (p) {
+      activeStroke.current = [p];
+      activePoints.current = `${p[0]},${p[1]}`;
+      setIsDrawing(true);
+    }
   };
   const onPointerMove = (event: ReactPointerEvent<SVGSVGElement>) => {
     if (!editing || !(event.buttons & 1)) return;
     event.stopPropagation();
     if (tool === "eraser") return eraseAt(event);
+    if (!activeStroke.current) return;
     const p = point(event);
-    if (p) setDrawing((current) => (current ? [...current, p] : current));
+    if (p) {
+      activeStroke.current.push(p);
+      activePoints.current += ` ${p[0]},${p[1]}`;
+      activePolyline.current?.setAttribute("points", activePoints.current);
+    }
   };
   const onPointerUp = () => {
-    if (!drawing) return;
+    const points = activeStroke.current;
+    if (!points) return;
+    activeStroke.current = null;
+    activePoints.current = "";
+    setIsDrawing(false);
     const stroke: WhiteboardStroke = {
       id: `pg_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`,
-      points: drawing.slice(0, 5000), color: color as WhiteboardStroke["color"], width: 2,
+      points: points.slice(0, 5000), color: color as WhiteboardStroke["color"], width: 2,
     };
-    setDrawing(null);
     setPending((current) => [...current, stroke]);
     queue.current.add.push(stroke);
     schedule();
@@ -256,11 +284,11 @@ export function Whiteboard({ id, onOpen, height: saved, onResize }: {
         onDoubleClick={editing ? undefined : startEditing}
       >
         {hidden ? <style>{`${hidden}{display:none}`}</style> : null}
-        <g dangerouslySetInnerHTML={{ __html: view?.markup ?? "" }} />
-        {[...pending, ...(drawing ? [{ points: drawing, color, width: 2 }] : [])].map((stroke, index) => (
+        <WhiteboardMarkup markup={view?.markup ?? ""} />
+        {pending.map((stroke) => (
           <polyline
-            key={index}
-            points={(stroke.points.length === 1 ? [...stroke.points, [stroke.points[0]![0] + 0.01, stroke.points[0]![1]]] : stroke.points).map(([x, y]) => `${x},${y}`).join(" ")}
+            key={stroke.id}
+            points={formatPoints(stroke.points)}
             fill="none"
             stroke={stroke.color}
             strokeWidth={stroke.width}
@@ -268,7 +296,18 @@ export function Whiteboard({ id, onOpen, height: saved, onResize }: {
             strokeLinejoin="round"
           />
         ))}
-        {!view?.markup && !pending.length && !drawing ? (
+        {isDrawing && activeStroke.current ? (
+          <polyline
+            ref={activePolyline}
+            points={formatPoints(activeStroke.current)}
+            fill="none"
+            stroke={color}
+            strokeWidth={2}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        ) : null}
+        {!view?.markup && !pending.length && !isDrawing ? (
           <text x={viewBox[0] + viewBox[2] / 2} y={viewBox[1] + viewBox[3] / 2} textAnchor="middle" fontSize="16" fill="#999">
             {editing ? "Draw here" : view === undefined ? "Loading…" : "Empty whiteboard"}
           </text>

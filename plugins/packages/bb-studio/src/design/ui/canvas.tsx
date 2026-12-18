@@ -6,7 +6,7 @@
 //
 // It opens at 100% on the first section, or where the user last left this
 // design (`viewKey`), remembered in this browser (canvas-view.ts).
-import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type Ref } from "react";
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from "react";
 import { ICON_BUTTON, Icon, cn } from "../../kit/app/index";
 import { isTypingTarget, keyInScope } from "../../ui/typing-target";
 import { MAX_SCALE, MIN_SCALE, clampScale as clamp, firstSectionView, fitView, openingView, readSavedView, storeSavedView, type SavedView, type Size, type View, type ViewMode } from "./canvas-view";
@@ -18,7 +18,7 @@ const WHEEL_ZOOM_CAP = 25;
 const SAVE_DELAY_MS = 300;
 
 /** A small floating bar of canvas controls. */
-const PILL_BAR = "pointer-events-auto flex items-center gap-0.5 rounded-lg border border-border bg-background/90 p-0.5 shadow-sm backdrop-blur";
+const PILL_BAR = "pointer-events-auto flex items-center gap-0.5 rounded-lg border border-border bg-background p-0.5 shadow-sm";
 
 /** Moves the canvas from outside it: for gestures that start inside a screen. */
 export type CanvasApi = {
@@ -45,6 +45,9 @@ export function Canvas({ children, leftTools, rightTools, fitKey, viewKey, api }
   const viewport = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
   const [view, setView] = useState<View>({ x: 0, y: 0, scale: 1 });
+  const viewRef = useRef<View>({ x: 0, y: 0, scale: 1 });
+  const rafRef = useRef<number | null>(null);
+  const appliedScaleRef = useRef<number | null>(null);
   const [dragging, setDragging] = useState(false);
   /** Space held: the whole canvas, screens included, drags. */
   const [space, setSpace] = useState(false);
@@ -55,6 +58,54 @@ export function Canvas({ children, leftTools, rightTools, fitKey, viewKey, api }
   /** The `viewKey` the view was opened for: its remembered view has been applied. */
   const opened = useRef<string | null>(null);
   const drag = useRef<{ pointerId: number; x: number; y: number } | null>(null);
+
+  /** Applies transform directly and only writes `--pin-scale` when `scale` actually changes. */
+  const applyDomView = useCallback((next: View) => {
+    const el = content.current;
+    if (!el) return;
+    el.style.transform = `translate(${next.x}px, ${next.y}px) scale(${next.scale})`;
+    if (next.scale !== appliedScaleRef.current) {
+      appliedScaleRef.current = next.scale;
+      el.style.setProperty("--pin-scale", String(1 / next.scale));
+    }
+  }, []);
+
+  /** Synchronous view update for discrete actions (mount, fit, zoom buttons). */
+  const commitViewNow = useCallback((next: View) => {
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+    viewRef.current = next;
+    applyDomView(next);
+    setView(next);
+  }, [applyDomView]);
+
+  /** rAF-batched view update for continuous pan/zoom gestures. */
+  const scheduleView = useCallback((next: View) => {
+    viewRef.current = next;
+    if (rafRef.current !== null) return;
+    rafRef.current = requestAnimationFrame(() => {
+      rafRef.current = null;
+      const latest = viewRef.current;
+      applyDomView(latest);
+      setView(latest);
+    });
+  }, [applyDomView]);
+
+  useLayoutEffect(() => {
+    const el = content.current;
+    if (!el || appliedScaleRef.current === view.scale) return;
+    appliedScaleRef.current = view.scale;
+    el.style.setProperty("--pin-scale", String(1 / view.scale));
+  }, [view.scale]);
+
+  useEffect(() => () => {
+    if (rafRef.current !== null) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = null;
+    }
+  }, []);
 
   /** The viewport's and the content's sizes, or null before they are laid out. */
   const measure = useCallback((): { box: Size; inner: Size } | null => {
@@ -68,8 +119,8 @@ export function Canvas({ children, leftTools, rightTools, fitKey, viewKey, api }
   const place = useCallback(() => {
     const sizes = measure();
     if (!sizes || mode.current === "user") return;
-    setView(mode.current === "fit" ? fitView(sizes.box, sizes.inner) : firstSectionView(sizes.box, sizes.inner));
-  }, [measure]);
+    commitViewNow(mode.current === "fit" ? fitView(sizes.box, sizes.inner) : firstSectionView(sizes.box, sizes.inner));
+  }, [measure, commitViewNow]);
 
   const fit = useCallback(() => {
     mode.current = "fit";
@@ -81,8 +132,8 @@ export function Canvas({ children, leftTools, rightTools, fitKey, viewKey, api }
     const sizes = measure();
     if (!sizes) return;
     mode.current = "user";
-    setView(firstSectionView(sizes.box, sizes.inner));
-  }, [measure]);
+    commitViewNow(firstSectionView(sizes.box, sizes.inner));
+  }, [measure, commitViewNow]);
 
   /**
    * Opens where this design was left (or at 100% on its first section), then
@@ -96,8 +147,8 @@ export function Canvas({ children, leftTools, rightTools, fitKey, viewKey, api }
     const opening = openingView(viewKey ? readSavedView(viewKey) : undefined, fitKey, sizes.box, sizes.inner);
     opened.current = key;
     mode.current = opening.mode;
-    setView(opening.view);
-  }, [measure, place, fitKey, viewKey]);
+    commitViewNow(opening.view);
+  }, [measure, place, fitKey, viewKey, commitViewNow]);
   useLayoutEffect(() => arrange(), [arrange]);
   useEffect(() => {
     const element = viewport.current;
@@ -124,14 +175,15 @@ export function Canvas({ children, leftTools, rightTools, fitKey, viewKey, api }
   useEffect(() => flush, [flush]);
 
   /** Zooms by `factor`, keeping the canvas point under (px, py) in place. */
-  const zoomAt = useCallback((factor: number, px: number, py: number) => {
+  const zoomAt = useCallback((factor: number, px: number, py: number, immediate = false) => {
     mode.current = "user";
-    setView((current) => {
-      const scale = clamp(current.scale * factor);
-      const ratio = scale / current.scale;
-      return { scale, x: px - (px - current.x) * ratio, y: py - (py - current.y) * ratio };
-    });
-  }, []);
+    const current = viewRef.current;
+    const scale = clamp(current.scale * factor);
+    const ratio = scale / current.scale;
+    const next = { scale, x: px - (px - current.x) * ratio, y: py - (py - current.y) * ratio };
+    if (immediate) commitViewNow(next);
+    else scheduleView(next);
+  }, [commitViewNow, scheduleView]);
 
   /** Pinch and ⌘/Ctrl-scroll zoom around the pointer; plain scroll pans. */
   const wheel = useCallback((gesture: { deltaX: number; deltaY: number; zoom: boolean; clientX: number; clientY: number }) => {
@@ -144,8 +196,9 @@ export function Canvas({ children, leftTools, rightTools, fitKey, viewKey, api }
       return;
     }
     mode.current = "user";
-    setView((current) => ({ ...current, x: current.x - gesture.deltaX, y: current.y - gesture.deltaY }));
-  }, [zoomAt]);
+    const current = viewRef.current;
+    scheduleView({ ...current, x: current.x - gesture.deltaX, y: current.y - gesture.deltaY });
+  }, [zoomAt, scheduleView]);
 
   useImperativeHandle(api, () => ({ wheel, setSpace }), [wheel]);
 
@@ -184,7 +237,7 @@ export function Canvas({ children, leftTools, rightTools, fitKey, viewKey, api }
 
   function zoomCentered(factor: number) {
     const box = viewport.current?.getBoundingClientRect();
-    if (box) zoomAt(factor, box.width / 2, box.height / 2);
+    if (box) zoomAt(factor, box.width / 2, box.height / 2, true);
   }
 
   return (
@@ -208,7 +261,8 @@ export function Canvas({ children, leftTools, rightTools, fitKey, viewKey, api }
         const dy = event.clientY - start.y;
         drag.current = { ...start, x: event.clientX, y: event.clientY };
         mode.current = "user";
-        setView((current) => ({ ...current, x: current.x + dx, y: current.y + dy }));
+        const current = viewRef.current;
+        scheduleView({ ...current, x: current.x + dx, y: current.y + dy });
       }}
       onPointerUp={(event) => {
         if (drag.current?.pointerId !== event.pointerId) return;
@@ -223,8 +277,8 @@ export function Canvas({ children, leftTools, rightTools, fitKey, viewKey, api }
       <div
         ref={content}
         className="absolute left-0 top-0 w-max origin-top-left will-change-transform"
-        // --pin-scale undoes the zoom for comment pins and boxes, so they stay readable at any zoom.
-        style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})`, "--pin-scale": String(1 / view.scale) } as CSSProperties}
+        // --pin-scale undoes the zoom for comment pins and boxes; updated only when scale changes.
+        style={{ transform: `translate(${view.x}px, ${view.y}px) scale(${view.scale})` }}
       >
         {children}
       </div>

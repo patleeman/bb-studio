@@ -4,6 +4,7 @@ import { CommentsExtension, DefaultThreadStoreAuth } from "@blocknote/core/comme
 import { withCollaboration, YjsThreadStore } from "@blocknote/core/yjs";
 import {
   BlockNoteViewEditor,
+  DesktopFormattingToolbarController,
   FormattingToolbar,
   FormattingToolbarController,
   getDefaultReactSlashMenuItems,
@@ -519,6 +520,10 @@ export function PageEditor({
 
   const onCommentsOpen = useCallback((open: boolean) => onSidePanel(open ? "comments" : null), [onSidePanel]);
   const comments = usePageComments({ editor, threadStore, connection, open: sidePanel === "comments", onOpenChange: onCommentsOpen, pageTitle: page.title });
+  // FormattingToolbarController mounts BlockNote's useVirtualKeyboard hook even
+  // on desktop, causing forced layout and --bn-vv-* style invalidation on <html>.
+  // Use DesktopFormattingToolbarController unless on a coarse-pointer device.
+  const [desktopToolbar] = useState(() => typeof window === "undefined" || !window.matchMedia?.("(pointer: coarse)").matches);
 
   return (
     <StartCommentProvider start={comments.startDraft}>
@@ -548,7 +553,11 @@ export function PageEditor({
       <PageSideMenu pageId={page.id} />
       <SuggestionMenuController triggerCharacter="/" getItems={slashMenuItems} />
       <SuggestionMenuController triggerCharacter="@" getItems={mentionItems} />
-      <FormattingToolbarController formattingToolbar={PageFormattingToolbar} />
+      {desktopToolbar ? (
+        <DesktopFormattingToolbarController formattingToolbar={PageFormattingToolbar} />
+      ) : (
+        <FormattingToolbarController formattingToolbar={PageFormattingToolbar} />
+      )}
     </BlockNoteView>
     </StartCommentProvider>
   );

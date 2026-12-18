@@ -147,18 +147,30 @@ export function useComments(design: DesignView, board: RefObject<HTMLDivElement 
   locateRef.current = locate;
   /** The key each frame was last registered under. */
   const keys = useRef(new WeakMap<HTMLIFrameElement, string>());
-  const register = useCallback((key: string) => (frame: HTMLIFrameElement | null) => {
-    if (!frame) {
-      frames.current.delete(key);
-      return;
+  /** Fast O(1) lookup from an iframe's contentWindow to its frame key. */
+  const windowKeys = useRef(new WeakMap<Window, string>());
+  /** Stable per-key ref callbacks so React doesn't detach/reattach iframe refs on every render. */
+  const registerCallbacks = useRef(new Map<string, (frame: HTMLIFrameElement | null) => void>());
+  const register = useCallback((key: string) => {
+    let cb = registerCallbacks.current.get(key);
+    if (!cb) {
+      cb = (frame: HTMLIFrameElement | null) => {
+        if (!frame) {
+          frames.current.delete(key);
+          return;
+        }
+        frames.current.set(key, frame);
+        if (frame.contentWindow) windowKeys.current.set(frame.contentWindow, key);
+        // The same frame under a new key (the player moved to another slide) won't say "ready" again: ask it now.
+        if (keys.current.get(frame) !== key) {
+          const known = keys.current.has(frame);
+          keys.current.set(frame, key);
+          if (known) locateRef.current(key);
+        }
+      };
+      registerCallbacks.current.set(key, cb);
     }
-    frames.current.set(key, frame);
-    // The same frame under a new key (the player moved to another slide) won't say "ready" again: ask it now.
-    if (keys.current.get(frame) !== key) {
-      const known = keys.current.has(frame);
-      keys.current.set(frame, key);
-      if (known) locateRef.current(key);
-    }
+    return cb;
   }, []);
 
   /** A frame's page box and its scale (frame pixels to page pixels). */
@@ -239,7 +251,18 @@ export function useComments(design: DesignView, board: RefObject<HTMLDivElement 
     const onMessage = (event: MessageEvent) => {
       const data = event.data as ({ bbDesign?: boolean } & ScreenMessage) | null;
       if (!data?.bbDesign) return;
-      const key = [...frames.current].find(([, frame]) => frame.contentWindow === event.source)?.[0];
+      const source = event.source as Window | null;
+      let key = source ? windowKeys.current.get(source) : undefined;
+      if (!key || frames.current.get(key)?.contentWindow !== source) {
+        key = undefined;
+        for (const [candidate, frame] of frames.current) {
+          if (frame.contentWindow === source) {
+            if (source) windowKeys.current.set(source, candidate);
+            key = candidate;
+            break;
+          }
+        }
+      }
       if (!key) return;
       const { screenId } = parseFrameKey(key);
       if (data.type === "ready") {

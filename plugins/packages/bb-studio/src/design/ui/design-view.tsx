@@ -3,7 +3,7 @@
 // thread's workbench, beside the conversation. Rounds stack newest first;
 // each round's options sit in a row, each a sandboxed frame of its screen at
 // the size it was designed for.
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { memo, useEffect, useRef, useState, type ReactNode } from "react";
 import { toast } from "sonner";
 import { BarTitle, ICON_BUTTON, Icon, ItemHeader, cn } from "../../kit/app/index";
 import { frameSize, designHref, screenUrl, frameKey, type DesignView, type RoundView, type ScreenStep, type ScreenView, isDeck } from "../shared";
@@ -217,7 +217,7 @@ function SketchBar({ tool, marks, saving, onTool, onUndo, onClear, onDone, onClo
   onClose(): void;
 }) {
   return (
-    <div role="toolbar" aria-label="Sketch" data-sketch-bar="" className="absolute top-14 left-1/2 z-30 flex -translate-x-1/2 items-center gap-0.5 rounded-lg border border-border bg-background/95 p-1 shadow-xl backdrop-blur">
+    <div role="toolbar" aria-label="Sketch" data-sketch-bar="" className="absolute top-14 left-1/2 z-30 flex -translate-x-1/2 items-center gap-0.5 rounded-lg border border-border bg-background p-1 shadow-xl">
       {TOOLS.map((each) => (
         <button key={each.kind} type="button" aria-pressed={tool === each.kind} className={cn(MODE_BUTTON, tool === each.kind && MODE_ON)} onClick={() => onTool(each.kind)}>
           <Icon name={each.icon} className="size-3.5" /> {each.label}
@@ -316,7 +316,7 @@ function VersionButton({ screen, onHistory }: { screen: ScreenView; onHistory: H
   );
 }
 
-function Frame({ designId, screen, step, index = 0, reloads, onPlay, onHistory, layer }: {
+const Frame = memo(function Frame({ designId, screen, step, index = 0, reloads, onPlay, onHistory, layer }: {
   designId: string;
   screen: ScreenView;
   step: ScreenStep | null;
@@ -346,6 +346,7 @@ function Frame({ designId, screen, step, index = 0, reloads, onPlay, onHistory, 
           <iframe
             ref={layer.register(key)}
             key={reloads}
+            loading="lazy"
             title={`Screen ${screen.id}${step ? `, ${step.label}` : ""}`}
             src={url}
             sandbox="allow-scripts allow-forms allow-modals allow-popups"
@@ -357,4 +358,4 @@ function Frame({ designId, screen, step, index = 0, reloads, onPlay, onHistory, 
       </div>
     </figure>
   );
-}
+});

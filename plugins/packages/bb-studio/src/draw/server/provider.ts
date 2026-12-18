@@ -2,10 +2,11 @@
 // publishes over RPC, called in-process by Studio's hub (src/hub.ts).
 import { copyTitle, eachId, fillTemplate, fillTemplateJson, type StudioItem, type StudioKind } from "../../kit/contract";
 import { mustGet as requireItem, storeActions, storeSearch, type StudioProviderHandlers } from "../../kit/server/index";
-import { getNonDeletedElements, parseSceneData } from "../merge";
+import { getNonDeletedElements, parseSceneData, type SceneElement } from "../merge";
+import { DEFAULT_MAX_ELEMENTS } from "../scene-svg";
 import { DRAW_ICON, PLUGIN_ID, drawingHref, thumbnailUrl } from "../shared";
 import type { DrawingRow, DrawingStore } from "./store";
-import { sceneExport, sceneThumbnail } from "./thumbnail";
+import { sceneExport } from "./thumbnail";
 import { readFile, readdir } from "node:fs/promises";
 import { runtimeFile } from "../../kit/server/runtime-file";
 import { dirname, join } from "node:path";
@@ -68,13 +69,54 @@ export const DRAWING_KIND: StudioKind = {
 
 const PREVIEW_CHARS = 140;
 
-/** The words written on a drawing, top to bottom. */
-export function drawingText(data: string): string[] {
-  const elements = getNonDeletedElements(parseSceneData(data));
+/** The words written on a drawing's visible elements, top to bottom. */
+function drawingTextFromElements(elements: readonly SceneElement[]): string[] {
   return elements
     .filter((element) => element.type === "text" && typeof element.text === "string" && element.text.trim())
     .sort((a, b) => Number(a.y ?? 0) - Number(b.y ?? 0) || Number(a.x ?? 0) - Number(b.x ?? 0))
     .map((element) => (element.text as string).trim());
+}
+
+/** The words written on a drawing, top to bottom. */
+export function drawingText(data: string): string[] {
+  return drawingTextFromElements(getNonDeletedElements(parseSceneData(data)));
+}
+
+/**
+ * Cheap check matching `sceneThumbnail(scene) !== null` without allocating
+ * or building any SVG markup.
+ */
+function hasDrawableGeometry(elements: readonly SceneElement[]): boolean {
+  const limit = Math.min(elements.length, DEFAULT_MAX_ELEMENTS);
+  for (let i = 0; i < limit; i++) {
+    const el = elements[i]!;
+    switch (el.type) {
+      case "rectangle":
+      case "diamond":
+      case "ellipse":
+      case "frame":
+      case "magicframe":
+      case "image":
+        return true;
+      case "text":
+        if (typeof el.text === "string" && el.text.trim().length > 0) return true;
+        break;
+      case "line":
+      case "arrow":
+      case "freedraw": {
+        if (Array.isArray(el.points)) {
+          let valid = 0;
+          for (const pt of el.points) {
+            if (Array.isArray(pt) && pt.length >= 2 && ++valid >= 2) return true;
+          }
+        }
+        break;
+      }
+      default:
+        break;
+    }
+  }
+  return false;
 }
 
 type Summary = { count: number; preview: string | null; thumbnail: boolean };
@@ -89,14 +131,14 @@ function summarize(row: DrawingRow, summaries: SummaryCache): Summary {
     summaries.set(row.id, cached);
     return cached.summary;
   }
-  const scene = parseSceneData(row.data);
-  const count = getNonDeletedElements(scene).length;
-  const text = drawingText(row.data).join(" · ").replace(/\s+/g, " ");
+  const elements = getNonDeletedElements(parseSceneData(row.data));
+  const count = elements.length;
+  const text = drawingTextFromElements(elements).join(" · ").replace(/\s+/g, " ");
   const summary = {
     count,
     preview: text ? (text.length > PREVIEW_CHARS ? `${text.slice(0, PREVIEW_CHARS - 1).trimEnd()}…` : text) : null,
     // Some elements (embeds, empty text) draw nothing; the route would 404.
-    thumbnail: count > 0 && sceneThumbnail(scene) !== null,
+    thumbnail: count > 0 && hasDrawableGeometry(elements),
   };
   summaries.delete(row.id);
   summaries.set(row.id, { at: row.updated_at, summary });

@@ -46,7 +46,7 @@ export {
   type Project,
 } from "./pieces";
 export { TagDot } from "./tags";
-export { RetainedPanels, retainPanel } from "./retained";
+export { RetainedPanels, retainPanel, useRetainedActive, useRetainedReturns } from "./retained";
 export {
   STUDIO_ITEM_CLICKS_OFF,
   studioItemProps,

@@ -64,10 +64,16 @@ function publishMain(anchor: MainAnchor): () => void {
 }
 
 const ReturnsContext = createContext(0);
+const ActiveContext = createContext(true);
 
 /** How many times this retained view came back from parking: 0 until the user leaves its route and returns. */
 export function useRetainedReturns(): number {
   return useContext(ReturnsContext);
+}
+
+/** Whether this retained view is currently active (shown in a main pane) rather than parked in the hidden container. Defaults to `true` outside `RetainedPanels`. */
+export function useRetainedActive(): boolean {
+  return useContext(ActiveContext);
 }
 
 /** Wrap a nav panel so its view outlives its route; render <RetainedPanels> for the same path. */
@@ -221,7 +227,13 @@ function RetainedPanel({ view, pluginId, parking, children }: { view: PanelView;
     wasParked.current = parked;
   }, [parked]);
   useLayoutEffect(() => () => element.remove(), [element]);
-  return createPortal(<ReturnsContext.Provider value={returns}>{children}</ReturnsContext.Provider>, element, view.id);
+  return createPortal(
+    <ActiveContext.Provider value={!parked}>
+      <ReturnsContext.Provider value={returns}>{children}</ReturnsContext.Provider>
+    </ActiveContext.Provider>,
+    element,
+    view.id,
+  );
 }
 
 /** Owns this plugin's retained views of the panel at `path`, from its persistent overlay. */
