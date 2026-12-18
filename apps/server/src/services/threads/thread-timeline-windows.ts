@@ -55,6 +55,7 @@ export interface ThreadTimelineWindowRequest {
   page: ThreadTimelinePageRequest;
 }
 
+const MIN_PUSH_PAUSE_MS = 33;
 const MAX_PUSH_PAUSE_MS = 1_000;
 
 interface TimelinePush {
@@ -319,7 +320,11 @@ export function createThreadTimelineWindows(
     }
     const finishedAt = performance.now();
     schedule.nextAllowedAt =
-      finishedAt + Math.min(MAX_PUSH_PAUSE_MS, finishedAt - startedAt);
+      finishedAt +
+      Math.max(
+        MIN_PUSH_PAUSE_MS,
+        Math.min(MAX_PUSH_PAUSE_MS, finishedAt - startedAt),
+      );
   }
 
   function schedulePush(threadId: string): void {
