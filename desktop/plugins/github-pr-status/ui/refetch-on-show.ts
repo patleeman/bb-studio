@@ -1,6 +1,22 @@
 import { useEffect, useRef } from "react";
 
 const shownCounts = new Map<string, number>();
+export const REFRESH_COOLDOWN_MS = 30_000;
+const MAX_REFRESH_ENTRIES = 500;
+const lastRefreshedAt = new Map<string, number>();
+
+export function resetRefreshCooldownForTest(): void {
+  lastRefreshedAt.clear();
+}
+
+function recordRefresh(key: string, now: number): void {
+  lastRefreshedAt.delete(key);
+  lastRefreshedAt.set(key, now);
+  if (lastRefreshedAt.size > MAX_REFRESH_ENTRIES) {
+    const oldest = lastRefreshedAt.keys().next().value;
+    if (oldest !== undefined) lastRefreshedAt.delete(oldest);
+  }
+}
 
 export function useRefetchOnShowAndFocus({
   shown,
@@ -23,8 +39,14 @@ export function useRefetchOnShowAndFocus({
     shownCounts.set(shown, shownBefore + 1);
     if (shownBefore === 0) {
       const current = latest.current;
-      if (current.refreshOnShow) current.refreshOnShow();
-      else if (current.loaded) void current.refetch();
+      if (current.refreshOnShow) {
+        const now = Date.now();
+        const prev = lastRefreshedAt.get(shown);
+        if (prev === undefined || now - prev >= REFRESH_COOLDOWN_MS) {
+          recordRefresh(shown, now);
+          current.refreshOnShow();
+        }
+      } else if (current.loaded) void current.refetch();
     }
     const refetchIfVisible = () => {
       if (document.visibilityState === "hidden") return;

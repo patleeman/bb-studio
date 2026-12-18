@@ -563,8 +563,23 @@ function setUpGateway(
     projectListSchema
       .parse(await bb.sdk.projects.list())
       .map((project) => ({ id: project.id, name: project.name }));
-  const projectOfThread = async (threadId: string): Promise<string> =>
-    threadProjectSchema.parse(await bb.sdk.threads.get({ threadId })).projectId;
+  const threadProjects = new Map<string, string>();
+  bb.events.on("thread.deleted", ({ thread }) => {
+    threadProjects.delete(thread.id);
+  });
+  const projectOfThread = async (threadId: string): Promise<string> => {
+    const cached = threadProjects.get(threadId);
+    if (cached !== undefined) return cached;
+    const projectId = threadProjectSchema.parse(
+      await bb.sdk.threads.get({ threadId }),
+    ).projectId;
+    threadProjects.set(threadId, projectId);
+    if (threadProjects.size > 500) {
+      const oldest = threadProjects.keys().next().value;
+      if (oldest !== undefined) threadProjects.delete(oldest);
+    }
+    return projectId;
+  };
 
   const serve = (context: Context): Response | Promise<Response> => {
     const principal = tokens.verify(context.req.header(TOKEN_HEADER));
