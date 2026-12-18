@@ -176,7 +176,10 @@ function show(entry: Registered, key: string): void {
   }
   if (entry.options.alwaysOnTop === true) {
     window.setAlwaysOnTop(true, "floating");
-    window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+    window.setVisibleOnAllWorkspaces(true, {
+      visibleOnFullScreen: true,
+      skipTransformProcessType: true,
+    });
   }
   if (entry.options.hideOnBlur === true) {
     window.on("blur", () => {
