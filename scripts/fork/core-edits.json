@@ -935,6 +935,36 @@
       "seam": "thread-switch-perf",
       "intent": "Bounds promptDraftCache to MAX_PROMPT_DRAFT_CACHE_ENTRIES (120) with Map insertion-order LRU eviction (skipping keys in pendingPromptDraftStorageKeys so unsaved/quota-exceeded in-memory drafts are never dropped) to prevent unbounded memory growth over long sessions.",
       "budget": 24
+    },
+    "plugins/github-pr-status/ui/refetch-on-show.ts": {
+      "seam": "thread-switch-perf",
+      "intent": "Adds a 30s per-key cooldown (REFRESH_COOLDOWN_MS, bounded lastRefreshedAt Map with max 500 entries and resetRefreshCooldownForTest) around refreshOnShow in useRefetchOnShowAndFocus so switching back to a recently visited thread does not re-trigger the git+gh refresh RPC.",
+      "budget": 28
+    },
+    "plugins/github-pr-status/ui/queries.test.tsx": {
+      "seam": "thread-switch-perf",
+      "intent": "Resets the refresh cooldown in afterEach and verifies that remounting within REFRESH_COOLDOWN_MS suppresses duplicate refreshOnShow calls while remounting after the cooldown triggers a fresh refresh.",
+      "budget": 18
+    },
+    "plugins/mcp-gateway/src/server.ts": {
+      "seam": "thread-switch-perf",
+      "intent": "Caches threadId -> projectId in a bounded 500-entry Map inside projectOfThread (evicting on thread.deleted) so access.thread avoids a loopback GET /api/v1/threads/:id round-trip on repeated calls.",
+      "budget": 22
+    },
+    "plugins/mcp-gateway/src/service.ts": {
+      "seam": "thread-switch-perf",
+      "intent": "Short-circuits service.access(scope) when store.list() is empty so threads with no configured MCP connections skip the switches and oauth SQLite queries.",
+      "budget": 16
+    },
+    "plugins/mcp-gateway/src/thread-connections.tsx": {
+      "seam": "thread-switch-perf",
+      "intent": "Caches access.thread results per threadId in a bounded 200-entry module-level Map (with resetThreadConnectionsCacheForTest) so switching back to a thread renders immediately without re-firing access.thread, clearing on access/sign-in realtime events and deleting the thread entry on toggle mutations.",
+      "budget": 44
+    },
+    "plugins/mcp-gateway/app.test.tsx": {
+      "seam": "thread-switch-perf",
+      "intent": "Calls resetThreadConnectionsCacheForTest() in afterEach so isolated thread-connections slot tests sharing threadId thr_one start with an empty cache.",
+      "budget": 4
     }
   }
 }

@@ -9,6 +9,7 @@ import {
   nameFromAddress,
   signInCallbackOrigin,
 } from "./src/settings-text.js";
+import { resetThreadConnectionsCacheForTest } from "./src/thread-connections.js";
 
 Element.prototype.scrollIntoView ??= function scrollIntoView() {};
 globalThis.ResizeObserver ??= class {
@@ -21,6 +22,7 @@ const app = await loadPluginApp(() => import("./app"));
 
 afterEach(() => {
   cleanup();
+  resetThreadConnectionsCacheForTest();
   vi.restoreAllMocks();
 });
 
