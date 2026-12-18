@@ -9,8 +9,7 @@ import {
 import { BUG_REPORT_NEW_ISSUE_URL } from "@/lib/bug-report-url";
 import { openUrlInExternalBrowser } from "@/lib/url-open-routing";
 
-const DISCORD_INVITE_URL = "https://discord.gg/kvBU6tJhcJ";
-const GITHUB_REPO_URL = "https://github.com/get-bb/bb";
+const GITHUB_REPO_URL = "https://github.com/patleeman/bb-studio";
 
 interface CommunityLinkRowProps {
   description: string;
@@ -93,16 +92,8 @@ export function CommunitySettingsSection({
       <SettingsSection title="Community">
         <div className="space-y-5">
           <CommunityLinkRow
-            label="Discord"
-            description="Join the server for support, feedback, and announcements."
-            href={DISCORD_INVITE_URL}
-            icon="DiscordLogo"
-            iconClassName="text-brand-discord"
-            openLabel="Join Discord"
-          />
-          <CommunityLinkRow
             label="GitHub"
-            description="Source code, issues, and releases for the bb project."
+            description="Source code, issues, and releases for BB Studio."
             href={GITHUB_REPO_URL}
             icon="GithubLogo"
             openLabel="View on GitHub"
