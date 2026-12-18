@@ -250,7 +250,7 @@ export function useThreadTimelineController({
     explicitSurfaceKey ?? threadId,
     latestTimeline,
   );
-  const [loadedTimelineTrackerRef, setLoadedTimelineTracker] =
+  const [loadedTimelineTracker, setLoadedTimelineTracker, syncLoadedTimelineTracker] =
     useRefTracker<LoadedTimelineTracker>(() => ({
       latestTimeline,
       loaded: reconcileLoadedTimeline({
@@ -261,7 +261,6 @@ export function useThreadTimelineController({
         surfaceKey,
       }),
     }));
-  const loadedTimelineTracker = loadedTimelineTrackerRef.current;
   let loadedTimeline = loadedTimelineTracker.loaded;
   if (
     loadedTimelineTracker.latestTimeline !== latestTimeline ||
@@ -275,7 +274,7 @@ export function useThreadTimelineController({
       latestTimeline,
       surfaceKey,
     });
-    loadedTimelineTrackerRef.current = { latestTimeline, loaded: loadedTimeline };
+    syncLoadedTimelineTracker({ latestTimeline, loaded: loadedTimeline });
   }
   useEffect(() => {
     retainLoadedTimeline(queryClient, loadedTimeline);
@@ -287,7 +286,7 @@ export function useThreadTimelineController({
         return loaded === current.loaded ? current : { ...current, loaded };
       });
     },
-    [],
+    [setLoadedTimelineTracker],
   );
   const [isLoadingOlderTimelineRows, setIsLoadingOlderTimelineRows] =
     useState(false);
