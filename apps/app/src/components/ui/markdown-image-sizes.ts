@@ -1,6 +1,7 @@
 import { useState, type SyntheticEvent } from "react";
 import { z } from "zod";
 import { createLastKnownCache } from "@/lib/last-known-cache";
+import { requestBrowserIdle } from "@/lib/plugin-frontend-boot-schedule";
 
 export interface MarkdownImageSize {
   width: number;
@@ -23,6 +24,9 @@ const cache = createLastKnownCache({
 const cacheKey = cache.key();
 
 let remembered: Map<string, MarkdownImageSize> | null = null;
+let dirty = false;
+let cancelFlush: (() => void) | null = null;
+let pagehideBound = false;
 
 function rememberedSizes(): Map<string, MarkdownImageSize> {
   remembered ??= new Map(
@@ -39,6 +43,31 @@ function persist(sizes: Map<string, MarkdownImageSize>): void {
     cacheKey,
     [...sizes].map(([src, { width, height }]) => [src, width, height]),
   );
+}
+
+function flush(): void {
+  cancelFlush = null;
+  if (!dirty || remembered === null) return;
+  dirty = false;
+  persist(remembered);
+}
+
+function schedulePersist(): void {
+  dirty = true;
+  if (
+    typeof window !== "undefined" &&
+    typeof window.requestIdleCallback === "function"
+  ) {
+    if (!pagehideBound && typeof window.addEventListener === "function") {
+      pagehideBound = true;
+      window.addEventListener("pagehide", flush);
+    }
+    if (cancelFlush === null) {
+      cancelFlush = requestBrowserIdle(flush);
+    }
+    return;
+  }
+  flush();
 }
 
 export function isRememberableImageSrc(src: string): boolean {
@@ -64,12 +93,12 @@ export function rememberMarkdownImageSize(
     if (sizes.size <= REMEMBERED_IMAGE_LIMIT) break;
     sizes.delete(oldest);
   }
-  persist(sizes);
+  schedulePersist();
 }
 
 export function forgetMarkdownImageSize(src: string): void {
   const sizes = rememberedSizes();
-  if (sizes.delete(src)) persist(sizes);
+  if (sizes.delete(src)) schedulePersist();
 }
 
 export interface RememberedImageSize {
@@ -118,5 +147,8 @@ export function useRememberedImageSize(src: string): RememberedImageSize {
 }
 
 export function resetMarkdownImageSizesForTest(): void {
+  cancelFlush?.();
+  cancelFlush = null;
+  dirty = false;
   remembered = null;
 }

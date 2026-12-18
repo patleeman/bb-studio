@@ -1,3 +1,4 @@
+import { fastParseRealtimeMessage } from "./ws-fast-parse.fork";
 import ReconnectingWebSocket from "partysocket/ws";
 import {
   realtimeSubscriptionTargetSchema,
@@ -103,6 +104,8 @@ function parseRealtimeMessage(parsed: unknown) {
   if (typeof parsed !== "object" || parsed === null || !("type" in parsed)) {
     return null;
   }
+  const fast = fastParseRealtimeMessage(parsed);
+  if (fast !== undefined) return fast;
   switch (parsed.type) {
     case "pong":
       return pongMessageLenientSchema.safeParse(parsed);
