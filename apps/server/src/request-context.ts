@@ -115,6 +115,20 @@ type ResolvePluginRpcCaller = (
   token: string | undefined,
 ) => PluginRpcCallerResolution;
 
+export function memoizePluginCallerResolution(
+  resolve: ResolvePluginRpcCaller,
+): ResolvePluginRpcCaller {
+  let cached:
+    | { token: string | undefined; result: PluginRpcCallerResolution }
+    | undefined;
+  return (token) => {
+    if (cached !== undefined && cached.token === token) return cached.result;
+    const result = resolve(token);
+    cached = { token, result };
+    return result;
+  };
+}
+
 interface RequestSourceVerifiers {
   resolvePluginCaller: ResolvePluginRpcCaller;
   threadTokens: Pick<ThreadTokens, "verify">;
