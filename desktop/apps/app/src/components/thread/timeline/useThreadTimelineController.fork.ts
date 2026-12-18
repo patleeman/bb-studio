@@ -2,7 +2,8 @@ import { useCallback, useRef, useState } from "react";
 
 export function useRefTracker<T>(
   init: () => T,
-): [{ current: T }, (updater: (current: T) => T) => void] {
+): [T, (updater: (current: T) => T) => void, (next: T) => void] {
+  "use no memo";
   const [, setVersion] = useState(0);
   const ref = useRef<T | null>(null);
   if (ref.current === null) {
@@ -16,5 +17,8 @@ export function useRefTracker<T>(
     ref.current = next;
     setVersion((version) => version + 1);
   }, []);
-  return [ref as { current: T }, update];
+  const sync = useCallback((next: T) => {
+    ref.current = next;
+  }, []);
+  return [ref.current, update, sync];
 }
