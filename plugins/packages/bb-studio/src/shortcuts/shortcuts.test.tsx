@@ -948,20 +948,44 @@ it("Vim mode applies to full-screen Studio Pages (Insert, Normal, Visual, o/O, E
     expect(document.activeElement).toBe(pm);
     expect(getVimState().inComposer).toBe(true);
 
-    // `o` opens a new paragraph below and enters Insert mode
+    // Ctrl+d / Ctrl+u in Page Normal mode moves the cursor by multiple lines (not just scrolling)
+    const beforeLines = modifyCalls.filter((c) => c[2] === "line").length;
+    pm.dispatchEvent(new KeyboardEvent("keydown", { key: "d", ctrlKey: true, bubbles: true, cancelable: true }));
+    const afterDown = modifyCalls.filter((c) => c[2] === "line" && c[1] === "forward").length;
+    expect(afterDown).toBeGreaterThanOrEqual(5);
+    pm.dispatchEvent(new KeyboardEvent("keydown", { key: "u", ctrlKey: true, bubbles: true, cancelable: true }));
+    const afterUp = modifyCalls.filter((c) => c[2] === "line" && c[1] === "backward").length;
+    expect(afterUp).toBeGreaterThan(beforeLines);
+
+    // `o` dispatches a real Enter keydown to ProseMirror/BlockNote (so it splits the block) and enters Insert mode
+    let enterReceivedByPm = false;
+    const onPmKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Enter") {
+        enterReceivedByPm = true;
+        e.preventDefault();
+      }
+    };
+    pm.addEventListener("keydown", onPmKeyDown);
     pm.dispatchEvent(new KeyboardEvent("keydown", { key: "o", bubbles: true, cancelable: true }));
-    expect(execCalls).toContainEqual(["insertParagraph", undefined]);
+    pm.removeEventListener("keydown", onPmKeyDown);
+    expect(enterReceivedByPm).toBe(true);
     expect(getVimState().mode).toBe("insert");
 
-    // Esc -> Page Editor Normal, then second Esc -> Page browse Normal (inComposer: false, blurred)
+    // Block cursor hides in Insert mode and shows in Normal mode
+    const caretOverlay = document.getElementById("studio-vim-block-caret");
+    expect(caretOverlay?.style.display ?? "none").toBe("none");
+
+    // Esc -> Page Editor Normal (block cursor visible), then second Esc -> Page browse Normal (hidden)
     pm.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     expect(getVimState().mode).toBe("normal");
     expect(getVimState().inComposer).toBe(true);
+    expect(pm.getAttribute("data-studio-vim-caret")).toBe("normal");
 
     pm.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }));
     expect(getVimState().mode).toBe("normal");
     expect(getVimState().inComposer).toBe(false);
     expect(document.activeElement).not.toBe(pm);
+    expect(document.getElementById("studio-vim-block-caret")?.style.display ?? "none").toBe("none");
 
     // `i` from Page browse Normal focuses the Page editor and enters Insert mode
     window.dispatchEvent(new KeyboardEvent("keydown", { key: "i", bubbles: true, cancelable: true }));

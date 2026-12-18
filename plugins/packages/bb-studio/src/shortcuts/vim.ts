@@ -38,11 +38,13 @@ import {
   getWordUnderCursor,
   handleEditorVimKey,
   insertEmojiAtComposerSelection,
+  isSyntheticVimKey,
   listVimRegisters,
   pushUndoSnapshot,
   redoEditorVim,
   resetEditorVimPending,
 } from "./vim-editor";
+import { hideBlockCaret, scheduleBlockCaretUpdate, updateBlockCaret } from "./vim-caret";
 
 export type VimMode = "normal" | "insert" | "visual" | "visual-line" | "command" | "search";
 export type VimPane = "sidebar" | "chat" | "composer" | "workbench";
@@ -376,7 +378,7 @@ function ensureSearchHighlightStyles(): void {
   style.textContent = `
     ::highlight(studio-vim-search) { background-color: rgba(250, 204, 21, 0.32); color: inherit; }
     ::highlight(studio-vim-search-current) { background-color: rgba(245, 158, 11, 0.72); color: #111; }
-    [data-studio-vim-caret="normal"] { caret-color: #f59e0b !important; }
+    [data-studio-vim-caret="normal"] { caret-color: transparent !important; caret-shape: block; }
   `;
   document.head.appendChild(style);
 }
@@ -451,6 +453,7 @@ function clearMarkedPaneAndCaret(): void {
     markedCaretEl.removeAttribute(CARET_ATTR);
     markedCaretEl = null;
   }
+  hideBlockCaret();
 }
 
 function clearPaneVisuals(): void {
@@ -485,10 +488,11 @@ function syncPaneVisuals(): void {
     ensureSearchHighlightStyles();
     const activeEd = document.activeElement instanceof HTMLElement && isMultiLineEditorTarget(document.activeElement)
       ? document.activeElement
-      : findComposerElement();
+      : (findComposerElement() ?? findPageEditorElement("main"));
     if (activeEd) {
       activeEd.setAttribute(CARET_ATTR, "normal");
       markedCaretEl = activeEd;
+      updateBlockCaret(activeEd);
     }
   }
   if (state.pane !== "chat" || state.inComposer || state.mode === "insert") {
@@ -1165,6 +1169,7 @@ export function installVimMode(): () => void {
   };
 
   const onKeyDown = (event: KeyboardEvent) => {
+    if (isSyntheticVimKey()) return;
     if (event.defaultPrevented || event.isComposing || event.keyCode === 229) return;
     if (hasOpenModalOverlay()) return;
 
@@ -1322,7 +1327,25 @@ export function installVimMode(): () => void {
           return;
         }
         if ((event.key === "u" || event.key === "d" || event.key === "U" || event.key === "D") && state.pane !== "sidebar" && state.mode !== "insert") {
-          if (scrollPane(state.pane, event.key.toLowerCase() === "d" ? "half-down" : "half-up")) {
+          const down = event.key.toLowerCase() === "d";
+          if (state.inComposer && event.target instanceof HTMLElement && event.target.isContentEditable) {
+            const sel = window.getSelection() as (Selection & { modify?: (a: string, d: string, g: string) => void }) | null;
+            if (sel && typeof sel.modify === "function") {
+              const scroller = state.pane === "workbench" ? findWorkbenchScrollContainer() : findChatScrollContainer();
+              const viewH = scroller?.clientHeight || (typeof window !== "undefined" ? window.innerHeight : 720);
+              const lh = parseFloat(window.getComputedStyle(event.target).lineHeight || "24") || 24;
+              const lines = Math.max(5, Math.min(30, Math.round((viewH * 0.5) / lh)));
+              const alter = state.mode === "visual" || state.mode === "visual-line" ? "extend" : "move";
+              const dir = down ? "forward" : "backward";
+              for (let i = 0; i < lines; i++) sel.modify(alter, dir, "line");
+              scrollPane(state.pane, down ? "half-down" : "half-up");
+              scheduleBlockCaretUpdate(event.target);
+              event.preventDefault();
+              event.stopPropagation();
+              return;
+            }
+          }
+          if (scrollPane(state.pane, down ? "half-down" : "half-up")) {
             event.preventDefault();
             event.stopPropagation();
             return;
@@ -1485,6 +1508,7 @@ export function installVimMode(): () => void {
           setState({ mode: res.nextMode, inComposer: true, pendingCmd: getEditorVimPendingDisplay() });
         } else {
           syncPendingDisplay();
+          if (state.mode === "normal") scheduleBlockCaretUpdate(event.target);
         }
         return;
       }
@@ -1818,17 +1842,30 @@ export function installVimMode(): () => void {
     setTimeout(() => recordVimThreadVisit(), 0);
   };
 
+  const onCaretSync = () => {
+    if (state.enabled && state.inComposer && state.mode === "normal" && markedCaretEl) {
+      scheduleBlockCaretUpdate(markedCaretEl);
+    }
+  };
+
   window.addEventListener("focusin", onFocusIn, true);
   window.addEventListener("mousedown", onMouseDown, true);
   window.addEventListener("input", onInput, true);
   window.addEventListener("keydown", onKeyDown, true);
   window.addEventListener("click", onWindowClick, true);
+  document.addEventListener("selectionchange", onCaretSync);
+  window.addEventListener("scroll", onCaretSync, { capture: true, passive: true });
+  window.addEventListener("resize", onCaretSync, { passive: true });
   return () => {
     window.removeEventListener("focusin", onFocusIn, true);
     window.removeEventListener("mousedown", onMouseDown, true);
     window.removeEventListener("input", onInput, true);
     window.removeEventListener("keydown", onKeyDown, true);
     window.removeEventListener("click", onWindowClick, true);
+    document.removeEventListener("selectionchange", onCaretSync);
+    window.removeEventListener("scroll", onCaretSync, true);
+    window.removeEventListener("resize", onCaretSync);
+    hideBlockCaret();
     cancelPendingWorkbenchOpen();
     clearAllPending();
     setPendingJumpTarget(null);

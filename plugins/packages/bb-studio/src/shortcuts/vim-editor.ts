@@ -1079,6 +1079,34 @@ type SelWithModify = Selection & {
   modify?: (alter: "move" | "extend", direction: "forward" | "backward", granularity: "character" | "word" | "line" | "lineboundary" | "documentboundary") => void;
 };
 
+let syntheticVimKeyDepth = 0;
+
+/** True while Vim itself is dispatching a synthetic key (e.g. Enter for `o`/`O` in ProseMirror/BlockNote). */
+export function isSyntheticVimKey(): boolean {
+  return syntheticVimKeyDepth > 0;
+}
+
+function insertParagraphInContentEditable(el: HTMLElement): void {
+  // ProseMirror / BlockNote ignore `execCommand("insertParagraph")` and listen for Enter `keydown` directly.
+  const enterEv = new KeyboardEvent("keydown", {
+    key: "Enter",
+    code: "Enter",
+    keyCode: 13,
+    which: 13,
+    bubbles: true,
+    cancelable: true,
+  });
+  syntheticVimKeyDepth++;
+  try {
+    el.dispatchEvent(enterEv);
+  } finally {
+    syntheticVimKeyDepth--;
+  }
+  if (!enterEv.defaultPrevented && typeof document.execCommand === "function") {
+    document.execCommand("insertParagraph");
+  }
+}
+
 function handleContentEditableVim(
   el: HTMLElement,
   event: KeyboardEvent,
@@ -1216,13 +1244,13 @@ function handleContentEditableVim(
     if (key === "o") {
       countDigits = "";
       sel.modify("move", "forward", "lineboundary");
-      document.execCommand("insertParagraph");
+      insertParagraphInContentEditable(el);
       return { handled: true, nextMode: "insert" };
     }
     if (key === "O") {
       countDigits = "";
       sel.modify("move", "backward", "lineboundary");
-      document.execCommand("insertParagraph");
+      insertParagraphInContentEditable(el);
       sel.modify("move", "backward", "line");
       return { handled: true, nextMode: "insert" };
     }
