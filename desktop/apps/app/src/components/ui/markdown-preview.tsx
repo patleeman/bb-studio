@@ -853,14 +853,14 @@ function MarkdownCodeBlock({
   const toggleWrap = useContentHoldingToggle("top", () => {
     setSoftWrap((value) => !value);
   });
+  const streaming = useContext(StreamingMarkdownContext);
   const highlightedHtml = useMemo(
     () =>
       language !== "mermaid"
-        ? highlightMarkdownCode({ code: codeText, language })
+        ? highlightMarkdownCode({ code: codeText, language, skipCache: streaming })
         : null,
-    [language, codeText],
+    [language, codeText, streaming],
   );
-  const streaming = useContext(StreamingMarkdownContext);
   const [mountedWhileStreaming] = useState(streaming);
   const highlightedMarkup = useMemo(() => {
     if (highlightedHtml === null) return null;
