@@ -1,18 +1,37 @@
-import { useState } from "react";
+import { useRef } from "react";
 import type { TimelineViewportStore } from "./timeline-viewport";
 
 export function useThreadTimelineViewportStore(
   threadId: string,
   createStore: () => TimelineViewportStore,
 ): TimelineViewportStore {
-  const [state, setState] = useState(() => ({
-    threadId,
-    store: createStore(),
-  }));
-  if (state.threadId !== threadId) {
-    const store = createStore();
-    setState({ threadId, store });
-    return store;
+  const stateRef = useRef<{
+    threadId: string;
+    store: TimelineViewportStore;
+  } | null>(null);
+  if (stateRef.current === null || stateRef.current.threadId !== threadId) {
+    stateRef.current = { threadId, store: createStore() };
   }
-  return state.store;
+  return stateRef.current.store;
+}
+
+export function useStableStringSet(
+  next: ReadonlySet<string>,
+): ReadonlySet<string> {
+  const prevRef = useRef<ReadonlySet<string> | null>(null);
+  const prev = prevRef.current;
+  if (prev !== null && prev.size === next.size) {
+    let equal = true;
+    for (const id of next) {
+      if (!prev.has(id)) {
+        equal = false;
+        break;
+      }
+    }
+    if (equal) {
+      return prev;
+    }
+  }
+  prevRef.current = next;
+  return next;
 }

@@ -1,4 +1,4 @@
-import { useCallback, useState, useSyncExternalStore } from "react";
+import { useCallback, useRef, useSyncExternalStore } from "react";
 import { useLatestRef } from "@bb/shared-ui/hooks/use-latest-ref";
 import type { ScrollPositionKeeper } from "./scroll-position-keeper.js";
 
@@ -15,16 +15,14 @@ export function useThreadScrollPositionKeeper(
       latestThreadIdRef.current === candidateThreadId,
     [latestThreadIdRef],
   );
-  const [state, setState] = useState(() => ({
-    threadId,
-    keeper: createKeeper(),
-  }));
-  if (state.threadId !== threadId) {
-    const keeper = createKeeper();
-    setState({ threadId, keeper });
-    return { positionKeeper: keeper, isCurrentThread };
+  const stateRef = useRef<{
+    threadId: string | undefined;
+    keeper: ScrollPositionKeeper;
+  } | null>(null);
+  if (stateRef.current === null || stateRef.current.threadId !== threadId) {
+    stateRef.current = { threadId, keeper: createKeeper() };
   }
-  return { positionKeeper: state.keeper, isCurrentThread };
+  return { positionKeeper: stateRef.current.keeper, isCurrentThread };
 }
 
 export function useScrollPositionKeeperAttached(
