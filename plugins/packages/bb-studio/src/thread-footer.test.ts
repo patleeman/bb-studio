@@ -27,48 +27,74 @@ function fake(over: Over = {}) {
 }
 
 describe("thread footer", () => {
-  it("reads a thread's project, machine, live checkout, model and permission mode off BB", async () => {
+  it("reads a thread's project, machine, live checkout, model and permission mode off BB without blocking on git", async () => {
     const api = fake();
-    expect(await createThreadFooter(api as never)("thr_1")).toEqual({
+    const footer = createThreadFooter(api as never);
+    // Cold miss returns stored branchName immediately while kicking off background workspaceStatus.
+    expect(await footer("thr_1")).toEqual({
       projectName: "bb-studio", machine: { id: "host_1", name: "build-box", type: "persistent", machineProviderId: null },
-      checkout: { label: "bb/live-branch", title: "Branch: bb/live-branch", rowLabel: "Branch" },
+      checkout: { label: "bb/set-up-branch", title: "Branch: bb/set-up-branch", rowLabel: "Branch" },
       environmentId: "env_1", providerId: "claude-code", model: "claude-opus-5-5", modelName: "Opus 5.5", reasoningLevel: "medium", permissionMode: "full",
     });
     expect(api.threads.get).toHaveBeenCalledWith({ threadId: "thr_1", include: "environment,host" });
     expect(api.plugins.callRpc).toHaveBeenCalledWith(expect.objectContaining({ pluginId: "bb--git", method: "workspaceStatus", input: { environmentId: "env_1" } }));
+    // Once background git refresh resolves, the next call serves the live checkout.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect((await footer("thr_1"))?.checkout).toEqual({ label: "bb/live-branch", title: "Branch: bb/live-branch", rowLabel: "Branch" });
   });
 
-  it("shows the branch checked out now, not the one BB set the environment up on, and reads git at most once a minute", async () => {
+  it("shows the branch checked out now, serves stale while revalidating, and reads git at most once a minute", async () => {
     let now = 1_000;
     const api = fake();
     const footer = createThreadFooter(api as never, () => now);
+    expect((await footer("thr_1"))?.checkout?.label).toBe("bb/set-up-branch");
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect((await footer("thr_1"))?.checkout?.label).toBe("bb/live-branch");
-    // The worker switches branch; within the minute the kept read answers, after it git is read again.
+    // The worker switches branch; within the minute the kept read answers, after it git refreshes in background.
     api.plugins.callRpc.mockResolvedValue(branch("bb/switched"));
     now += CHECKOUT_TTL_MS - 1;
     expect((await footer("thr_1"))?.checkout?.label).toBe("bb/live-branch");
     expect(api.plugins.callRpc).toHaveBeenCalledTimes(1);
     now += 2;
+    // Stale-while-revalidate: returns the previous cached branch immediately and triggers one background refresh.
+    expect((await footer("thr_1"))?.checkout?.label).toBe("bb/live-branch");
+    expect(api.plugins.callRpc).toHaveBeenCalledTimes(2);
+    await new Promise((resolve) => setTimeout(resolve, 0));
     expect((await footer("thr_1"))?.checkout?.label).toBe("bb/switched");
     expect(api.plugins.callRpc).toHaveBeenCalledTimes(2);
   });
 
   it("falls back to the environment's branch only when git can't be read; none for a folder that isn't a git checkout", async () => {
-    expect((await createThreadFooter(fake({ git: new Error("plugin off") }) as never)("thr_1"))?.checkout).toEqual({ label: "bb/set-up-branch", title: "Branch: bb/set-up-branch", rowLabel: "Branch" });
-    expect((await createThreadFooter(fake({ git: { outcome: "unavailable" } }) as never)("thr_1"))?.checkout?.label).toBe("bb/set-up-branch");
-    expect((await createThreadFooter(fake({ git: { outcome: "not_applicable" } }) as never)("thr_1"))?.checkout).toBeNull();
+    const errFooter = createThreadFooter(fake({ git: new Error("plugin off") }) as never);
+    expect((await errFooter("thr_1"))?.checkout).toEqual({ label: "bb/set-up-branch", title: "Branch: bb/set-up-branch", rowLabel: "Branch" });
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect((await errFooter("thr_1"))?.checkout).toEqual({ label: "bb/set-up-branch", title: "Branch: bb/set-up-branch", rowLabel: "Branch" });
+
+    const unavailFooter = createThreadFooter(fake({ git: { outcome: "unavailable" } }) as never);
+    expect((await unavailFooter("thr_1"))?.checkout?.label).toBe("bb/set-up-branch");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect((await unavailFooter("thr_1"))?.checkout?.label).toBe("bb/set-up-branch");
+
+    const nonGitFooter = createThreadFooter(fake({ git: { outcome: "not_applicable" } }) as never);
+    expect((await nonGitFooter("thr_1"))?.checkout?.label).toBe("bb/set-up-branch");
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect((await nonGitFooter("thr_1"))?.checkout).toBeNull();
   });
 
-  it("shows the stored branch when git doesn't answer in time, and shares one git read between requests at the same time", async () => {
+  it("returns immediately without waiting on slow git, and deduplicates concurrent background refreshes", async () => {
     let answer: (value: unknown) => void = () => {};
     const api = fake();
     api.plugins.callRpc.mockImplementation(() => new Promise((resolve) => { answer = resolve; }));
-    const footer = createThreadFooter(api as never, Date.now, 20);
+    const footer = createThreadFooter(api as never, Date.now, 1_500);
+    const start = Date.now();
     const [first, second] = await Promise.all([footer("thr_1"), footer("thr_1")]);
+    expect(Date.now() - start).toBeLessThan(200);
     expect(api.plugins.callRpc).toHaveBeenCalledTimes(1);
     expect(first?.checkout).toEqual({ label: "bb/set-up-branch", title: "Branch: bb/set-up-branch", rowLabel: "Branch" });
     expect(second?.checkout?.label).toBe("bb/set-up-branch");
     answer(branch("bb/late"));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect((await footer("thr_1"))?.checkout?.label).toBe("bb/late");
   });
 
   it("never waits on the model catalog, and doesn't ask a provider whose catalog failed again for a while", async () => {

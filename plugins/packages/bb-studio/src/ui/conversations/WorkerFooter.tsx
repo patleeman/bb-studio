@@ -29,9 +29,9 @@ const PERMISSION_MODES: readonly string[] = ["accept-edits", "auto", "full"] sat
 const asPermissionMode = (value: string | null): PermissionMode | null => value && PERMISSION_MODES.includes(value) ? value as PermissionMode : null;
 const ignore = () => {};
 
-/** One thread's footer facts, polled like the rest of the worker's view. */
+/** One thread's footer facts, polled without refetching on unrelated realtime broadcasts. */
 export function useThreadFooter(threadId: string): ThreadFooter | null {
-  return useLive("thread_footer", { threadId }, { pollMs: 30_000 }).data?.footer ?? null;
+  return useLive("thread_footer", { threadId }, { pollMs: 30_000, realtime: false }).data?.footer ?? null;
 }
 
 const routing = (footer: ThreadFooter) => footer.environmentId ? { kind: "environment" as const, environmentId: footer.environmentId } : undefined;

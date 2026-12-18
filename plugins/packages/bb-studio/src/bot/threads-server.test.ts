@@ -115,7 +115,12 @@ async function setup(options: {
 }
 
 it("answers a Bot's sidebar and one thread's place for the main view", async () => {
-  const { server } = await setup();
+  const { server, changed } = await setup();
+  // First view returns immediately without blocking on fillLatest, then background fill populates latest and signals.
+  const first = await server.rpc.bot_threads_view({});
+  expect(first.botId).toBe("dot");
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  expect(changed).toHaveBeenCalledWith([{ botId: "dot", kinds: ["conversations"] }]);
   const view = await server.rpc.bot_threads_view({});
   expect(view.botId).toBe("dot");
   // Main's second line is its newest reply that says something, past its quiet [PASS] turns.
@@ -255,6 +260,8 @@ it("lists what the sidebar leaves out, and finished conversations, for the older
   threads.set("stale", { id: "stale", title: "GORUCK return", createdAt: old, updatedAt: Date.now() - 60_000, status: "idle" });
   db.prepare("INSERT INTO bot_threads (thread_id, bot_id, kind, is_main, source, created_at, updated_at, latest, latest_at) VALUES ('stale', 'dot', 'conversation', 0, 'created', ?, ?, 'Return window ends Nov 15', ?)").run(Date.now(), Date.now(), Date.now() - 60_000);
   db.prepare("INSERT INTO bot_threads (thread_id, bot_id, kind, is_main, title, source, created_at, updated_at, archived_at, finished_summary) VALUES ('prep', 'dot', 'conversation', 0, 'Launch prep', 'created', 1, 1, 50, '**Decisions**')").run();
+  await server.rpc.bot_threads_view({});
+  await new Promise((resolve) => setTimeout(resolve, 0));
   const view = await server.rpc.bot_threads_view({});
   expect(view.olderConversations).toBe(1);
   expect(view.conversations.map((each) => each.threadId)).not.toContain("stale");
@@ -288,6 +295,8 @@ it("lists every conversation for the Conversations page, archived ones too, each
   // Another Bot's archived conversation stays off this page.
   db.prepare("INSERT INTO bot_threads (thread_id, bot_id, kind, is_main, source, created_at, updated_at, archived_at) VALUES ('other', 'home', 'conversation', 0, 'created', 1, 1, 80)").run();
   saved.set("tax", "Tax questions\n\nAsked about the county assessment; the appeal is due in March.");
+  await server.rpc.bot_conversations_all({});
+  await new Promise((resolve) => setTimeout(resolve, 0));
   const page = await server.rpc.bot_conversations_all({});
   expect(page.botId).toBe("dot");
   const rows = new Map(page.conversations.map((each) => [each.threadId, each]));
@@ -366,11 +375,13 @@ it("lists the approvals a conversation's workers wait on, for its live cards; a 
   // Its conversation finished: the approval shows in Main.
   server.store.archived("redesign", true);
   expect((await server.rpc.bot_conversation_approvals({ threadId: "thr_main" })).approvals.map((each) => each.approval.id)).toEqual(["int_1", "int_2"]);
-  // BB says it no longer waits: no card.
+  // BB says it no longer waits: no card once the per-threadId facts TTL expires.
   threads.set("lead", { ...threads.get("lead")!, hasPendingInteraction: false });
-  await new Promise((resolve) => setTimeout(resolve, 3_100));
-  expect((await server.rpc.bot_conversation_approvals({ threadId: "thr_main" })).approvals).toEqual([]);
-}, 10_000);
+  vi.useFakeTimers({ now: Date.now() + 5_100, toFake: ["Date"] });
+  try {
+    expect((await server.rpc.bot_conversation_approvals({ threadId: "thr_main" })).approvals).toEqual([]);
+  } finally { vi.useRealTimers(); }
+});
 
 it("builds a worker approval's phone push for its conversation, with the ids Studio Mobile matches BB's own push against", async () => {
   const { server } = await setup();
@@ -910,4 +921,37 @@ it("lists unassigned threads, moves threads between Bots and Threads, and repare
   expect(server.store.get("thr_free_2")?.botId).toBe("home");
   expect(await harness.callAgentTool("thread_reparent", { parentThreadId: "thr_free_1" }, { threadId: "thr_free_2" })).toMatch(/Nested @thread:thr_free_2 under @thread:thr_free_1/);
   expect(threads.get("thr_free_2")?.parentThreadId).toBe("thr_free_1");
+});
+
+it("coalesces concurrent facts reads across bot_spaces, bot_threads_view, and bot_thread_info and invalidates per threadId", async () => {
+  const { server, harness, threads } = await setup();
+  const factsSpy = vi.spyOn(server.store, "facts");
+  factsSpy.mockClear();
+
+  // Concurrent reads with overlapping thread sets share in-flight facts fetches.
+  await Promise.all([
+    server.rpc.bot_spaces(),
+    server.rpc.bot_threads_view({}),
+    server.rpc.bot_thread_info({ threadId: "redesign" }),
+  ]);
+  // All three concurrent calls request subsets of the same threads -> only 1 store.facts call!
+  expect(factsSpy).toHaveBeenCalledTimes(1);
+
+  // Subsequent reads within the 5s TTL reuse per-threadId cached facts with zero extra store.facts calls.
+  await server.rpc.bot_thread_info({ threadId: "lead" });
+  await server.rpc.bot_threads_view({});
+  expect(factsSpy).toHaveBeenCalledTimes(1);
+
+  // A thread event invalidates only that threadId, not the entire cache.
+  threads.set("lead", { ...threads.get("lead")!, status: "idle" });
+  await harness.emitThreadEvent("thread.idle", { thread: threads.get("lead") as never, lastAssistantText: "Done" });
+  factsSpy.mockClear();
+  const leadInfo = await server.rpc.bot_thread_info({ threadId: "lead" });
+  expect(leadInfo.info?.status).toBe("done");
+  expect(factsSpy).toHaveBeenCalledTimes(1);
+  expect(factsSpy).toHaveBeenCalledWith(["lead"]);
+  // Unrelated thread "redesign" is still served from cache without calling store.facts again.
+  factsSpy.mockClear();
+  await server.rpc.bot_thread_info({ threadId: "redesign" });
+  expect(factsSpy).not.toHaveBeenCalled();
 });

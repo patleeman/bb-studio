@@ -458,6 +458,12 @@ const BotGroupSection = memo(function BotGroupSection({
   }, [isActive, space.id, hasData, pathname, activeThreadId]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Scene signals for the active bot.
+  const sceneSignalsKey = useMemo(() => {
+    if (!isActive) return "";
+    const w = workers.map((row) => `${row.threadId}:${row.status}`).join(",");
+    const c = conversations.map((row) => `${row.threadId}:${row.running ? 1 : 0}:${row.needsYou ? 1 : 0}`).join(",");
+    return `${space.id}|${w}|${c}`;
+  }, [isActive, space.id, workers, conversations]);
   useEffect(() => {
     if (!isActive) return;
     publishSceneSignals({
@@ -465,7 +471,7 @@ const BotGroupSection = memo(function BotGroupSection({
       workers: workers.map((row) => ({ threadId: row.threadId, status: row.status })),
       conversations: conversations.map((row) => ({ threadId: row.threadId, running: row.running, needsYou: !!row.needsYou })),
     });
-  }, [isActive, space.id, workers, conversations]);
+  }, [isActive, sceneSignalsKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const rowTargets = useMemo(() => {
     const all = new Map(targets);

@@ -14,7 +14,17 @@ let current: SceneSignals = NO_SIGNALS;
 const listeners = new Set<() => void>();
 
 function sameSignals(a: SceneSignals, b: SceneSignals): boolean {
-  return a.botId === b.botId && JSON.stringify(a.workers) === JSON.stringify(b.workers) && JSON.stringify(a.conversations) === JSON.stringify(b.conversations);
+  if (a === b) return true;
+  if (a.botId !== b.botId || a.workers.length !== b.workers.length || a.conversations.length !== b.conversations.length) return false;
+  for (let i = 0; i < a.workers.length; i += 1) {
+    if (a.workers[i]!.threadId !== b.workers[i]!.threadId || a.workers[i]!.status !== b.workers[i]!.status) return false;
+  }
+  for (let i = 0; i < a.conversations.length; i += 1) {
+    const ca = a.conversations[i]!;
+    const cb = b.conversations[i]!;
+    if (ca.threadId !== cb.threadId || ca.running !== cb.running || ca.needsYou !== cb.needsYou) return false;
+  }
+  return true;
 }
 
 export function publishSceneSignals(next: SceneSignals): void {

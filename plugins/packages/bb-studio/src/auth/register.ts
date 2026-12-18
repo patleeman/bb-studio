@@ -60,7 +60,7 @@ export function registerAuth(bb: BbPluginApi, every: (name: string, everyMs: num
     },
     terminal: terminalAdapter(bb.sdk),
     kv: bb.storage.kv,
-    changed: () => bb.realtime.publish(STUDIO_REALTIME_CHANNEL, { pluginId: "studio" }),
+    changed: () => bb.realtime.publish(STUDIO_REALTIME_CHANNEL, { pluginId: "studio", topics: ["accounts"] }),
     log: (message) => bb.log.info(message),
   });
   bb.rpc.register(authContract, {

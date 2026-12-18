@@ -28,7 +28,7 @@ export type TaskToolOptions = { links?: SpawnLinks; check?: () => Promise<TaskPr
 // rows (areas, automations' runs and findings, and older phone builds acting
 // on an old card).
 export function registerTasks(bb: BbPluginApi, db: Database.Database, post: Post, send: Send = async (threadId, text) => { await bb.sdk.threads.send({ threadId, mode: "auto", input: [{ type: "text", text, mentions: [], visibility: "agent-only" }] } as never); }, moved: (task: Task) => void = () => {}, options: TaskToolOptions = {}) {
-  const store = new TaskStore(db, () => { void bb.realtime.publish(STUDIO_REALTIME_CHANNEL, { pluginId: "studio" } as never); });
+  const store = new TaskStore(db, () => { void bb.realtime.publish(STUDIO_REALTIME_CHANNEL, { pluginId: "studio", topics: ["tasks"] } as never); });
   const links = options.links ?? new SpawnLinks({ store, dir: new ThreadDirectory(db), thread: async (threadId) => asFact(await bb.sdk.threads.get({ threadId } as never).catch(() => null)) });
   const notes = (...parts: (string | null | undefined)[]) => parts.filter((p): p is string => !!p).join(" ") || null;
   const caller = (ctx: Ctx) => (ctx.threadId ? `thread:${ctx.threadId}` : null);

@@ -80,7 +80,7 @@ export async function bootstrapStorage(bb: BbPluginApi) {
   const recordActivity = (event: Parameters<StudioServices["recordActivity"]>[0]) => {
     const id = services.recordActivity(event);
     changes.append(null);
-    bb.realtime.publish(STUDIO_REALTIME_CHANNEL, { pluginId: "studio" });
+    bb.realtime.publish(STUDIO_REALTIME_CHANNEL, { pluginId: "studio", topics: ["items"] });
     return id;
   };
 

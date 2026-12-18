@@ -102,15 +102,16 @@ export function linkRecordingMentions(open: (href: string) => void, signal: Abor
         }
         continue;
       }
-      if (record.removedNodes.length > 0 && originals.size > 0) {
-        needFullPrune = true;
-        dirty = true;
+      if (!needFullPrune && record.removedNodes.length > 0 && originals.size > 0) {
+        for (const node of record.removedNodes) {
+          if (node instanceof HTMLElement) { needFullPrune = true; dirty = true; break; }
+        }
       }
       for (const node of record.addedNodes) {
-        if (node instanceof Element) {
-          pendingNodes.add(node);
-          dirty = true;
-        }
+        if (!(node instanceof HTMLElement)) continue;
+        if (node.firstElementChild === null && !node.hasAttribute("data-prompt-mention")) continue;
+        pendingNodes.add(node);
+        dirty = true;
       }
     }
     if (dirty) scheduleFlush();

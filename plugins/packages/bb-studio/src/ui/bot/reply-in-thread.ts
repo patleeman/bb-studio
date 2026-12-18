@@ -1,4 +1,5 @@
 import type { SideThreadView } from "../../contract";
+import { subscribePathname } from "../../kit/app/route";
 
 const FOOTER = "data-studio-thread-footer";
 const REFRESH_MS = 10_000;
@@ -140,12 +141,20 @@ export function mountSideThreadRows(
   const hasRelevantElementNode = (list: NodeList) => {
     for (let i = 0; i < list.length; i += 1) {
       const node = list[i]!;
-      if (node.nodeType === 1 && !INLINE_TAGS.has((node as Element).tagName)) return true;
+      if (node instanceof HTMLElement && !INLINE_TAGS.has(node.tagName)) return true;
     }
     return false;
   };
   const observer = new MutationObserver((records) => {
-    if (records.every((record) => (!hasRelevantElementNode(record.addedNodes) && !hasRelevantElementNode(record.removedNodes)) || ours(record.target) || (record.addedNodes.length + record.removedNodes.length > 0 && [...record.addedNodes, ...record.removedNodes].every(ours)))) return;
+    let relevant = false;
+    for (const record of records) {
+      if (!hasRelevantElementNode(record.addedNodes) && !hasRelevantElementNode(record.removedNodes)) continue;
+      if (ours(record.target)) continue;
+      if (record.addedNodes.length + record.removedNodes.length > 0 && [...record.addedNodes, ...record.removedNodes].every(ours)) continue;
+      relevant = true;
+      break;
+    }
+    if (!relevant) return;
     const path = location.pathname;
     const threadId = threadInPath(path);
     const known = threadId ? chats.get(threadId) : undefined;
@@ -153,6 +162,7 @@ export function mountSideThreadRows(
     schedule();
   });
   observer.observe(document.body, { childList: true, subtree: true });
+  const unsubPath = subscribePathname(schedule);
   const timer = setInterval(() => {
     if (document.visibilityState === "hidden") return;
     const path = location.pathname;
@@ -161,10 +171,11 @@ export function mountSideThreadRows(
     const needsFetch = !!threadId && (!known || (known.data.chat && Date.now() - known.at > REFRESH_MS));
     if (path === lastPath && !needsFetch && !footers.size) return;
     schedule();
-  }, 1000);
+  }, REFRESH_MS);
   signal.addEventListener("abort", () => {
     disposed = true;
     observer.disconnect();
+    unsubPath();
     clearInterval(timer);
     if (frame !== undefined) cancelAnimationFrame(frame);
     for (const host of footers.keys()) host.remove();

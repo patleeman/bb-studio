@@ -111,7 +111,7 @@ export function setupBotThreads({
   const botThreadsChanged = (changes: readonly BotChange[]) => {
     // Work that finishes after a reload changes nothing on screen: the new instance publishes.
     if (isDisposed()) return;
-    botThreadsSignal ??= setTimeout(() => { botThreadsSignal = null; bb.realtime.publish(STUDIO_REALTIME_CHANNEL, { pluginId: "studio" }); }, 250);
+    botThreadsSignal ??= setTimeout(() => { botThreadsSignal = null; bb.realtime.publish(STUDIO_REALTIME_CHANNEL, { pluginId: "studio", topics: ["threads"] }); }, 250);
     botSignal.add(changes);
     if (changes.some((change) => change.kinds.includes("needs-you"))) for (const listener of needsYouListeners) listener();
   };

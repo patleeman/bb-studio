@@ -499,12 +499,12 @@ export function registerStudioRpc({
       const delegated = await providerComments.create(input);
       const comment = delegated ?? services.addComment(input);
       changes.append(null);
-      bb.realtime.publish(STUDIO_REALTIME_CHANNEL, { pluginId: "studio" });
+      bb.realtime.publish(STUDIO_REALTIME_CHANNEL, { pluginId: "studio", topics: ["items", "pages"] });
       return { comment };
     },
     commentResolve: async ({ ref, id, resolved }) => {
       const ok = (await providerComments.resolve(ref, id, resolved)) ?? services.resolveComment(ref, id, resolved);
-      if (ok) { changes.append(null); bb.realtime.publish(STUDIO_REALTIME_CHANNEL, { pluginId: "studio" }); }
+      if (ok) { changes.append(null); bb.realtime.publish(STUDIO_REALTIME_CHANNEL, { pluginId: "studio", topics: ["items", "pages"] }); }
       return { ok };
     },
     "studio_tools.search": (input) => studioTools.search(input),

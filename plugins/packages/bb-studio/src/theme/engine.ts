@@ -239,9 +239,13 @@ export class ThemeEngine {
   }
 
   setSignals(next: SceneSignals): void {
+    const prevSlots = this.workerSlotMap;
+    const prevNeedsYou = needsYou(this.signals);
     const events = sceneEvents(this.signals, next);
     this.signals = next;
-    this.workerSlotMap = workerSlots(next.workers);
+    const nextSlots = workerSlots(next.workers);
+    this.workerSlotMap = nextSlots;
+    let addedRipple = false;
     const appearance = this.shown?.appearance;
     const live = this.top()?.renderer;
     if (appearance && live && this.currentMode() === "run") {
@@ -249,9 +253,18 @@ export class ThemeEngine {
         if (event.kind === "finished" && !appearance.effects.finished) continue;
         if (event.kind === "error" && !appearance.effects.error) continue;
         this.ripples.push({ x: event.x, y: event.y, start: this.sceneTime, kind: event.kind === "error" ? 2 : 1 });
+        addedRipple = true;
       }
       this.ripples = this.ripples.slice(-MAX_RIPPLES);
     }
+    const nextNeedsYou = needsYou(next);
+    let slotsChanged = prevSlots.size !== nextSlots.size;
+    if (!slotsChanged) {
+      for (const [id, slot] of nextSlots) {
+        if (prevSlots.get(id) !== slot) { slotsChanged = true; break; }
+      }
+    }
+    if (!addedRipple && !slotsChanged && prevNeedsYou === nextNeedsYou) return;
     for (const layer of this.layers) layer.drawnStill = false;
     this.lastDrawAt = null;
     this.wake();

@@ -77,7 +77,7 @@ export async function setupHubWiring({
   };
   let disposed = false;
   const workspace = new WorkspacePresence();
-  const searchIndex = new SearchIndex(db, hub, () => { if (!disposed) bb.realtime.publish(STUDIO_REALTIME_CHANNEL, { pluginId: "studio" }); });
+  const searchIndex = new SearchIndex(db, hub, () => { if (!disposed) bb.realtime.publish(STUDIO_REALTIME_CHANNEL, { pluginId: "studio", topics: ["items"] }); });
   bb.onDispose(() => {
     disposed = true;
     searchIndex.dispose();
@@ -88,7 +88,8 @@ export async function setupHubWiring({
     if (disposed) return { ok: true };
     await recordProviderChanges(hub, changes, pluginId, ids, removed);
     if (disposed) return { ok: true };
-    bb.realtime.publish(STUDIO_REALTIME_CHANNEL, { pluginId, ids, removed });
+    const topics = pluginId === "pages" ? ["items", "pages"] : pluginId === "talk" ? ["items", "recordings"] : ["items"];
+    bb.realtime.publish(STUDIO_REALTIME_CHANNEL, { pluginId, ids, removed, topics });
     return { ok: true };
   }
   onStudioChangedReady(studioChanged);
@@ -129,9 +130,10 @@ export async function setupHubWiring({
   const updateThread = (threadId: string, state: string) => {
     if (disposed) return;
     pendingThreadChecks.delete(threadId);
-    for (const found of services.threadsForThread(threadId)) services.linkThread({ ...found, state, updatedAt: Date.now() });
+    const linked = services.threadsForThread(threadId);
+    for (const found of linked) services.linkThread({ ...found, state, updatedAt: Date.now() });
     changes.append(null);
-    bb.realtime.publish(STUDIO_REALTIME_CHANNEL, { pluginId: "studio" });
+    bb.realtime.publish(STUDIO_REALTIME_CHANNEL, { pluginId: "studio", topics: linked.length ? ["threads", "items"] : ["threads"] });
   };
   bb.events.on("thread.active", ({ thread }) => updateThread(thread.id, "working"));
   bb.events.on("thread.idle", ({ thread }) => updateThread(thread.id, "idle"));
@@ -168,7 +170,7 @@ export async function setupHubWiring({
       }
       if (refs.length) {
         changes.append(null);
-        bb.realtime.publish(STUDIO_REALTIME_CHANNEL, { pluginId: "studio" });
+        bb.realtime.publish(STUDIO_REALTIME_CHANNEL, { pluginId: "studio", topics: ["threads", "items"] });
       }
       checkedThreads.add(thread.id);
     } finally {
@@ -198,7 +200,7 @@ export async function setupHubWiring({
   bb.events.on("interaction.pending", () => {
     if (disposed) return;
     changes.append(null);
-    bb.realtime.publish(STUDIO_REALTIME_CHANNEL, { pluginId: "studio" });
+    bb.realtime.publish(STUDIO_REALTIME_CHANNEL, { pluginId: "studio", topics: ["threads"] });
   });
   /** Every window's sidebar refetches its tabs. */
   const tabsChanged = () => bb.realtime.publish(TABS_CHANNEL, {});
@@ -249,9 +251,9 @@ export async function setupHubWiring({
       }))
       .sort((a, b) => b.updatedAt - a.updatedAt);
   /** Open collections refetch, as when an add-on's items change. */
-  const tagsChanged = () => {
+  const tagsChanged = (topics?: readonly string[]) => {
     changes.append(null);
-    bb.realtime.publish(STUDIO_REALTIME_CHANNEL, { pluginId: "studio" });
+    bb.realtime.publish(STUDIO_REALTIME_CHANNEL, topics?.length ? { pluginId: "studio", topics } : { pluginId: "studio" });
   };
   /** Deletes an add-on's items and forgets their tags, stars and tabs. */
   const deleteItems = async (pluginId: string, ids: string[]) => {

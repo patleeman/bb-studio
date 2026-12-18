@@ -59,7 +59,7 @@ export function setHostPathname(next: string | null): void {
   checkPathname();
 }
 
-function subscribe(notify: () => void): () => void {
+export function subscribePathname(notify: () => void): () => void {
   subscribers.add(notify);
   if (subscribers.size === 1) {
     pathname = current();
@@ -73,5 +73,5 @@ function subscribe(notify: () => void): () => void {
 }
 
 export function usePathname(): string {
-  return useSyncExternalStore(subscribe, current, () => "/");
+  return useSyncExternalStore(subscribePathname, current, () => "/");
 }

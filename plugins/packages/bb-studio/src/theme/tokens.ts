@@ -123,7 +123,7 @@ export const HALO_SELECTORS = {
 
 const TABLES = `${GLASS} [data-thread-window] [data-markdown-preview]`;
 export const TABLE_CSS = `
-${TABLES} .overflow-x-auto:has(> table) { background: var(--studio-glass-transcript); -webkit-backdrop-filter: blur(var(--studio-blur-transcript)) saturate(var(--studio-glass-saturate)); backdrop-filter: blur(var(--studio-blur-transcript)) saturate(var(--studio-glass-saturate)); border-radius: var(--studio-card-radius); box-shadow: 0 14px 40px -14px color-mix(in oklab, black 35%, transparent); }
+${TABLES} .overflow-x-auto:has(> table) { background: var(--studio-glass-transcript); border-radius: var(--studio-card-radius); box-shadow: 0 14px 40px -14px color-mix(in oklab, black 35%, transparent); }
 ${TABLES} :has(> .overflow-x-auto > table)::before, ${TABLES} :has(> .overflow-x-auto > table)::after { display: none; }
 ${TABLES} table { border: 0; }
 ${TABLES} table :is(th, td) { border: 0; border-bottom: 1px solid color-mix(in oklab, var(--ink) 8%, transparent); }

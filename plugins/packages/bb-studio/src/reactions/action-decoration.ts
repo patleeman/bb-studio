@@ -90,14 +90,14 @@ export function mountActionDecoration(settings: MenuSettings, signal: AbortSigna
     let addedAny = false;
     for (const record of records) {
       for (const node of record.addedNodes) {
-        if (node instanceof Element && !node.hasAttribute("data-emoji-react-glyph")) {
-          pendingRoots.add(node);
-          addedAny = true;
-        }
+        if (!(node instanceof HTMLElement) || node.hasAttribute("data-emoji-react-glyph")) continue;
+        if (node.firstElementChild === null && !node.hasAttribute("data-plugin-icon-asset")) continue;
+        pendingRoots.add(node);
+        addedAny = true;
       }
-      if (!needsPrune && record.removedNodes.length > 0) {
+      if (!needsPrune && edited.size > 0 && record.removedNodes.length > 0) {
         for (const node of record.removedNodes) {
-          if (node instanceof Element) { needsPrune = true; break; }
+          if (node instanceof HTMLElement) { needsPrune = true; break; }
         }
       }
     }

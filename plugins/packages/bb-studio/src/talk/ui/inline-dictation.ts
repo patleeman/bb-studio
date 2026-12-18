@@ -197,34 +197,61 @@ export function useInlineDictation(enabled: boolean): HTMLElement | null {
     style.textContent = CSS;
     document.head.append(style);
     let dock: { anchor: Element; host: HTMLElement; remove(): void } | null = null;
+    let frame = 0;
+    let scrollAttached = false;
+    const schedule = () => {
+      if (!frame) frame = requestAnimationFrame(() => { frame = 0; sync(); });
+    };
+    const setScrollListeners = (active: boolean) => {
+      if (active === scrollAttached) return;
+      scrollAttached = active;
+      if (active) {
+        window.addEventListener("resize", schedule);
+        document.addEventListener("scroll", schedule, { capture: true, passive: true });
+      } else {
+        window.removeEventListener("resize", schedule);
+        document.removeEventListener("scroll", schedule, true);
+      }
+    };
     const sync = () => {
       const field = talk.getState().field;
+      const targetConnected = !!(field ? findField(field.key) : talk.dictationComposer()?.isConnected);
       const anchor = field ? fieldDock(field.key) : inlineMic(talk.dictationComposer());
+      setScrollListeners(Boolean(anchor || targetConnected));
       if (anchor === dock?.anchor && dock.host.isConnected) return;
       dock?.remove();
       dock = !anchor ? null : field ? mountFieldDock(anchor) : mountInlineDock(anchor as HTMLButtonElement);
       setSlot(dock?.host ?? null);
     };
-    let frame = 0;
-    const schedule = () => {
-      if (!frame) frame = requestAnimationFrame(() => { frame = 0; sync(); });
+    const isRelevantMutation = (records: readonly MutationRecord[]): boolean => {
+      if (dock && !dock.host.isConnected) return true;
+      for (const record of records) {
+        if (record.type === "attributes") {
+          if (record.target instanceof HTMLElement) return true;
+          continue;
+        }
+        if (record.target instanceof HTMLElement && record.target.closest("[data-talk-inline-host]")) continue;
+        for (const node of record.addedNodes) {
+          if (node instanceof HTMLElement && !node.hasAttribute("data-talk-inline-host")) return true;
+        }
+        for (const node of record.removedNodes) {
+          if (node instanceof HTMLElement && !node.hasAttribute("data-talk-inline-host")) return true;
+        }
+      }
+      return false;
     };
-    const observer = new MutationObserver(schedule);
-    observer.observe(document.body, { childList: true, subtree: true });
-    // Attribute changes may hide a pane without unmounting it. Keep this
-    // separate from the meter's per-frame style updates.
-    const timer = window.setInterval(sync, 500);
+    const observer = new MutationObserver((records) => {
+      if (isRelevantMutation(records)) schedule();
+    });
+    // Watch only visibility-hiding attributes (never style/class) to detect hidden panes without polling.
+    observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["hidden", "inert", "aria-hidden"] });
     const unsubscribe = talk.subscribe(schedule);
-    window.addEventListener("resize", schedule);
-    document.addEventListener("scroll", schedule, true);
     sync();
     return () => {
       observer.disconnect();
-      clearInterval(timer);
       cancelAnimationFrame(frame);
       unsubscribe();
-      window.removeEventListener("resize", schedule);
-      document.removeEventListener("scroll", schedule, true);
+      setScrollListeners(false);
       dock?.remove();
       style.remove();
       setSlot(null);

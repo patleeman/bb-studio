@@ -69,6 +69,10 @@ export class PresenceLoop {
     const seen = this.seen;
     seen.length = 0;
     for (const item of this.items) if (item.visible()) seen.push(item);
+    if (seen.length === 0) {
+      if (this.items.size > 0 && this.live()) this.handle = this.env.request(this.tick);
+      return;
+    }
     for (let i = 0; i < seen.length; i++) {
       const item = seen[i]!;
       this.owed.set(item, Math.min(MAX_OWED, (this.owed.get(item) ?? 0) + dt));

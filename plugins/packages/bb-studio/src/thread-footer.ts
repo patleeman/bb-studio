@@ -86,17 +86,19 @@ type ThreadRead = {
 
 /** How long one environment's Git read is reused. */
 export const CHECKOUT_TTL_MS = 60_000;
-/** How long the footer waits on Git before showing the stored branch. */
-export const GIT_TIMEOUT_MS = 4_000;
+/** How long a background Git status refresh waits before giving up. */
+export const GIT_TIMEOUT_MS = 1_500;
 /** How long a provider whose catalog failed to load isn't asked again. */
 export const CATALOG_RETRY_MS = 60_000;
+
+type CacheEntry = { at: number; value: Live; pending: Promise<void> | null };
 
 /**
  * Reads a thread's footer facts; one per server, so the Git cache is shared.
  * `now` and `gitTimeoutMs` are for tests.
  */
 export function createThreadFooter(sdk: Sdk, now: () => number = Date.now, gitTimeoutMs = GIT_TIMEOUT_MS): (threadId: string) => Promise<ThreadFooter | null> {
-  const cache = new Map<string, { at: number; live: Promise<Live> }>();
+  const cache = new Map<string, CacheEntry>();
   const names = new ModelNames(async (providerId) => (await sdk.providers.models({ providerId })).models as readonly { model?: string | null; displayName?: string | null }[], undefined, now, CATALOG_RETRY_MS);
   const readGit = async (environmentId: string): Promise<Live> => {
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -106,15 +108,32 @@ export function createThreadFooter(sdk: Sdk, now: () => number = Date.now, gitTi
     const status = await Promise.race([read, timeout]).finally(() => clearTimeout(timer));
     return status?.outcome === "available" ? { checkout: checkoutLabel(status.workspace.checkout) } : status?.outcome === "not_applicable" ? "none" : null;
   };
-  // The live checkout: a label, "none" when it isn't a git checkout, null when Git can't be read in time.
-  // The pending read is kept, so requests at the same time share it.
-  const liveCheckout = (environmentId: string): Promise<Live> => {
+  // Non-blocking stale-while-revalidate checkout lookup: never stalls the RPC
+  // waiting on bb--git. On a cache miss or expired TTL, returns any stale value
+  // (or null so the caller falls back to stored branchName) immediately while
+  // kicking off one deduplicated background refresh.
+  const liveCheckout = (environmentId: string): Live => {
     const hit = cache.get(environmentId);
-    if (hit && now() - hit.at < CHECKOUT_TTL_MS) return hit.live;
-    const live = readGit(environmentId);
-    cache.set(environmentId, { at: now(), live });
-    if (cache.size > 200) cache.delete(cache.keys().next().value!);
-    return live;
+    if (hit && hit.at > 0 && now() - hit.at < CHECKOUT_TTL_MS) return hit.value;
+    const entry: CacheEntry = hit ?? { at: 0, value: null, pending: null };
+    if (!hit) {
+      cache.set(environmentId, entry);
+      if (cache.size > 200) cache.delete(cache.keys().next().value!);
+    }
+    if (!entry.pending) {
+      entry.pending = readGit(environmentId)
+        .then((next) => {
+          if (next !== null || entry.value === null) entry.value = next;
+          entry.at = now();
+        })
+        .catch(() => {
+          entry.at = now();
+        })
+        .finally(() => {
+          entry.pending = null;
+        });
+    }
+    return entry.value;
   };
   return async (threadId) => {
     const [thread, options] = await Promise.all([
@@ -124,10 +143,10 @@ export function createThreadFooter(sdk: Sdk, now: () => number = Date.now, gitTi
     if (!thread) return null;
     const environmentId = text(thread.environmentId);
     const projectId = text(thread.projectId);
-    const [project, live] = await Promise.all([
-      projectId && projectId !== PERSONAL_LEAD_PROJECT ? settle(() => sdk.projects.get({ projectId }) as Promise<{ name?: string | null } | null>) : null,
-      environmentId ? liveCheckout(environmentId) : null,
-    ]);
+    const live = environmentId ? liveCheckout(environmentId) : null;
+    const project = projectId && projectId !== PERSONAL_LEAD_PROJECT
+      ? await settle(() => sdk.projects.get({ projectId }) as Promise<{ name?: string | null } | null>)
+      : null;
     const environment = thread.environment ?? null;
     const hostId = text(thread.host?.id) ?? text(environment?.hostId);
     const hostName = text(thread.host?.name) ?? text(thread.environmentHostName);

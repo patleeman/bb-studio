@@ -113,7 +113,7 @@ export function registerPlatformRpcs({
       // Search drops an off kind's hits and indexes it again when it's back on.
       pluginIds.forEach((pluginId, index) => { if (before[index] !== builtinOn(kindSettings.current, pluginId)) void searchIndex.changed(pluginId).catch(() => {}); });
       changes.append(null);
-      for (const pluginId of pluginIds) bb.realtime.publish(STUDIO_REALTIME_CHANNEL, { pluginId });
+      for (const pluginId of pluginIds) bb.realtime.publish(STUDIO_REALTIME_CHANNEL, { pluginId, topics: ["items"] });
       return kindsState();
     },
   });

@@ -41,5 +41,6 @@ const applied = new WeakMap<HTMLElement, string>();
 export function applyHalo(element: HTMLElement, filter: string): void {
   if (applied.get(element) === filter) return;
   applied.set(element, filter);
-  element.style.filter = filter === "none" ? "" : filter;
+  const next = filter === "none" ? "" : filter;
+  if (element.style.filter !== next) element.style.filter = next;
 }

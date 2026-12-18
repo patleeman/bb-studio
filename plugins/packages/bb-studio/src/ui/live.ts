@@ -140,9 +140,84 @@ export function peekLive<M extends Method>(method: M, input: RpcInput<M>): Plugi
 /** Studio-internal RPCs that cannot be invalidated by an add-on (pages/draw/design/artifacts) item edit. */
 const STUDIO_ONLY_METHOD = /^(?:bot_|accounts\.|loops\.|themes_|presences_|needsYou\.|threads_unassigned|project_lead)/;
 
-function shouldRefreshForSignal(method: string, payload: unknown): boolean {
+/** Maps a useLive RPC method to the realtime topic(s) that can invalidate it, or null to refresh on any signal. */
+export function topicsForMethod(method: string): readonly string[] | null {
+  if (method.startsWith("councils.")) return ["councils"];
+  if (method.startsWith("accounts.") || method.startsWith("auth.")) return ["accounts"];
+  if (method.startsWith("loops.") || method.startsWith("tasks.")) return ["tasks"];
+  if (method.startsWith("needsYou.")) return ["threads", "tasks"];
+  switch (method) {
+    case "bot_library":
+    case "newtab_recents":
+      return ["items", "pages", "recordings", "threads"];
+    case "tabs":
+      return ["items", "pages", "recordings", "tabs"];
+    case "themes_list":
+      return ["themes", "bots"];
+    case "presences_list":
+      return ["presences", "bots"];
+    case "bot_welcome":
+      return ["threads", "accounts", "bots"];
+    case "bot_automations":
+    case "bot_automation_runs":
+    case "bot_automation_table":
+    case "bot_runners":
+    case "bot_attention":
+    case "bot_activity":
+      return ["threads", "tasks", "bots"];
+    case "bot_page_state":
+      return ["bots", "tasks"];
+    case "bot_core":
+    case "bot_profile_changes":
+    case "bot_skills":
+      return ["bots"];
+    case "bot_spaces":
+      return ["threads", "bots", "themes", "presences"];
+    case "bot_list":
+    case "bot_get":
+    case "bot_threads_view":
+    case "bot_threads_older":
+    case "bot_thread_info":
+    case "bot_thread_owner":
+    case "bot_conversations_all":
+    case "bot_conversations_search":
+    case "bot_summaries":
+    case "bot_conversation_approvals":
+    case "bot_worker_approval":
+    case "bot_finished":
+    case "bot_cache_state":
+    case "bot_chain":
+    case "bot_learning":
+    case "bot_listed_threads":
+    case "bot_maintenance_get":
+    case "bot_maintenance_threads":
+    case "bot_side_threads_for_bot":
+    case "bot_skill_history":
+    case "threads_unassigned":
+    case "recentThreads":
+    case "thread_model":
+    case "thread_footer":
+    case "project_lead":
+    case "project_leads":
+      return ["threads", "bots"];
+    default:
+      return null;
+  }
+}
+
+export function shouldRefreshForSignal(method: string, payload: unknown): boolean {
   if (typeof document !== "undefined" && document.visibilityState === "hidden") return false;
-  const pluginId = payload && typeof payload === "object" ? (payload as { pluginId?: unknown }).pluginId : undefined;
+  const record = payload && typeof payload === "object" ? (payload as { pluginId?: unknown; topics?: unknown }) : null;
+  const topics = Array.isArray(record?.topics)
+    ? record.topics.filter((topic): topic is string => typeof topic === "string" && topic.length > 0)
+    : null;
+  if (topics && topics.length > 0) {
+    const methodTopics = topicsForMethod(method);
+    if (methodTopics !== null) {
+      return methodTopics.some((topic) => topics.includes(topic));
+    }
+  }
+  const pluginId = record?.pluginId;
   if (typeof pluginId === "string" && pluginId !== "studio" && STUDIO_ONLY_METHOD.test(method)) return false;
   return true;
 }

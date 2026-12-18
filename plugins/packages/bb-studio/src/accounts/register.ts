@@ -50,7 +50,7 @@ export function registerAccounts(bb: BbPluginApi, db: Database.Database, auth: A
       return { providerId: thread.providerId ?? null, mirrored: isMirrored(dataDir, threadId) };
     },
     store: new WarningStore(db),
-    changed: () => bb.realtime.publish(STUDIO_REALTIME_CHANNEL, { pluginId: "studio" }),
+    changed: () => bb.realtime.publish(STUDIO_REALTIME_CHANNEL, { pluginId: "studio", topics: ["accounts"] }),
     timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
   });
   bb.rpc.register(accountsContract, {

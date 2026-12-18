@@ -40,7 +40,7 @@ export function endsCard(card: WorkCard, thread: WorkerThread): boolean {
 }
 
 export function registerWorkCards(bb: BbPluginApi, db: Database.Database, options: { read?: TimelineReader; thread?: ThreadReader; moved?(task: Task): void } = {}) {
-  const store = new WorkCardStore(db, () => { void bb.realtime.publish(STUDIO_REALTIME_CHANNEL, { pluginId: "studio" } as never); });
+  const store = new WorkCardStore(db, () => { void bb.realtime.publish(STUDIO_REALTIME_CHANNEL, { pluginId: "studio", topics: ["tasks"] } as never); });
   const read: TimelineReader = options.read ?? (async (threadId, cursor) => await bb.sdk.threads.timeline({ threadId, segmentLimit: 40, ...(cursor ? { beforeAnchorSeq: String(cursor.anchorSeq), beforeAnchorId: cursor.anchorId } : {}) } as never) as unknown as TimelinePage);
   const tried = new Map<string, number>();
   const place = async (card: WorkCard): Promise<WorkCard> => {

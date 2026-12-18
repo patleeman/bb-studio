@@ -427,38 +427,49 @@ function applySearchHighlights(query: string, currentRow: HTMLElement | null): v
   if (currentRanges.length) highlights.set("studio-vim-search-current", new g.Highlight(...currentRanges));
 }
 
+const markedPaneEls = new Set<HTMLElement>();
+let markedCaretEl: HTMLElement | null = null;
+let markedRowEl: HTMLElement | null = null;
+
 function clearRowHighlight(): void {
-  if (typeof document === "undefined") return;
-  for (const el of document.querySelectorAll<HTMLElement>(`[${ROW_ATTR}]`)) {
-    el.removeAttribute(ROW_ATTR);
+  if (markedRowEl) {
+    markedRowEl.removeAttribute(ROW_ATTR);
+    markedRowEl = null;
   }
   clearSearchHighlights();
 }
 
-function clearPaneVisuals(): void {
-  if (typeof document === "undefined") return;
-  for (const el of document.querySelectorAll<HTMLElement>(`[${ACTIVE_ATTR}], [${DIM_ATTR}], [${CARET_ATTR}]`)) {
+function clearMarkedPaneAndCaret(): void {
+  for (const el of markedPaneEls) {
     el.removeAttribute(ACTIVE_ATTR);
     el.removeAttribute(DIM_ATTR);
-    el.removeAttribute(CARET_ATTR);
   }
+  markedPaneEls.clear();
+  if (markedCaretEl) {
+    markedCaretEl.removeAttribute(CARET_ATTR);
+    markedCaretEl = null;
+  }
+}
+
+function clearPaneVisuals(): void {
+  clearMarkedPaneAndCaret();
   clearRowHighlight();
 }
 
 function syncPaneVisuals(): void {
   if (typeof document === "undefined") return;
-  for (const el of document.querySelectorAll<HTMLElement>(`[${ACTIVE_ATTR}], [${DIM_ATTR}], [${CARET_ATTR}]`)) {
-    el.removeAttribute(ACTIVE_ATTR);
-    el.removeAttribute(DIM_ATTR);
-    el.removeAttribute(CARET_ATTR);
-  }
   if (!state.enabled) {
-    clearRowHighlight();
+    if (markedPaneEls.size === 0 && !markedCaretEl && !markedRowEl) return;
+    clearPaneVisuals();
     return;
   }
+  clearMarkedPaneAndCaret();
   const panes: VimPane[] = ["sidebar", "chat", "composer", "workbench"];
   const activeEl = findPaneElement(state.pane);
-  if (activeEl) activeEl.setAttribute(ACTIVE_ATTR, "true");
+  if (activeEl) {
+    activeEl.setAttribute(ACTIVE_ATTR, "true");
+    markedPaneEls.add(activeEl);
+  }
   for (const p of panes) {
     if (p === state.pane) continue;
     const el = findPaneElement(p);
@@ -466,13 +477,17 @@ function syncPaneVisuals(): void {
     // Never dim an ancestor of the active pane (e.g. simple DOMs where composer sits inside [data-thread-window]).
     if (activeEl && el.contains(activeEl)) continue;
     el.setAttribute(DIM_ATTR, "true");
+    markedPaneEls.add(el);
   }
   if (state.inComposer && state.mode === "normal") {
     ensureSearchHighlightStyles();
     const activeEd = document.activeElement instanceof HTMLElement && isMultiLineEditorTarget(document.activeElement)
       ? document.activeElement
       : findComposerElement();
-    activeEd?.setAttribute(CARET_ATTR, "normal");
+    if (activeEd) {
+      activeEd.setAttribute(CARET_ATTR, "normal");
+      markedCaretEl = activeEd;
+    }
   }
   if (state.pane !== "chat" || state.inComposer || state.mode === "insert") {
     clearRowHighlight();
@@ -499,6 +514,7 @@ function highlightRow(row: HTMLElement | null): void {
   }
   focusedRowId = row.dataset.timelineRowId ?? null;
   row.setAttribute(ROW_ATTR, "true");
+  markedRowEl = row;
   const scroller = findChatScrollContainer();
   if (scroller && typeof WheelEvent === "function") {
     scroller.dispatchEvent(new WheelEvent("wheel", { deltaY: -120, bubbles: true }));

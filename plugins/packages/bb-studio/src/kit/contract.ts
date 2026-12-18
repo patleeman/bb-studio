@@ -35,8 +35,28 @@ export const STUDIO_PANEL_PATH = "studio";
 /** The RPC an add-on calls on Studio when its items change. */
 export const STUDIO_CHANGED_METHOD = "studio_changed";
 export const STUDIO_CHANGED_MAX_IDS = 500;
-/** Studio's realtime channel; payload `{ pluginId, ids?, removed? }`. */
+/** Studio's realtime channel; payload `{ pluginId, ids?, removed?, topics? }`. */
 export const STUDIO_REALTIME_CHANNEL = "studio-changed";
+
+export type StudioRealtimeTopic =
+  | "threads"
+  | "tasks"
+  | "councils"
+  | "accounts"
+  | "items"
+  | "pages"
+  | "recordings"
+  | "bots"
+  | "themes"
+  | "presences"
+  | "tabs";
+
+export interface StudioRealtimePayload {
+  pluginId: string;
+  ids?: readonly string[];
+  removed?: readonly string[];
+  topics?: readonly string[];
+}
 
 /**
  * Kinds built into Studio, by the plugin id they had as add-ons (their item

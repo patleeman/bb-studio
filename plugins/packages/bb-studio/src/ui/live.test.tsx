@@ -2,13 +2,13 @@
 import { act, Component, type ReactNode } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, expectTypeOf, it, vi } from "vitest";
-import { LIVE_IDLE_TTL_MS, peekLive, resetLiveCache, useCall, useLive } from "./live";
+import { LIVE_IDLE_TTL_MS, peekLive, resetLiveCache, shouldRefreshForSignal, useCall, useLive } from "./live";
 
 const rpc = vi.hoisted(() => ({ call: vi.fn() }));
-const realtime = vi.hoisted(() => ({ listeners: new Set<() => void>(), connection: "connected" }));
+const realtime = vi.hoisted(() => ({ listeners: new Set<(payload?: unknown) => void>(), connection: "connected" }));
 vi.mock("@get-bb/plugin-sdk/app", async () => {
   const { useEffect } = await import("react");
-  return { useRealtimeConnectionState: () => realtime.connection, useRpc: () => rpc, useRealtime: (_channel: string, handler: () => void) => {
+  return { useRealtimeConnectionState: () => realtime.connection, useRpc: () => rpc, useRealtime: (_channel: string, handler: (payload?: unknown) => void) => {
     useEffect(() => { realtime.listeners.add(handler); return () => { realtime.listeners.delete(handler); }; }, [handler]);
   } };
 });
@@ -181,4 +181,55 @@ it("does not leak live entries or timers when a render aborts before commit", as
     expect(vi.getTimerCount()).toBe(0);
     expect(peekLive("bot_thread_owner", { threadId: "aborted-render" })).toBeNull();
   } finally { act(() => root.unmount()); errorSpy.mockRestore(); vi.useRealTimers(); }
+});
+
+it("scopes studio-changed realtime refreshes by topics while preserving backward compatibility without topics", async () => {
+  // Unit checks for shouldRefreshForSignal
+  expect(shouldRefreshForSignal("bot_threads_view", { pluginId: "studio", topics: ["threads"] })).toBe(true);
+  expect(shouldRefreshForSignal("councils.list", { pluginId: "studio", topics: ["threads"] })).toBe(false);
+  expect(shouldRefreshForSignal("accounts.status", { pluginId: "studio", topics: ["threads"] })).toBe(false);
+  expect(shouldRefreshForSignal("loops.scheduled", { pluginId: "studio", topics: ["threads"] })).toBe(false);
+  expect(shouldRefreshForSignal("councils.list", { pluginId: "studio", topics: ["councils"] })).toBe(true);
+  expect(shouldRefreshForSignal("accounts.status", { pluginId: "studio", topics: ["accounts"] })).toBe(true);
+  expect(shouldRefreshForSignal("loops.scheduled", { pluginId: "studio", topics: ["tasks"] })).toBe(true);
+  expect(shouldRefreshForSignal("needsYou.of", { pluginId: "studio", topics: ["threads"] })).toBe(true);
+  expect(shouldRefreshForSignal("needsYou.of", { pluginId: "studio", topics: ["tasks"] })).toBe(true);
+  expect(shouldRefreshForSignal("bot_library", { pluginId: "pages", topics: ["items", "pages"] })).toBe(true);
+  expect(shouldRefreshForSignal("bot_threads_view", { pluginId: "pages", topics: ["items", "pages"] })).toBe(false);
+  // Backward compatibility: signals without topics still refresh all Studio queries
+  expect(shouldRefreshForSignal("councils.list", { pluginId: "studio" })).toBe(true);
+  expect(shouldRefreshForSignal("accounts.status", { pluginId: "studio" })).toBe(true);
+
+  // End-to-end useLive check: unrelated topic does not trigger RPC; matching topic and untagged signal do.
+  vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+  vi.useFakeTimers();
+  resetLiveCache();
+  rpc.call.mockReset().mockResolvedValue({ botId: "dot" });
+  function Reader() { useLive("bot_thread_owner", { threadId: "topic-test" }, { pollMs: 0 }); return null; }
+  const root = createRoot(document.createElement("div"));
+  try {
+    await act(async () => root.render(<Reader />));
+    expect(rpc.call).toHaveBeenCalledTimes(1);
+
+    // Unrelated topic ("councils") -> ignored
+    await act(async () => {
+      for (const listener of realtime.listeners) listener({ pluginId: "studio", topics: ["councils"] });
+      await vi.advanceTimersByTimeAsync(250);
+    });
+    expect(rpc.call).toHaveBeenCalledTimes(1);
+
+    // Matching topic ("threads") -> refetches
+    await act(async () => {
+      for (const listener of realtime.listeners) listener({ pluginId: "studio", topics: ["threads"] });
+      await vi.advanceTimersByTimeAsync(250);
+    });
+    expect(rpc.call).toHaveBeenCalledTimes(2);
+
+    // Legacy signal without topics -> refetches
+    await act(async () => {
+      for (const listener of realtime.listeners) listener({ pluginId: "studio" });
+      await vi.advanceTimersByTimeAsync(250);
+    });
+    expect(rpc.call).toHaveBeenCalledTimes(3);
+  } finally { act(() => root.unmount()); resetLiveCache(); vi.useRealTimers(); }
 });

@@ -55,7 +55,7 @@ export function setupTasks({
   // Old work cards' RPCs, for older phones. A task handed to the user doesn't push: what needs the user goes to the Feed (src/needs-you).
   registerWorkCards(bb, db);
   const taskThreads = new ThreadDirectory(db);
-  const linkStore = new TaskStore(db, () => { void bb.realtime.publish(STUDIO_REALTIME_CHANNEL, { pluginId: "studio" } as never); });
+  const linkStore = new TaskStore(db, () => { void bb.realtime.publish(STUDIO_REALTIME_CHANNEL, { pluginId: "studio", topics: ["tasks"] } as never); });
   const spawnLinks = new SpawnLinks({
     store: linkStore,
     dir: taskThreads,
@@ -71,7 +71,7 @@ export function setupTasks({
     thread: async (threadId) => (await bb.sdk.threads.get({ threadId })) as never,
     held: () => [],
   });
-  const automationTasks = new AutomationTasks(new TaskStore(db, () => { void bb.realtime.publish(STUDIO_REALTIME_CHANNEL, { pluginId: "studio" } as never); }), {
+  const automationTasks = new AutomationTasks(new TaskStore(db, () => { void bb.realtime.publish(STUDIO_REALTIME_CHANNEL, { pluginId: "studio", topics: ["tasks"] } as never); }), {
     sources: () => readSources(db, bots.list().map((bot) => ({ id: bot.id, name: bot.name, threadId: bot.threadId, heartbeatKey: bots.heartbeatKey(bot.id) }))),
     log: (message) => bb.log.warn(message),
     zone: () => loopTimeZone(process.env, studioSettings.current().todosTimeZone),
@@ -157,14 +157,14 @@ export function setupAreas({
   });
   void threadFacts().then((facts) => { taskStep("links", () => linkAtStart(linkStore, facts, taskThreads, bb.log)); }, (error) => bb.log.warn(`Task links: threads could not be listed: ${errorText(error)}`));
   // No task is made for a new worker any more: a worker reports to the conversation that started it.
-  const areaStore = new AreaStore(db, () => { void bb.realtime.publish(STUDIO_REALTIME_CHANNEL, { pluginId: "studio" } as never); });
+  const areaStore = new AreaStore(db, () => { void bb.realtime.publish(STUDIO_REALTIME_CHANNEL, { pluginId: "studio", topics: ["tasks"] } as never); });
   const areaUserWords = ownNameWords();
   let areaLeads: AreaLead[] = [];
   let areaLeadsRead = false;
   // Told once, when the areas are first read at start (Needs you checks then instead of minutes later).
   const areasReadListeners = new Set<() => void>();
   // Publishes like the other task stores: Handled closes an area item's task through it (handleItem).
-  const areas = new Areas(areaStore, new TaskStore(db, () => { void bb.realtime.publish(STUDIO_REALTIME_CHANNEL, { pluginId: "studio" } as never); }), {
+  const areas = new Areas(areaStore, new TaskStore(db, () => { void bb.realtime.publish(STUDIO_REALTIME_CHANNEL, { pluginId: "studio", topics: ["tasks"] } as never); }), {
     bot: () => { const bot = bots.stored(); return bot ? { id: bot.id, name: bot.name } : null; },
     runners: () => runnersFrom(db),
     caller: (threadId) => {

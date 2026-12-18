@@ -99,7 +99,7 @@ export class UserTasks {
 }
 
 export function registerUserTasks(bb: BbPluginApi, db: Database.Database, deps: UserTaskDeps) {
-  const store = new TaskStore(db, () => { void bb.realtime.publish(STUDIO_REALTIME_CHANNEL, { pluginId: "studio" } as never); });
+  const store = new TaskStore(db, () => { void bb.realtime.publish(STUDIO_REALTIME_CHANNEL, { pluginId: "studio", topics: ["tasks"] } as never); });
   const tasks = new UserTasks(store, deps);
   bb.rpc.register(tasksContract, guardTasks(db, {
     "tasks.get": ({ id }: { id: string }) => tasks.view(id),

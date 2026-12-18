@@ -104,14 +104,15 @@ export function interceptBuiltInMic(options: MicInterceptOptions, signal: AbortS
     for (const button of claimed) if (!button.isConnected) return true;
     for (const record of records) {
       if (record.addedNodes.length === 0) continue;
-      const target = record.target instanceof Element ? record.target : null;
-      if (target?.closest("[data-promptbox]")) return true;
+      let hasElement = false;
       for (const node of record.addedNodes) {
-        if (!(node instanceof Element)) continue;
+        if (!(node instanceof HTMLElement)) continue;
+        hasElement = true;
         if (node.hasAttribute("data-promptbox")) return true;
         if (SKIP_TAGS.has(node.tagName)) continue;
         if (node.firstElementChild !== null && node.querySelector("[data-promptbox]") !== null) return true;
       }
+      if (hasElement && record.target instanceof Element && record.target.closest("[data-promptbox]")) return true;
     }
     return false;
   };
@@ -125,17 +126,12 @@ export function interceptBuiltInMic(options: MicInterceptOptions, signal: AbortS
     });
   });
   observer.observe(document.body, { childList: true, subtree: true });
-  const timer = window.setInterval(() => {
-    if (document.visibilityState === "hidden") return;
-    syncKnown();
-  }, 1000);
   const unsubscribe = options.subscribe(syncKnown);
   syncAll();
   signal.addEventListener(
     "abort",
     () => {
       observer.disconnect();
-      clearInterval(timer);
       unsubscribe();
       style.remove();
       for (const button of document.querySelectorAll(`[${CLAIMED_ATTR}]`)) {

@@ -252,7 +252,7 @@ export function setupCouncils({ bb, db }: SetupCouncilsDeps): { store: CouncilSt
 
   const publishChanged = () => {
     try {
-      bb.realtime.publish(STUDIO_REALTIME_CHANNEL, { pluginId: "studio" });
+      bb.realtime.publish(STUDIO_REALTIME_CHANNEL, { pluginId: "studio", topics: ["councils"] });
     } catch {
       // ignore realtime errors during startup/shutdown
     }

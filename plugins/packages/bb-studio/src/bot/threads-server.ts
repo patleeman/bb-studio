@@ -93,7 +93,9 @@ const ACTIVITY_FILL = 3000;
 const ACTIVITY_PARALLEL = 8;
 const ACTIVITY_PER_VIEW = 20;
 
-const FACTS_TTL_MS = 3_000;
+const FACTS_TTL_MS = 5_000;
+/** Max cached threadId -> ThreadFacts entries. */
+const FACTS_CACHE_MAX = 2_000;
 /** How long the machine (host) list is cached in memory. */
 const HOSTS_TTL_MS = 60_000;
 /** Max cached environmentId -> hostId entries (an environment's host doesn't change). */
@@ -188,8 +190,23 @@ export function libraryItems(input: {
 }
 
 export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThreadsServerDeps) {
-  /** BB's view of threads, shared by the reads of one refresh. */
-  let factsCache: { at: number; key: string; facts: Map<string, ThreadFacts> } | null = null;
+  /** Per-threadId BB facts cache with TTL and in-flight coalescing. */
+  const factsById = new Map<string, { at: number; fact: ThreadFacts | null }>();
+  const factsInFlight = new Map<string, Promise<ThreadFacts | null>>();
+  const rememberFact = (id: string, at: number, fact: ThreadFacts | null) => {
+    if (factsById.has(id)) factsById.delete(id);
+    else if (factsById.size >= FACTS_CACHE_MAX) {
+      const oldest = factsById.keys().next().value;
+      if (oldest !== undefined) factsById.delete(oldest);
+    }
+    factsById.set(id, { at, fact });
+  };
+  const invalidateFacts = (...threadIds: readonly string[]) => {
+    for (const id of threadIds) {
+      factsById.delete(id);
+      factsInFlight.delete(id);
+    }
+  };
   /** Cached machine list (hostId -> name) and total host count, refreshed at most once per HOSTS_TTL_MS. */
   let hostsCache: { at: number; names: Map<string, string>; count: number } | null = null;
   let hostsInFlight: Promise<{ names: Map<string, string>; count: number }> | null = null;
@@ -253,8 +270,9 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
     };
     return { hostNameOf, multiHost: count > 1 };
   };
-  const changed = (changes: readonly BotChange[]) => { factsCache = null; deps.changed(changes); };
+  const changed = (changes: readonly BotChange[]) => { deps.changed(changes); };
   const threadChanged = (threadId: string, extra: readonly BotChangeKind[] = []) => {
+    invalidateFacts(threadId);
     const rec = store.get(threadId);
     changed(rec ? [{ botId: rec.botId, kinds: [kindOf(rec), ...extra] }] : []);
   };
@@ -285,6 +303,7 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
     if (reconcileTimer) { clearTimeout(reconcileTimer); reconcileTimer = null; }
   });
   bb.events.on("thread.created", ({ thread }) => {
+    invalidateFacts(thread.id);
     void store.created(thread as ThreadFacts).then(() => {
       if (disposed) return;
       const rec = store.get(thread.id);
@@ -303,10 +322,11 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
       try { store.reconcile(); } catch { /* the next sweep */ }
     }, 8_000);
   });
-  bb.events.on("thread.archived", ({ thread }) => store.archived(thread.id, true));
-  bb.events.on("thread.unarchived", ({ thread }) => { if (known(thread.id)) store.archived(thread.id, false); else void store.created(thread as ThreadFacts).catch(quiet); });
-  bb.events.on("thread.deleted", ({ thread }) => { store.deleted(thread.id); text.forget(thread.id); });
+  bb.events.on("thread.archived", ({ thread }) => { invalidateFacts(thread.id); store.archived(thread.id, true); });
+  bb.events.on("thread.unarchived", ({ thread }) => { invalidateFacts(thread.id); if (known(thread.id)) store.archived(thread.id, false); else void store.created(thread as ThreadFacts).catch(quiet); });
+  bb.events.on("thread.deleted", ({ thread }) => { invalidateFacts(thread.id); store.deleted(thread.id); text.forget(thread.id); });
   bb.events.on("thread.idle", ({ thread, lastAssistantText }) => {
+    invalidateFacts(thread.id);
     if (!known(thread.id)) return;
     if (store.get(thread.id)?.kind === "conversation") text.touched(thread.id);
     store.idle(thread.id, lastAssistantText);
@@ -317,20 +337,71 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
   });
   // A turn starting or failing, or a question, is real activity (BB's updated_at isn't: the importer moves it).
   for (const event of ["thread.active", "thread.failed"] as const) bb.events.on(event, ({ thread }) => {
+    invalidateFacts(thread.id);
     if (!known(thread.id)) return;
     store.touched(thread.id);
     void store.repliedSince(thread.id).catch(() => false);
     threadChanged(thread.id);
   });
-  bb.events.on("interaction.pending", ({ thread }) => { if (known(thread.id)) { store.touched(thread.id); threadChanged(thread.id, store.get(thread.id)?.kind === "conversation" ? ["needs-you"] : []); } });
+  bb.events.on("interaction.pending", ({ thread }) => { invalidateFacts(thread.id); if (known(thread.id)) { store.touched(thread.id); threadChanged(thread.id, store.get(thread.id)?.kind === "conversation" ? ["needs-you"] : []); } });
 
   const facts = async (ids: readonly string[]): Promise<Map<string, ThreadFacts>> => {
-    const key = [...new Set(ids)].sort().join(",");
-    if (factsCache && factsCache.key === key && Date.now() - factsCache.at < FACTS_TTL_MS) return factsCache.facts;
-    const at = Date.now();
-    const read = await store.facts(ids);
-    factsCache = { at, key, facts: read };
-    return read;
+    const unique = [...new Set(ids)];
+    const result = new Map<string, ThreadFacts>();
+    if (!unique.length) return result;
+    const now = Date.now();
+    const pending: Promise<readonly [string, ThreadFacts | null]>[] = [];
+    const missing: string[] = [];
+    for (const id of unique) {
+      const hit = factsById.get(id);
+      if (hit && now - hit.at < FACTS_TTL_MS) {
+        if (hit.fact) result.set(id, hit.fact);
+        continue;
+      }
+      const inflight = factsInFlight.get(id);
+      if (inflight) {
+        pending.push(inflight.then((fact) => [id, fact] as const));
+        continue;
+      }
+      missing.push(id);
+    }
+    let batchPromise: Promise<Map<string, ThreadFacts>> | null = null;
+    if (missing.length) {
+      const batchAt = Date.now();
+      const perId = new Map<string, Promise<ThreadFacts | null>>();
+      const batch = store.facts(missing).then((loaded) => {
+        for (const id of missing) {
+          const fact = loaded.get(id) ?? null;
+          if (factsInFlight.get(id) === perId.get(id)) {
+            rememberFact(id, batchAt, fact);
+            factsInFlight.delete(id);
+          }
+        }
+        return loaded;
+      }, (error) => {
+        for (const id of missing) {
+          if (factsInFlight.get(id) === perId.get(id)) factsInFlight.delete(id);
+        }
+        throw error;
+      });
+      for (const id of missing) {
+        const entryPromise = batch.then((loaded) => loaded.get(id) ?? null);
+        perId.set(id, entryPromise);
+        factsInFlight.set(id, entryPromise);
+      }
+      batchPromise = batch;
+    }
+    if (pending.length) {
+      const resolved = await Promise.all(pending);
+      for (const [id, fact] of resolved) {
+        if (fact) result.set(id, fact);
+      }
+    }
+    if (batchPromise) {
+      const loaded = await batchPromise;
+      for (const [id, fact] of loaded) result.set(id, fact);
+    }
+    return result;
   };
   const botOrCurrent = (botId: string | undefined): string | null => {
     const bots = deps.bots();
@@ -351,18 +422,53 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
    * BB's output. A row filled with nothing ("") is looked at again once per
    * run, for a reply that came before Studio read its events.
    */
-  const fillLatest = async (botId: string) => {
+  const fillLatest = async (botId: string): Promise<boolean> => {
     const missing = [...store.missingLatest(botId, LATEST_FILL), ...store.emptyLatest(botId, LATEST_FILL).filter((threadId) => !rechecked.has(threadId))].slice(0, LATEST_FILL);
+    if (!missing.length) return false;
+    let updated = false;
     await Promise.all(missing.map(async (threadId) => {
+      if (disposed) return;
       rechecked.add(threadId);
       const events = await bb.sdk.threads.events.list({ threadId, order: "desc", limit: "60", types: ["item/completed"] } as never).catch(() => []) as { data?: { item?: { type?: string; text?: string } } }[];
+      if (disposed) return;
       const reply = events.map((event) => event.data?.item).find((item) => item?.type === "agentMessage" && !!latestLine(item.text))?.text ?? null;
-      if (reply) { store.fillLatest(threadId, reply, true, await store.mentionTitles(reply)); return; }
+      if (reply) {
+        const titles = await store.mentionTitles(reply);
+        if (disposed) return;
+        store.fillLatest(threadId, reply, true, titles);
+        updated = true;
+        return;
+      }
       const output = await bb.sdk.threads.output({ threadId }).catch(() => null) as { output?: string | null } | null;
-      store.fillLatest(threadId, output?.output ?? null, false, await store.mentionTitles(output?.output));
+      if (disposed) return;
+      const titles = await store.mentionTitles(output?.output);
+      if (disposed) return;
+      store.fillLatest(threadId, output?.output ?? null, false, titles);
+      if (output?.output) updated = true;
     }));
+    return updated;
   };
   const rechecked = new Set<string>();
+  const fillLatestInFlight = new Set<string>();
+  let fillActivityInFlight = false;
+  const scheduleFill = (botId: string) => {
+    if (disposed) return;
+    if (!fillLatestInFlight.has(botId)) {
+      const hasMissing = store.missingLatest(botId, 1).length > 0 || store.emptyLatest(botId, LATEST_FILL).some((threadId) => !rechecked.has(threadId));
+      if (hasMissing) {
+        fillLatestInFlight.add(botId);
+        void fillLatest(botId).then((updated) => {
+          if (!disposed && updated) changed([{ botId, kinds: ["conversations"] }]);
+        }).catch(() => {}).finally(() => { fillLatestInFlight.delete(botId); });
+      }
+    }
+    if (!fillActivityInFlight && store.missingActivity(1).length > 0) {
+      fillActivityInFlight = true;
+      void fillActivity(ACTIVITY_PER_VIEW).then((updated) => {
+        if (!disposed && updated > 0) changed([{ botId, kinds: ["conversations", "workers"] }]);
+      }).catch(() => {}).finally(() => { fillActivityInFlight = false; });
+    }
+  };
 
   /** Each conversation row with its Workspace's open tab count. */
   const withTabCounts = <T extends { conversations: readonly ConversationRow[] }>(view: T): T => {
@@ -383,13 +489,18 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
   };
   /** One Bot's rows with BB's view of them, for the sidebar and its "N older" lists. */
   const botRows = async (id: string) => {
-    await Promise.all([fillLatest(id).catch(() => {}), fillActivity(ACTIVITY_PER_VIEW).catch(() => 0)]);
+    scheduleFill(id);
     const records = store.all(id);
     const listed = records.filter((rec) => rec.archivedAt === null);
     const raisedBy = listed.flatMap((rec) => rec.needsYou?.source && store.get(rec.needsYou.source)?.kind === "worker" ? [rec.needsYou.source] : []);
     const links = [...listed.flatMap((rec) => [rec.forkedFrom?.threadId, rec.ownerConversationId].filter((each): each is string => !!each)), ...raisedBy];
-    const threads = await facts([...listed.map((rec) => rec.threadId), ...links]);
-    const readAt = factsCache?.at ?? Date.now();
+    const factIds = [...listed.map((rec) => rec.threadId), ...links];
+    const threads = await facts(factIds);
+    let readAt = Date.now();
+    for (const threadId of factIds) {
+      const hit = factsById.get(threadId);
+      if (hit && hit.at < readAt) readAt = hit.at;
+    }
     const others = links.filter((link) => !records.some((rec) => rec.threadId === link)).flatMap((link) => store.get(link) ?? []);
     const all = [...records, ...others];
     // A worker's approval or question answered anywhere: the conversation it marked is clear.
@@ -400,13 +511,19 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
   /** Reads the latest real activity of rows that have none yet, from their events, a few at a time. */
   const fillActivity = async (limit: number) => {
     const rows = store.missingActivity(limit);
+    let updated = 0;
     for (let at = 0; at < rows.length; at += ACTIVITY_PARALLEL) {
+      if (disposed) break;
       await Promise.all(rows.slice(at, at + ACTIVITY_PARALLEL).map(async (rec) => {
         const when = await store.lastActivity(rec.threadId, rec.createdAt);
-        if (when !== null) store.fillActivity(rec.threadId, when);
+        if (disposed) return;
+        if (when !== null) {
+          store.fillActivity(rec.threadId, when);
+          updated++;
+        }
       }));
     }
-    return rows.length;
+    return updated;
   };
   /** Never fails a view: no badges then. */
   const schedules = (): ReadonlyMap<string, WorkerSchedule> => {
@@ -852,6 +969,7 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
     if (thread.visibility === "hidden") {
       await bb.sdk.threads.update({ threadId, visibility: "visible" } as never).catch(() => undefined);
     }
+    invalidateFacts(threadId);
     // Always publish a realtime tick so unassigned Threads lists refresh too.
     const notifyBot = botId ?? rec?.botId ?? deps.bots()[0]?.id;
     changed(notifyBot ? [{ botId: notifyBot, kinds: ["conversations"] }] : []);
@@ -882,6 +1000,7 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
       }
     }
     await bb.sdk.threads.update({ threadId, parentThreadId } as never);
+    invalidateFacts(threadId, ...(parentThreadId ? [parentThreadId] : []));
     const rec = store.get(threadId) ?? (parentThreadId ? store.get(parentThreadId) : null);
     const notifyBot = rec?.botId ?? deps.bots()[0]?.id;
     changed(notifyBot ? [{ botId: notifyBot, kinds: ["conversations", "workers"] }] : []);
@@ -949,6 +1068,7 @@ export function registerBotThreads(bb: Bb, db: Database.Database, deps: BotThrea
     bot_conversation_approvals: ({ threadId }: { threadId: string }) => conversationApprovals(threadId),
     bot_push_ids: ({ threadId }: { threadId: string }) => pushIds(threadId),
     bot_thread_update: async ({ threadId, title, archived }: { threadId: string; title?: string | null; archived?: boolean }) => {
+      invalidateFacts(threadId);
       const main = archived === true && !!store.get(threadId)?.isMain;
       store.update(threadId, { ...(title !== undefined ? { title } : {}), ...(archived !== undefined ? { archived } : {}) });
       // Archiving Main archives the thread in BB too: the Bot gets a new Main (thread.archived, server.ts).
