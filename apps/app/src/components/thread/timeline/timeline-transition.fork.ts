@@ -29,6 +29,7 @@ export function useRetainedTimelineRows({
   rows: TimelineRow[];
   threadId: string;
 }): RetainedTimelineState {
+  "use no memo";
   const lastLoadedRef = useRef<LastLoadedTimeline | null>(
     !isPending && rows.length > 0 ? { threadId, rows } : null,
   );
