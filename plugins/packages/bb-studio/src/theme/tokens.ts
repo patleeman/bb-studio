@@ -227,7 +227,8 @@ ${STUDIO_CARD}:is(button):hover { background: color-mix(in oklab, var(--ink) 8%,
 export const CLASSIC_FOOTER = `${ON}:not([${GLASS_ATTRIBUTE}]) [data-sidebar="inset"] [data-scroll-footer] > div`;
 
 export const CHROME_CSS = `
-[data-thread-header-responsive-action]:has(button[aria-label^="Open workspace in"]) { display: none; }
+[data-thread-header-responsive-action]:has(button[aria-label^="Open workspace in"], button[aria-label^="Open folder in"]) { display: none; }
+[data-thread-header-pane-actions] button:is([aria-label="Thread context"], [aria-label="Pin thread context"], [aria-label="Unpin thread context"]) { display: none; }
 ${GLASS} [role="separator"][data-resize-handle]:not([data-resize-handle-state="drag"]):not(:hover) > span { background: transparent; }
 ${GLASS} aside[data-surface-tone] [class*="has([data-info-section]))>&]:border-b"] { border-bottom-width: 0; }
 ${GLASS} [data-sidebar="inset"] [data-canvas-page] { border-radius: 0 0 var(--studio-card-radius) var(--studio-card-radius); }

@@ -446,7 +446,8 @@ describe("gutters and scrollbars under glass", () => {
 describe("bb's chrome under Studio", () => {
   it("hides the header's Open in button always, and under glass draws no divider between the transcript and the workbench and no rule under the info rows", () => {
     expect(THEME_CSS).toContain(CHROME_CSS);
-    expect(CHROME_CSS).toContain('\n[data-thread-header-responsive-action]:has(button[aria-label^="Open workspace in"]) { display: none; }');
+    expect(CHROME_CSS).toContain('\n[data-thread-header-responsive-action]:has(button[aria-label^="Open workspace in"], button[aria-label^="Open folder in"]) { display: none; }');
+    expect(CHROME_CSS).toContain('\n[data-thread-header-pane-actions] button:is([aria-label="Thread context"], [aria-label="Pin thread context"], [aria-label="Unpin thread context"]) { display: none; }');
     expect(CHROME_CSS).toContain('html[data-studio-glass] [role="separator"][data-resize-handle]:not([data-resize-handle-state="drag"]):not(:hover) > span { background: transparent; }');
     expect(CHROME_CSS).toContain("border-bottom-width: 0;");
     expect(THEME_CSS).toContain(HEADER_CSS);
