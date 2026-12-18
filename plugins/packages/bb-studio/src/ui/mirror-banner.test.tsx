@@ -2,7 +2,7 @@
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { MirrorBox, takeOverBlocker, type MirrorStatus } from "./mirror-banner";
+import { MirrorBox, takeOverBlocker, useMirrorStatus, type MirrorStatus } from "./mirror-banner";
 
 describe("takeOverBlocker", () => {
   it("blocks while the thread runs at the source", () => {
@@ -86,5 +86,40 @@ describe("MirrorBox", () => {
     act(() => root.render(<MirrorBox threadId="main" status={idle} title="Main" />));
     expect($('[data-testid="mirror-heading"]')?.textContent).toBe("Read-only");
     expect($('[data-testid="mirror-description"]')?.textContent).toBe("");
+  });
+});
+
+describe("useMirrorStatus", () => {
+  let root: Root;
+  let host: HTMLDivElement;
+
+  beforeEach(() => {
+    vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
+    vi.useFakeTimers();
+    host = document.createElement("div");
+    document.body.append(host);
+    root = createRoot(host);
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    host.remove();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  it("stops the 15s polling interval when the import route returns 404 (readStatus returns null)", async () => {
+    const fetch404 = vi.fn(async () => new Response(null, { status: 404 }));
+    vi.stubGlobal("fetch", fetch404);
+    function Probe({ threadId }: { threadId: string }) {
+      const status = useMirrorStatus(threadId);
+      return <span>{status ? "mirrored" : "none"}</span>;
+    }
+    await act(async () => { root.render(<Probe threadId="thr_no_import" />); });
+    expect(fetch404).toHaveBeenCalledTimes(1);
+
+    // Advancing past several 15s intervals must not poll 404 again.
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(fetch404).toHaveBeenCalledTimes(1);
   });
 });

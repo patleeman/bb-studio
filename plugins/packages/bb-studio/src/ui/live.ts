@@ -13,6 +13,7 @@ import type { needsYouClientContract } from "../needs-you/contract";
 import type { councilsContract } from "../councils/contract";
 import { useRealtime, useRealtimeConnectionState, useRpc, type PluginRpcCallArgs, type PluginRpcResult } from "@get-bb/plugin-sdk/app";
 import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
+import { isPerfHudEnabled, recordLiveRpcTiming } from "../perf/metrics";
 
 type Contract = typeof rpcContract & typeof scheduledContract & typeof workContract & typeof tasksContract & typeof authContract & typeof accountsContract & typeof needsYouClientContract & typeof reactionsRpcContract & typeof councilsContract;
 export type Method = keyof Contract;
@@ -20,7 +21,15 @@ export type RpcInput<M extends Method> = PluginRpcCallArgs<Contract[M]>[0];
 type Call = <M extends Method>(method: M, input: RpcInput<M>) => Promise<PluginRpcResult<Contract[M]>>;
 export function useCall(): Call {
   const rpc = useRpc<Contract>();
-  return useCallback<Call>((method, input) => rpc.call(method, ...([input] as PluginRpcCallArgs<Contract[typeof method]>)), [rpc]);
+  return useCallback<Call>((method, input) => {
+    if (!isPerfHudEnabled()) {
+      return rpc.call(method, ...([input] as PluginRpcCallArgs<Contract[typeof method]>));
+    }
+    const start = performance.now();
+    return rpc.call(method, ...([input] as PluginRpcCallArgs<Contract[typeof method]>)).finally(() => {
+      recordLiveRpcTiming(String(method), performance.now() - start);
+    });
+  }, [rpc]);
 }
 
 interface LiveState<T> { data: T | null; error: string | null; loading: boolean }

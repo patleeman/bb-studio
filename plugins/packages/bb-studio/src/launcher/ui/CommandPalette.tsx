@@ -13,6 +13,7 @@ import { errorMessage } from "../../kit/format";
 import { useStudioSettings } from "../../settings/ui/use-settings";
 import { requestVoiceSection, STUDIO_SETTINGS_PATH } from "../../settings/ui/voice-anchor";
 import { currentBot, landingFor, setCurrentBot, showBotNumber } from "../../ui/conversations/state";
+import { peekLive } from "../../ui/live";
 import { useOpenLink } from "../../links/open";
 import { linkFor } from "../../links/router";
 import { focusWorkbenchElement, getSidebarShortcutActions, openShortcutsModal, openThreadPicker } from "../../shortcuts/state";
@@ -41,12 +42,16 @@ export function StudioCommandPalette({ initialMode, close, experimental_onEscape
   const spaces = useSpaces();
   const [threadId] = useState(() => { const container = routeContainer(); return container?.kind === "thread" ? container.threadId : null; });
   const [info, setInfo] = useState<BotThreadInfo | null | undefined>(undefined);
-  const [archivedBots, setArchivedBots] = useState<{ id: string; name: string }[]>([]);
+  const [archivedBots, setArchivedBots] = useState<{ id: string; name: string }[]>(() => {
+    const cached = typeof peekLive === "function" ? peekLive("bot_list", { includeArchived: true }) : null;
+    return (cached?.bots ?? []).filter((each) => each.archivedAt != null).map((each) => ({ id: each.id, name: each.name }));
+  });
   const [themes] = useState(shownBotThemeChoices);
 
   useEffect(() => { setLauncherRuntime({ rpc: rpc as unknown as Rpc, windows }); }, [rpc, windows]);
 
   useEffect(() => {
+    if (typeof peekLive === "function" && peekLive("bot_list", { includeArchived: true })) return;
     let live = true;
     void rpc.call("bot_list", { includeArchived: true }).then((answer) => {
       if (!live) return;

@@ -107,24 +107,49 @@ describe("NextDirective", () => {
     expect(keyUpdater({ text: "", mentions: [] }).text).toBe("👍 Ship it");
   });
 
-  it("deduplicates explore.nextShown across unmount and remount for the same card", () => {
-    const props = {
-      attributes: { reply: "👍 Looks good", do: "🔎 Check logs" },
-      message: { id: "msg_dedup", threadId: "thr_dedup", role: "assistant" },
-    } as unknown as PluginMessageDirectiveProps;
+  it("defers explore.nextShown by 500ms, only reports the active (newest) card, cancels on unmount, and deduplicates remounts", () => {
+    vi.useFakeTimers();
+    try {
+      const older = {
+        attributes: { reply: "👍 Older" },
+        message: { id: "msg_older", threadId: "thr_dedup", role: "assistant" },
+      } as unknown as PluginMessageDirectiveProps;
+      const newest = {
+        attributes: { reply: "👍 Looks good", do: "🔎 Check logs" },
+        message: { id: "msg_dedup", threadId: "thr_dedup", role: "assistant" },
+      } as unknown as PluginMessageDirectiveProps;
 
-    act(() => root.render(<NextDirective {...props} />));
-    expect(state.rpcCall.mock.calls.filter(([method]) => method === "explore.nextShown")).toHaveLength(1);
+      // Mounting two cards in the same thread does NOT fire immediately.
+      act(() => root.render(<><NextDirective {...older} /><NextDirective {...newest} /></>));
+      expect(state.rpcCall.mock.calls.filter(([method]) => method === "explore.nextShown")).toHaveLength(0);
 
-    // Unmount and remount (e.g. thread switch A -> B -> A) must not re-fire nextShown.
-    act(() => root.render(null));
-    act(() => root.render(<NextDirective {...props} />));
-    expect(state.rpcCall.mock.calls.filter(([method]) => method === "explore.nextShown")).toHaveLength(1);
+      // Unmounting before 500ms cancels the deferred analytics RPC completely.
+      act(() => { vi.advanceTimersByTime(250); });
+      act(() => root.render(null));
+      act(() => { vi.advanceTimersByTime(500); });
+      expect(state.rpcCall.mock.calls.filter(([method]) => method === "explore.nextShown")).toHaveLength(0);
 
-    // A different message still reports once.
-    const other = { ...props, message: { id: "msg_dedup_2", threadId: "thr_dedup", role: "assistant" } } as unknown as PluginMessageDirectiveProps;
-    act(() => root.render(<NextDirective {...other} />));
-    expect(state.rpcCall.mock.calls.filter(([method]) => method === "explore.nextShown")).toHaveLength(2);
+      // Re-mounting both cards and staying 500ms fires ONLY ONE RPC for the newest (active) card.
+      act(() => root.render(<><NextDirective {...older} /><NextDirective {...newest} /></>));
+      act(() => { vi.advanceTimersByTime(500); });
+      const shownCalls = state.rpcCall.mock.calls.filter(([method]) => method === "explore.nextShown");
+      expect(shownCalls).toHaveLength(1);
+      expect((shownCalls[0]![1] as { messageId: string }).messageId).toBe("msg_dedup");
+
+      // Unmount and remount (e.g. thread switch A -> B -> A) must not re-fire nextShown.
+      act(() => root.render(null));
+      act(() => root.render(<NextDirective {...newest} />));
+      act(() => { vi.advanceTimersByTime(500); });
+      expect(state.rpcCall.mock.calls.filter(([method]) => method === "explore.nextShown")).toHaveLength(1);
+
+      // A different newest message still reports once after 500ms.
+      const other = { ...newest, message: { id: "msg_dedup_2", threadId: "thr_dedup", role: "assistant" } } as unknown as PluginMessageDirectiveProps;
+      act(() => root.render(<NextDirective {...other} />));
+      act(() => { vi.advanceTimersByTime(500); });
+      expect(state.rpcCall.mock.calls.filter(([method]) => method === "explore.nextShown")).toHaveLength(2);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
 

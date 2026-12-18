@@ -37,12 +37,12 @@ export function mirrorHeading(blocker: string | null): string {
   return blocker ? `Read-only · ${blocker}` : "Read-only";
 }
 
-interface MirrorEntry { status: MirrorStatus | null; listeners: Set<() => void>; timer: ReturnType<typeof setInterval> | null; control: AbortController | null }
+interface MirrorEntry { status: MirrorStatus | null; listeners: Set<() => void>; timer: ReturnType<typeof setInterval> | null; control: AbortController | null; stopped: boolean }
 const mirrors = new Map<string, MirrorEntry>();
 
 function mirrorEntry(threadId: string): MirrorEntry {
   let entry = mirrors.get(threadId);
-  if (!entry) { entry = { status: null, listeners: new Set(), timer: null, control: null }; mirrors.set(threadId, entry); }
+  if (!entry) { entry = { status: null, listeners: new Set(), timer: null, control: null, stopped: false }; mirrors.set(threadId, entry); }
   return entry;
 }
 
@@ -63,16 +63,19 @@ export function useMirrorStatus(threadId: string | null): MirrorStatus | null {
     if (!threadId) return () => {};
     const entry = mirrorEntry(threadId);
     entry.listeners.add(listener);
-    if (!entry.timer && entry.status?.mirrored !== false) {
+    if (!entry.timer && !entry.stopped && entry.status?.mirrored !== false) {
       entry.control = new AbortController();
       const control = entry.control;
       const load = () => {
         if (typeof document !== "undefined" && document.visibilityState === "hidden") return;
         void readStatus(threadId, control.signal).then((next) => {
           if (control.signal.aborted) return;
-          if (next && !next.mirrored && entry.timer) {
-            clearInterval(entry.timer);
-            entry.timer = null;
+          if (!next || !next.mirrored) {
+            entry.stopped = true;
+            if (entry.timer) {
+              clearInterval(entry.timer);
+              entry.timer = null;
+            }
           }
           if (sameMirrorStatus(entry.status, next)) return;
           entry.status = next;

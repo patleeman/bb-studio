@@ -26,6 +26,7 @@ export interface EngineDeps {
   layout?(): LayoutSample | null;
   observeLayout?(run: () => void): () => void;
   every?(ms: number, run: () => void): () => void;
+  scheduleDelay?(ms: number, run: () => void): () => void;
   scenes?: boolean;
   drivers?: SceneDrivers;
   publish?(look: ResolvedLook | null): void;
@@ -72,6 +73,10 @@ export const CLEAR_MEASURE_MS = 250;
 const CLEAR_RATE = 5;
 /** Minimum interval between ambient WebGL draws (~30fps on both 60Hz and 120Hz displays). Crossfades still run at full frame rate. */
 export const SCENE_FRAME_MS = 30;
+/** Pause ambient WebGL draws briefly during scroll/wheel so the compositor doesn't re-blur panes mid-scroll. */
+export const SCROLL_PAUSE_MS = 180;
+/** Pause ambient WebGL draws briefly during thread/route navigation. */
+export const NAV_PAUSE_MS = 260;
 const EASE_EPSILON = 0.05;
 const NO_CARD: ClearRect = [0, 0, 0, 0];
 
@@ -126,6 +131,10 @@ export function defaultEngineDeps(doc: Document = document): EngineDeps {
       const handle = view.setInterval(run, ms);
       return () => view.clearInterval(handle);
     },
+    scheduleDelay: (ms, run) => {
+      const handle = view.setTimeout(run, ms);
+      return () => view.clearTimeout(handle);
+    },
   };
 }
 
@@ -147,6 +156,9 @@ export class ThemeEngine {
   private sceneTime = 0;
   private frames = 0;
   private handle: number | null = null;
+  private cancelDelay: (() => void) | null = null;
+  private pauseUntil = 0;
+  private stopInteraction: (() => void) | null = null;
   private last: number | null = null;
   private lastDrawAt: number | null = null;
   private pendingDt = 0;
@@ -176,6 +188,28 @@ export class ThemeEngine {
       style.textContent = THEME_CSS;
       doc.head.appendChild(style);
     }
+    const view = doc.defaultView;
+    const pauseFor = (ms: number) => {
+      const until = this.deps.now() + ms;
+      if (until > this.pauseUntil) this.pauseUntil = until;
+    };
+    const onScroll = () => pauseFor(SCROLL_PAUSE_MS);
+    const onNav = () => pauseFor(NAV_PAUSE_MS);
+    const onClick = (event: Event) => {
+      const target = event.target;
+      const el = target instanceof Element ? target : (target as Node | null)?.parentElement ?? null;
+      if (el?.closest("[data-sidebar-nav-item]")) pauseFor(NAV_PAUSE_MS);
+    };
+    doc.addEventListener("wheel", onScroll, { capture: true, passive: true });
+    doc.addEventListener("scroll", onScroll, { capture: true, passive: true });
+    doc.addEventListener("click", onClick, { capture: true, passive: true });
+    view?.addEventListener("popstate", onNav, { passive: true });
+    this.stopInteraction = () => {
+      doc.removeEventListener("wheel", onScroll, { capture: true });
+      doc.removeEventListener("scroll", onScroll, { capture: true });
+      doc.removeEventListener("click", onClick, { capture: true });
+      view?.removeEventListener("popstate", onNav);
+    };
   }
 
   show(next: ShownTheme | null, mode: Mode): void {
@@ -292,6 +326,8 @@ export class ThemeEngine {
   dispose(): void {
     this.disposed = true;
     this.stop();
+    this.stopInteraction?.();
+    this.stopInteraction = null;
     this.clearTokens();
     for (const layer of this.layers) this.dropLayer(layer);
     this.layers = [];
@@ -408,14 +444,31 @@ export class ThemeEngine {
     this.applied.clear();
   }
 
-  private wake(): void {
-    if (this.handle !== null || this.disposed) return;
+  private wake(delayMs = 0): void {
+    if (this.disposed) return;
+    if (delayMs > 0 && this.deps.scheduleDelay) {
+      if (this.handle !== null || this.cancelDelay !== null) return;
+      this.cancelDelay = this.deps.scheduleDelay(delayMs, () => {
+        this.cancelDelay = null;
+        if (!this.disposed) this.wake();
+      });
+      return;
+    }
+    if (this.cancelDelay) {
+      this.cancelDelay();
+      this.cancelDelay = null;
+    }
+    if (this.handle !== null) return;
     this.handle = this.deps.requestFrame(() => this.tick());
   }
 
   private stop(): void {
     if (this.handle !== null) this.deps.cancelFrame(this.handle);
     this.handle = null;
+    if (this.cancelDelay) {
+      this.cancelDelay();
+      this.cancelDelay = null;
+    }
     this.last = null;
     this.lastDrawAt = null;
     this.pendingDt = 0;
@@ -454,10 +507,11 @@ export class ThemeEngine {
 
     const mode = this.currentMode();
     const look = this.displayed;
+    const interactionPaused = now < this.pauseUntil;
     if (look) {
       const target = this.shown?.appearance.effects.needsYou && needsYou(this.signals) ? 1 : 0;
       const hasStale = this.layers.some((layer) => layer.stale);
-      const runDue = anyAnimating || hasStale || this.lastDrawAt === null || now - this.lastDrawAt >= SCENE_FRAME_MS;
+      const runDue = !interactionPaused && (anyAnimating || hasStale || this.lastDrawAt === null || now - this.lastDrawAt >= SCENE_FRAME_MS);
       const drawDt = mode === "run" ? (runDue ? Math.min(0.1, this.pendingDt + dt) : 0) : dt;
       if (mode === "run") {
         if (runDue) {
@@ -487,8 +541,20 @@ export class ThemeEngine {
       }
       if (drew) this.lastDrawAt = now;
     }
-    if (busy) this.wake();
-    else { this.last = null; this.pendingDt = 0; }
+    if (busy) {
+      let delayMs = 0;
+      if (!this.fade && !anyAnimating && mode === "run") {
+        if (interactionPaused) {
+          delayMs = Math.max(1, Math.ceil(this.pauseUntil - now));
+        } else if (this.lastDrawAt !== null) {
+          delayMs = Math.max(1, Math.ceil(SCENE_FRAME_MS - (now - this.lastDrawAt)));
+        }
+      }
+      this.wake(delayMs);
+    } else {
+      this.last = null;
+      this.pendingDt = 0;
+    }
   }
 
   private easeRect(from: ClearRect, target: ClearRect, step: number): ClearRect {

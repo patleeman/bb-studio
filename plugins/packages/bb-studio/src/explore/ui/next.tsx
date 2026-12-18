@@ -19,6 +19,7 @@ import { appendDraft } from "./composer";
 import { useReadOnly } from "../../ui/conversations/ReadOnlyComposer";
 
 const MAX_SHOWN_KEYS = 500;
+const NEXT_SHOWN_DELAY_MS = 500;
 const reportedShown = new Set<string>();
 
 /** Clears the client-side `explore.nextShown` dedup cache (for tests). */
@@ -119,14 +120,19 @@ export function NextDirective({ attributes, message }: PluginMessageDirectivePro
     if (!shown.length || readOnly) return;
     const dedupKey = `${threadId}\0${messageId}\0${shownKey}`;
     if (reportedShown.has(dedupKey)) return;
-    if (reportedShown.size >= MAX_SHOWN_KEYS) {
-      const oldest = reportedShown.values().next().value;
-      if (oldest !== undefined) reportedShown.delete(oldest);
-    }
-    reportedShown.add(dedupKey);
-    rpc.call("explore.nextShown", { threadId, messageId, items: shown }).catch(() => {
-      reportedShown.delete(dedupKey);
-    });
+    const timer = setTimeout(() => {
+      if (activeCardRegistry.get(threadId)?.id !== messageId) return;
+      if (reportedShown.has(dedupKey)) return;
+      if (reportedShown.size >= MAX_SHOWN_KEYS) {
+        const oldest = reportedShown.values().next().value;
+        if (oldest !== undefined) reportedShown.delete(oldest);
+      }
+      reportedShown.add(dedupKey);
+      rpc.call("explore.nextShown", { threadId, messageId, items: shown }).catch(() => {
+        reportedShown.delete(dedupKey);
+      });
+    }, NEXT_SHOWN_DELAY_MS);
+    return () => clearTimeout(timer);
   }, [rpc, threadId, messageId, shownKey, readOnly]);
 
   const actionsRef = useRef<Array<() => void>>([]);

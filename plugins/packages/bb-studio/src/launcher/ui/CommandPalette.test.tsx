@@ -13,6 +13,7 @@ const state = vi.hoisted(() => ({
   settings: { launcherHotkey: "Alt+Space" } as Record<string, unknown>,
   items: [] as { key: string; pluginId: string; id: string; title: string; icon: string; section: "apps" | "actions"; keywords?: string[]; order?: number; run: () => void | Promise<void> }[],
   commands: [] as { id: string; title: string; group: string; shortcut?: string; run: () => void }[],
+  peekLive: vi.fn((_method: string, _input?: unknown): unknown => null),
 }));
 vi.mock("@get-bb/plugin-sdk/app", () => ({
   useRpc: () => (state.client ??= { call: (method: string, input: unknown) => state.rpc(method, input) }),
@@ -28,7 +29,7 @@ vi.mock("../../settings/ui/use-settings", () => ({ useStudioSettings: () => ({ v
 vi.mock("../../kit/ui/index", () => ({ Icon: () => null, cn: (...parts: unknown[]) => parts.filter(Boolean).join(" ") }));
 vi.mock("../../ui/studio-open", () => ({ useStudioOpen: () => state.open }));
 vi.mock("../../links/open", () => ({ LinksBridge: () => null, useOpenLink: () => state.openLink }));
-vi.mock("../../ui/live", () => ({ useCall: () => vi.fn() }));
+vi.mock("../../ui/live", () => ({ useCall: () => vi.fn(), peekLive: (method: string, input?: unknown) => state.peekLive(method, input) }));
 vi.mock("../../ui/thread-header", () => ({ useThreadLookup: () => new Map() }));
 vi.mock("./Omnibar", async (original) => {
   const module = await original<typeof import("./Omnibar")>();
@@ -82,6 +83,7 @@ beforeEach(() => {
   state.navigate.toThread.mockClear();
   state.navigate.openUrl.mockClear();
   state.openLink.mockClear();
+  state.peekLive.mockReset().mockReturnValue(null);
   vi.mocked(Omnibar).mockClear();
   state.items = [];
   registerLauncherItems({ experimental_launcherItem: (item: (typeof STUDIO_LAUNCHER_ITEMS)[number]) => { state.items.push({ ...item, keywords: [...(item.keywords ?? [])], key: `studio/${item.id}`, pluginId: "studio" }); } });
@@ -260,4 +262,22 @@ it("Cmd+K has Theme: <name> for every theme and Next theme and Previous theme, a
     setThemeQuickRuntime(null);
     forgetSavedAppearance(["bot_1"]);
   }
+});
+
+it("seeds bot_spaces from peekLive cache without firing a redundant bot_spaces RPC", async () => {
+  state.peekLive.mockImplementation((method: string) => {
+    if (method === "bot_spaces") {
+      return {
+        bots: [
+          { id: "bot_1", name: "Chief of Staff", mainThreadId: "thr_main" },
+          { id: "bot_2", name: "Home", mainThreadId: "thr_home" },
+        ],
+        currentBotId: "bot_1",
+      };
+    }
+    return null;
+  });
+  await mount("commands");
+  expect(titles()).toEqual(expect.arrayContaining(["Switch to Home"]));
+  expect(calls("bot_spaces")).toEqual([]);
 });

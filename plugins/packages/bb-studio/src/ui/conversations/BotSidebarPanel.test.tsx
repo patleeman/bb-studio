@@ -1160,4 +1160,18 @@ describe("Unified All-Bots Sidebar", () => {
       delete (state.navigate as Record<string, unknown>).experimental_openThread;
     }
   });
+
+  it("does not re-call bot_focus when clicking threads within the same Bot", async () => {
+    await mount();
+    const focusCalls = () => state.call.mock.calls.filter(([method]) => method === "bot_focus");
+    expect(focusCalls()).toEqual([["bot_focus", { botId: "cos" }]]);
+    const cosRows = $$('[data-testid="bot-group"][data-bot-id="cos"] [data-testid="conversation-row"]');
+    expect(cosRows.length).toBeGreaterThanOrEqual(2);
+    await act(async () => { cosRows[0]!.click(); });
+    await act(async () => { cosRows[1]!.click(); });
+    expect(focusCalls()).toEqual([["bot_focus", { botId: "cos" }]]);
+    // Switching to another Bot calls bot_focus once for the new Bot.
+    await act(async () => { $('[data-testid="conversation-row"][data-thread-id="home_notes"]')!.click(); });
+    expect(focusCalls()).toEqual([["bot_focus", { botId: "cos" }], ["bot_focus", { botId: "home" }]]);
+  });
 });

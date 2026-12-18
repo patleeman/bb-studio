@@ -4,7 +4,7 @@ import { fakeWebGl, type FakeGl } from "../test/fake-webgl";
 import { defaultAppearance } from "./appearance";
 import { DRACULA, NORD } from "./builtin/classic";
 import { GRID } from "./builtin/grid";
-import { ThemeEngine, type EngineDeps } from "./engine";
+import { NAV_PAUSE_MS, SCENE_FRAME_MS, SCROLL_PAUSE_MS, ThemeEngine, type EngineDeps } from "./engine";
 import { FRONT_ENVIRONMENT } from "./guards";
 import type { ResolvedLook } from "./look";
 import { LAYOUT_SETTLE_MS, type LayoutSample, type SceneInputs, type SceneLayout } from "./scene/layout";
@@ -354,5 +354,73 @@ describe("the theme engine", () => {
     expect(timers).toHaveLength(0);
     engine.setEnvironment(FRONT_ENVIRONMENT);
     expect(timers).toHaveLength(1);
+  });
+
+  it("pauses WebGL draws during wheel/scroll and sidebar nav clicks, then resumes after pauseUntil", () => {
+    engine.show(grid(), "dark");
+    advance(64);
+    const afterStart = fake.draws();
+    expect(afterStart).toBeGreaterThan(0);
+
+    // Wheel pauses WebGL draws for SCROLL_PAUSE_MS (180ms).
+    document.dispatchEvent(new Event("wheel", { bubbles: true }));
+    advance(SCROLL_PAUSE_MS - 32);
+    expect(fake.draws()).toBe(afterStart);
+    advance(64);
+    const afterWheel = fake.draws();
+    expect(afterWheel).toBeGreaterThan(afterStart);
+
+    // Clicking a sidebar nav item pauses WebGL draws for NAV_PAUSE_MS (260ms).
+    const navBtn = document.createElement("button");
+    navBtn.setAttribute("data-sidebar-nav-item", "");
+    document.body.append(navBtn);
+    try {
+      navBtn.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+      advance(NAV_PAUSE_MS - 32);
+      expect(fake.draws()).toBe(afterWheel);
+      advance(64);
+      expect(fake.draws()).toBeGreaterThan(afterWheel);
+    } finally {
+      navBtn.remove();
+    }
+  });
+
+  it("uses scheduleDelay between 30ms ambient frames instead of spinning requestAnimationFrame, and cleans up on dispose", () => {
+    let cancelled = 0;
+    const delays: { ms: number; run: () => void }[] = [];
+    engine.dispose();
+    engine = new ThemeEngine(deps({
+      scheduleDelay: (ms, run) => {
+        const entry = { ms, run };
+        delays.push(entry);
+        return () => {
+          const at = delays.indexOf(entry);
+          if (at >= 0) { delays.splice(at, 1); cancelled += 1; }
+        };
+      },
+    }));
+    engine.setEnvironment(FRONT_ENVIRONMENT);
+    engine.show(grid(), "dark");
+
+    // First frame runs via rAF, then schedules a ~30ms delay instead of spinning rAF.
+    advance(16);
+    expect(fake.draws()).toBe(1);
+    expect(queue).toHaveLength(0);
+    expect(delays).toHaveLength(1);
+    expect(delays[0]!.ms).toBe(SCENE_FRAME_MS);
+
+    // Firing the delay wakes a single rAF for the next draw.
+    clock += SCENE_FRAME_MS;
+    const next = delays.shift()!;
+    next.run();
+    expect(queue).toHaveLength(1);
+    advance(16);
+    expect(fake.draws()).toBe(2);
+    expect(delays).toHaveLength(1);
+
+    // Dispose cancels the pending delay cleanly.
+    engine.dispose();
+    expect(delays).toHaveLength(0);
+    expect(cancelled).toBe(1);
   });
 });

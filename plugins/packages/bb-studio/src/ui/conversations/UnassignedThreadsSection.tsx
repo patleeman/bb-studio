@@ -1,5 +1,5 @@
 import { useSdk } from "@get-bb/plugin-sdk/app";
-import { useEffect, useMemo, useState, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent as ReactDragEvent, type MouseEvent as ReactMouseEvent } from "react";
 import type { BotSpace, UnassignedThreadRow } from "../../bot/threads-contract";
 import { isSingleThreadBot } from "../../bot/single-thread";
 import { Icon, openAppPath, Tooltip } from "../../kit/app/index";
@@ -52,6 +52,7 @@ export function buildUnassignedTree(rows: readonly UnassignedThreadRow[]): Threa
 }
 
 const INK_55 = "text-[color-mix(in_oklab,var(--foreground)_55%,transparent)]";
+const HOVER_PREFETCH_DELAY_MS = 65;
 
 export interface UnassignedThreadsSectionProps {
   bots: readonly BotSpace[];
@@ -100,6 +101,22 @@ export function UnassignedThreadsSection({
   const [headerDropActive, setHeaderDropActive] = useState(false);
   const [rowDropTarget, setRowDropTarget] = useState<string | null>(null);
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
+  const hoverPrefetchTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const cancelHoverPrefetch = useCallback(() => {
+    if (hoverPrefetchTimerRef.current !== null) {
+      clearTimeout(hoverPrefetchTimerRef.current);
+      hoverPrefetchTimerRef.current = null;
+    }
+  }, []);
+  useEffect(() => cancelHoverPrefetch, [cancelHoverPrefetch, activeThreadId]);
+  const scheduleHoverPrefetch = useCallback((threadId: string) => {
+    if (!onPrefetchThread) return;
+    cancelHoverPrefetch();
+    hoverPrefetchTimerRef.current = setTimeout(() => {
+      hoverPrefetchTimerRef.current = null;
+      onPrefetchThread(threadId);
+    }, HOVER_PREFETCH_DELAY_MS);
+  }, [cancelHoverPrefetch, onPrefetchThread]);
   const activeCouncilId = useMemo(() => {
     const match = /\/plugins\/studio\/studio\/councils\/([^/?#]+)/u.exec(pathname);
     return match ? decodeURIComponent(match[1]!) : null;
@@ -179,7 +196,13 @@ export function UnassignedThreadsSection({
                 data-unread={unread ? "" : undefined}
                 aria-current={selected ? "page" : undefined}
                 onClick={(event) => onOpenThread(row.threadId, row.projectId, event)}
-                onMouseEnter={() => { if (!selected) onPrefetchThread?.(row.threadId); }}
+                onPointerDown={(event) => {
+                  if (event.button !== 0) return;
+                  cancelHoverPrefetch();
+                  if (!selected) onPrefetchThread?.(row.threadId);
+                }}
+                onMouseEnter={() => { if (!selected) scheduleHoverPrefetch(row.threadId); }}
+                onMouseLeave={cancelHoverPrefetch}
                 draggable
                 onDragStart={(event) => {
                   event.dataTransfer.effectAllowed = "all";

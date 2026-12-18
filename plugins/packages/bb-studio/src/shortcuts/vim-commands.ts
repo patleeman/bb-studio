@@ -1,6 +1,7 @@
 // Vim ex-command registry, thread/bot/theme/setting fuzzy matcher, and wildmenu Tab completion
 // for the `:` command bar in BB Studio.
 import { openAppPath } from "../kit/app/nav";
+import { resetPerfMetrics, setPerfHudEnabled, togglePerfHud } from "../perf/metrics";
 import { STUDIO_SETTINGS, type StudioSettingKey } from "../settings/schema";
 import { STUDIO_SETTINGS_PATH } from "../settings/ui/voice-anchor";
 import { applyThemeToShownBot, cycleTheme, shownBotThemeChoices } from "../theme/ui/quick";
@@ -92,6 +93,7 @@ const STATIC_COMMANDS: readonly { cmd: string; detail: string; keywords?: string
   { cmd: "tabnext", detail: "Next Workbench tab", keywords: "tab cycle" },
   { cmd: "tabprev", detail: "Previous Workbench tab", keywords: "tab cycle" },
   { cmd: "help", detail: "Show keyboard shortcuts", keywords: "shortcuts keys" },
+  { cmd: "perf", detail: "Toggle Perf HUD (:perf [on|off|reset])", keywords: "fps performance metrics hud timing" },
   { cmd: "vim off", detail: "Disable Vim mode", keywords: "exit modal" },
 ];
 
@@ -363,6 +365,22 @@ export function runExtendedVimCommand(cmd: string, ctx: ExtendedCommandContext):
   }
   if (v === "help" || v === "shortcuts" || v === "h") {
     toggleShortcutsModal();
+    return true;
+  }
+  if (v === "perf") {
+    if (argLower === "reset" || argLower === "clear") {
+      resetPerfMetrics();
+      ctx.flash("Perf HUD reset");
+    } else if (argLower === "on" || argLower === "1" || argLower === "true") {
+      setPerfHudEnabled(true);
+      ctx.flash("Perf HUD: On");
+    } else if (argLower === "off" || argLower === "0" || argLower === "false") {
+      setPerfHudEnabled(false);
+      ctx.flash("Perf HUD: Off");
+    } else {
+      const next = togglePerfHud();
+      ctx.flash(`Perf HUD: ${next ? "On" : "Off"}`);
+    }
     return true;
   }
   if (v === "vim" && (argLower === "off" || argLower === "0" || argLower === "false")) {

@@ -29,6 +29,7 @@ import { BotSidebarList } from "./src/ui/conversations/BotSidebarList";
 import { showBot } from "./src/ui/conversations/show-bot";
 import { studioShortcutCommands } from "./src/shortcuts/catalog";
 import { ShortcutsOverlay } from "./src/shortcuts/ShortcutsOverlay";
+import { PerfHud } from "./src/perf/PerfHud";
 import { hideBbSkills } from "./src/ui/skills/hide-bb-skills";
 import { hideBbChrome } from "./src/ui/footer/hide-bb-chrome";
 import { openBugReport, REPORT_BUG_FOOTER_ID } from "./src/ui/footer/report-bug";
@@ -484,6 +485,7 @@ export default definePluginApp((app) => {
   // VS Code-style Studio keyboard shortcuts (⌘/ HUD, ⌘0 focus sidebar, ⌘⌥↑/↓ thread stepping, ⌘⌥H/M/L/A nav, ⌘⌥B/N/E Fluid Thread actions).
   for (const command of studioShortcutCommands()) app.commands.register(command);
   app.slots.experimental_appOverlay({ id: "shortcuts-hud", component: ShortcutsOverlay });
+  app.slots.experimental_appOverlay({ id: "perf-hud", component: PerfHud });
   // Inline Bot destination picker on the New page's composer.
   app.composer.customize({ id: "new-bot", scopes: ["new-thread"], actions: [{ id: "bot", component: NewBotPicker }] });
 });

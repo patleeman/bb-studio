@@ -708,10 +708,18 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
   const newKey = useNewConversationKey();
 
   // The server learns which Bot is active, so the user's next thread is its conversation.
-  useEffect(() => {
-    setFocusHandler((botId) => { void call("bot_focus", { botId }).catch(() => {}); });
-    return () => setFocusHandler(null);
+  const lastFocusedBotRef = useRef<string | null>(null);
+  const focusBot = useCallback((botId: string) => {
+    if (lastFocusedBotRef.current === botId) return;
+    lastFocusedBotRef.current = botId;
+    void call("bot_focus", { botId }).catch(() => {
+      if (lastFocusedBotRef.current === botId) lastFocusedBotRef.current = null;
+    });
   }, [call]);
+  useEffect(() => {
+    setFocusHandler(focusBot);
+    return () => setFocusHandler(null);
+  }, [focusBot]);
   useEffect(() => { if (bot) setCurrentBot(bot.id); }, [bot?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const live = useMemo(() => new Map<string, LiveThread>(sidebar.threads.map((thread) => [thread.id, thread])), [sidebar.threads]);
@@ -804,11 +812,11 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
   const startNewForBot = useCallback((targetBotId: string, projectId: string | null, explicitBot = false) => {
     markLanded();
     setCurrentBot(targetBotId);
-    void call("bot_focus", { botId: targetBotId }).catch(() => {});
+    focusBot(targetBotId);
     requestNew(explicitBot ? targetBotId : null);
     navigate.toPluginPanel("studio", { subPath: newConversationPath(targetBotId, projectId) });
     onNavigate();
-  }, [call, navigate, onNavigate]);
+  }, [focusBot, navigate, onNavigate]);
 
   const newConversation = (): boolean => {
     if (!bot) return false;

@@ -1,4 +1,5 @@
 import type { PluginCommandRegistration } from "@get-bb/plugin-sdk/app";
+import { togglePerfHud } from "../perf/metrics";
 import { getSidebarShortcutActions, openThreadPicker, toggleShortcutsModal } from "./state";
 
 export type ShortcutCategory =
@@ -167,6 +168,11 @@ export function studioShortcutCommands(): PluginCommandRegistration[] {
         const id = activeThread();
         if (id) getSidebarShortcutActions()?.archiveThread(id);
       },
+    },
+    {
+      id: "toggle-perf-hud",
+      title: "Studio: Toggle Perf HUD",
+      run: () => { togglePerfHud(); },
     },
   ];
 }
