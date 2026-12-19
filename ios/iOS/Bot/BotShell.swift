@@ -45,6 +45,7 @@ struct BotConversationLine: Equatable, Identifiable {
     var title: String
     var updatedAt: Double
     var running: Bool
+    var unread: Bool = false
     var text: String
     /// BB's provider id for its logo (`claude-code`, `codex`…), nil when unknown.
     var providerId: String? = nil
@@ -115,6 +116,7 @@ enum BotShell {
             let latest = conversation.latest.flatMap { $0.isEmpty ? nil : $0 }
             out.append(BotConversationLine(threadId: conversation.threadId, title: conversation.title.isEmpty ? "Untitled" : conversation.title,
                                            updatedAt: conversation.updatedAt, running: conversation.running,
+                                           unread: conversation.unread == true,
                                            text: latest ?? (conversation.running ? "Working…" : ""),
                                            providerId: conversation.providerId, needsYou: conversation.needsYou.map(\.reason)))
         }

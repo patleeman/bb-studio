@@ -646,7 +646,7 @@ struct HomeBotHeader: View {
             needsYou = view.conversations.filter { $0.needsYou != nil || threadStates[$0.threadId]?.needsInput == true }.count
                 + view.workers.filter { $0.status == .needsYou }.count
             unread = view.conversations.filter {
-                $0.needsYou == nil && threadStates[$0.threadId]?.unread == true
+                $0.needsYou == nil && ($0.unread == true || threadStates[$0.threadId]?.unread == true)
             }.count
         } else if let bot {
             running = (bot.activity.turn ? 1 : 0) + bot.activity.workers
@@ -740,10 +740,10 @@ struct HomeConversationRow: View {
     private var isNeedsYou: Bool { line.needsYou != nil || liveState?.needsInput == true }
     private var isRunning: Bool { line.running || liveState?.running == true }
     private var isFailed: Bool { liveState?.failed == true }
-    private var isUnread: Bool { liveState?.unread == true && !current }
+    private var isUnread: Bool { (line.unread || liveState?.unread == true) && !current }
     private var hasActiveWorkers: Bool {
         guard let workerSummary else { return false }
-        return workerSummary.running > 0 || workerSummary.needsYou > 0 || workerSummary.failed > 0
+        return workerSummary.running > 0 || workerSummary.needsYou > 0 || workerSummary.failed > 0 || workerSummary.unread > 0
     }
     private var isIdle: Bool {
         ThreadIdleFade.isIdle(
@@ -798,6 +798,8 @@ struct HomeConversationRow: View {
                             NeedsYouDot()
                         } else if workerSummary.failed > 0 {
                             ThreadStatusDot(color: look.error)
+                        } else if workerSummary.unread > 0 {
+                            ThreadStatusDot(color: look.accent)
                         }
                         Text("\(workerSummary.total)")
                             .font(.caption2.monospacedDigit())
@@ -875,6 +877,7 @@ struct WorkerNestSummary: Equatable {
     var running: Int
     var needsYou: Int
     var failed: Int
+    var unread: Int = 0
 
     var label: String {
         let noun = scheduled > 0
@@ -889,13 +892,15 @@ struct WorkerNestSummary: Equatable {
         var running = 0
         var needsYou = 0
         var failed = 0
+        var unread = 0
         for worker in all {
             if worker.schedule != nil { scheduled += 1 }
             switch worker.status {
             case .running: running += 1
             case .needsYou: needsYou += 1
             case .failed: failed += 1
-            case .done, .other: break
+            case .done, .other:
+                if worker.unread == true { unread += 1 }
             }
         }
         return WorkerNestSummary(
@@ -903,7 +908,8 @@ struct WorkerNestSummary: Equatable {
             scheduled: scheduled,
             running: running,
             needsYou: needsYou,
-            failed: failed
+            failed: failed,
+            unread: unread
         )
     }
 }
@@ -1027,6 +1033,7 @@ struct HomeWorkerRow: View {
     let worker: BotWorker
     let depth: Int
     let open: (BotShellItem) -> Void
+    @Environment(\.look) private var look
 
     static func indent(_ depth: Int) -> CGFloat { 14 + CGFloat(depth) * 16 }
 
@@ -1034,6 +1041,9 @@ struct HomeWorkerRow: View {
         Button { open(.worker(worker.threadId)) } label: {
             HStack(spacing: 10) {
                 BotWorkerGlyph(status: worker.status).frame(width: 16)
+                if worker.unread == true && worker.status == .done {
+                    ThreadStatusDot(color: look.accent)
+                }
                 Text(worker.title.isEmpty ? "Worker" : worker.title).lineLimit(1)
                 Spacer(minLength: 8)
                 if let schedule = worker.schedule { WorkerScheduleBadge(schedule: schedule) }

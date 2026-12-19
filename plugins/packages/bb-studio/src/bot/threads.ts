@@ -196,6 +196,9 @@ export interface ThreadFacts {
   activeBackgroundAgentCount?: number;
   activity?: ThreadActivityCounts | null;
   hasPendingInteraction?: boolean;
+  isUnread?: boolean;
+  lastReadAt?: number | null;
+  latestAttentionAt?: number | null;
   environmentId?: string;
   environmentHostId?: string | null;
   environmentName?: string | null;
@@ -393,6 +396,13 @@ export function forkUndecided(fork: ThreadFacts): boolean {
 
 export type WorkerStatus = "running" | "needs-you" | "failed" | "done";
 
+export function threadUnread(thread: Pick<ThreadFacts, "isUnread" | "lastReadAt" | "latestAttentionAt"> | null | undefined): boolean {
+  if (!thread) return false;
+  if (typeof thread.isUnread === "boolean") return thread.isUnread;
+  if (thread.latestAttentionAt == null) return false;
+  return thread.lastReadAt == null || thread.latestAttentionAt > thread.lastReadAt;
+}
+
 export function workerStatus(thread: Pick<ThreadFacts, "status" | "hasPendingInteraction" | "queuedMessageCount" | "activeBackgroundAgentCount"> | null | undefined): WorkerStatus {
   if (!thread) return "done";
   if (thread.hasPendingInteraction) return "needs-you";
@@ -435,6 +445,8 @@ export interface ConversationView {
   /** The latest reply's first line. */
   latest: string | null;
   running: boolean;
+  /** True when the thread has unread activity (including hidden Main threads omitted from BB's visible thread list). */
+  unread?: boolean;
   /** Why it needs the user: a reason the Bot raised, or its own pending question. */
   needsYou: { reason: string; at: number } | null;
   /** The user set its waiting question aside: BB's live question doesn't mark the row. */
@@ -452,6 +464,8 @@ export interface WorkerView {
   threadId: string;
   title: string;
   status: WorkerStatus;
+  /** True when the worker thread has unread activity. */
+  unread?: boolean;
   ownerConversationId: string | null;
   ownerTitle: string | null;
   projectId: string | null;
@@ -672,7 +686,7 @@ function allRows(botId: string, records: readonly BotThreadRecord[], threads: Re
         threadId: rec.threadId, title: conversationTitle(rec, thread), isMain: rec.isMain,
         forkedFrom: rec.forkedFrom ? { ...rec.forkedFrom, title: name(rec.forkedFrom.threadId) ?? "a conversation" } : null,
         projectId: thread?.projectId ?? null, updatedAt: at(rec), latest: rec.latest?.text ?? null,
-        running: threadRunning(thread), needsYou: needsYouOf(rec, thread), needsYouHeld: rec.needsYouHold?.kind ?? null, mirrored: !!thread?.mirroredPending,
+        running: threadRunning(thread), unread: threadUnread(thread), needsYou: needsYouOf(rec, thread), needsYouHeld: rec.needsYouHold?.kind ?? null, mirrored: !!thread?.mirroredPending,
         providerId: thread?.providerId ?? null, modelName: thread?.modelName ?? null,
       };
     });
@@ -681,7 +695,7 @@ function allRows(botId: string, records: readonly BotThreadRecord[], threads: Re
     const thread = threads.get(rec.threadId);
     const tag = repoTag(thread);
     return {
-      threadId: rec.threadId, title: rec.title?.trim() || titleOf(thread) || "Worker", status: workerStatus(thread),
+      threadId: rec.threadId, title: rec.title?.trim() || titleOf(thread) || "Worker", status: workerStatus(thread), unread: threadUnread(thread),
       ownerConversationId: rec.ownerConversationId, ownerTitle: name(rec.ownerConversationId), projectId: thread?.projectId ?? null,
       updatedAt: at(rec), tag: tag?.tag ?? null, branch: tag?.branch ?? null, mirrored: !!thread?.mirroredPending, sameTitle: 1,
       providerId: thread?.providerId ?? null, modelName: thread?.modelName ?? null, spawnedBy: spawnerWorker(thread, byId, botId),
@@ -722,6 +736,7 @@ export function foldForks(conversations: readonly ConversationView[], byId: Read
     const root = (at ? kept.get(at) : undefined) ?? main;
     if (!root) { kept.set(fork.threadId, { ...fork }); continue; }
     root.running ||= fork.running;
+    root.unread = Boolean(root.unread || fork.unread);
     root.needsYou ??= fork.needsYou;
     root.updatedAt = Math.max(root.updatedAt, fork.updatedAt);
   }

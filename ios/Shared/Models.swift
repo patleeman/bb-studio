@@ -18,6 +18,7 @@ public struct ThreadEntry: Codable, Identifiable, Hashable, Sendable {
     /// The thread this one was spawned from, and the one that owns its lifecycle.
     public var sourceThreadId: String?
     public var lifecycleOwnerThreadId: String?
+    public var originPluginId: String? = nil
     public var visibility: String?
     public var archivedAt: Double?
     public var pinnedAt: Double?

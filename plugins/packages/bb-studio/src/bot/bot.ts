@@ -627,6 +627,9 @@ export class Bots {
       }
       if (primary) await this.deps.leads.setLead(PERSONAL_PROJECT_ID, threadId);
       else this.deps.db.prepare("UPDATE bots SET thread_id = ?, updated_at = ? WHERE id = ?").run(threadId, Date.now(), id);
+      if (input.threadId && input.name.trim()) {
+        await this.deps.sdk.threads.update({ threadId, title: input.name.trim() }).catch(() => {});
+      }
       if (explicit?.model) {
         this.deps.db.prepare("UPDATE bots SET default_provider_id = ?, default_model = ?, default_reasoning = ?, updated_at = ? WHERE id = ?")
           .run(explicit.providerId, explicit.model, explicit.reasoning, Date.now(), id);
@@ -687,8 +690,8 @@ export class Bots {
     }
     // Never without a model: the provider's default, so BB doesn't answer "no stored execution model" again.
     const model = await this.providerDefault(input.providerId);
-    const next = await this.deps.sdk.threads.spawn({ projectId: thread.projectId, title: thread.title ?? input.botId, environment: { type: "project-default" }, providerId: input.providerId, ...(model ? { model, executionInputSources: { providerId: "explicit", model: "explicit" } } : {}), pluginMetadata: { handoffFrom: threadId }, input: prompt } as never);
     const row = this.need(input.botId);
+    const next = await this.deps.sdk.threads.spawn({ projectId: thread.projectId, title: row.name || thread.title || input.botId, environment: { type: "project-default" }, providerId: input.providerId, ...(model ? { model, executionInputSources: { providerId: "explicit", model: "explicit" } } : {}), pluginMetadata: { handoffFrom: threadId }, input: prompt } as never);
     if (this.isPrimary(row)) await this.deps.leads.setLead(PERSONAL_PROJECT_ID, next.id);
     else this.deps.db.prepare("UPDATE bots SET thread_id = ?, updated_at = ? WHERE id = ?").run(next.id, Date.now(), row.id);
     await this.deps.sdk.threads.archive({ threadId }).catch(() => {});
@@ -860,6 +863,10 @@ export class Bots {
         const restored = await this.writeRun(fresh, { ...run, enabled: true }).then(() => true, () => false);
         if (restored) this.deps.db.prepare("UPDATE bots SET heartbeat_was_on = 0 WHERE id = ?").run(row.id);
       }
+    }
+    // Rename the actual BB thread to match the Bot so it doesn't keep a stale or generic title (e.g. "Continue From Previous Thread").
+    if (row.name.trim()) {
+      await this.deps.sdk.threads.update({ threadId, title: row.name.trim() }).catch(() => {});
     }
     await this.deps.automations?.follow(row.id).catch(() => {});
     this.reviveSchedules(row);
@@ -1187,6 +1194,9 @@ export class Bots {
     for (const row of this.rows()) {
       if (this.view(row).threadId !== newThreadId) continue;
       bot = true;
+      if (row.name.trim()) {
+        await this.deps.sdk.threads.update({ threadId: newThreadId, title: row.name.trim() }).catch(() => {});
+      }
       await this.deps.automations?.follow(row.id).catch(() => {});
     }
     if (bot) await this.claimChains();

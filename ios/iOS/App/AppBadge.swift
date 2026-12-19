@@ -81,25 +81,39 @@ enum AppBadge {
     /// Deduplicates threads needing user input or unread across BB threads and
     /// loaded Bot views, taking the max against the server's `needsYou.count`
     /// so Bots whose views aren't loaded yet are still counted.
+    /// Worker/automation threads nested under a Bot only count when they need
+    /// user input (not merely unread), preventing orphaned badge numbers when
+    /// no top-level conversation has an unread dot.
     nonisolated static func computeBadgeCount(
         threads: [ThreadEntry],
         views: [String: BotThreadsView],
         serverNeedsYou: Int
     ) -> Int {
         var attentionIds: Set<String> = []
+        var workerIds: Set<String> = []
+        for view in views.values {
+            for conversation in view.conversations {
+                if conversation.needsYou != nil || conversation.unread == true {
+                    attentionIds.insert(conversation.threadId)
+                }
+            }
+            for worker in view.workers {
+                workerIds.insert(worker.threadId)
+                if worker.status == .needsYou {
+                    attentionIds.insert(worker.threadId)
+                }
+            }
+        }
         for thread in threads where thread.archivedAt == nil {
             if thread.hasPendingInteraction == true {
                 attentionIds.insert(thread.id)
-            } else if thread.isUnread && thread.parentThreadId == nil {
+            } else if thread.isUnread
+                && thread.parentThreadId == nil
+                && thread.lifecycleOwnerThreadId == nil
+                && thread.originPluginId != "automations"
+                && !workerIds.contains(thread.id)
+            {
                 attentionIds.insert(thread.id)
-            }
-        }
-        for view in views.values {
-            for conversation in view.conversations where conversation.needsYou != nil {
-                attentionIds.insert(conversation.threadId)
-            }
-            for worker in view.workers where worker.status == .needsYou {
-                attentionIds.insert(worker.threadId)
             }
         }
         return max(attentionIds.count, max(0, serverNeedsYou))

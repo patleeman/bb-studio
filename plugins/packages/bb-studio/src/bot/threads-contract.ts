@@ -54,6 +54,8 @@ const conversation = z.object({
   /** The latest reply's first line. */
   latest: z.string().nullable(),
   running: z.boolean(),
+  /** True when the conversation has unread activity (including hidden Main threads). */
+  unread: z.boolean().optional(),
   needsYou: needsYou.nullable(),
   /** The user marked its waiting question handled ("aside"): the app's live view of BB's question doesn't mark the row. */
   needsYouHeld: z.enum(["aside"]).nullable().optional(),
@@ -73,6 +75,8 @@ const worker = z.object({
   threadId: z.string(),
   title: z.string(),
   status: workerStatus,
+  /** True when the worker thread has unread activity. */
+  unread: z.boolean().optional(),
   /** The conversation that started it (else the Bot's Main). */
   ownerConversationId: z.string().nullable(),
   ownerTitle: z.string().nullable(),
@@ -114,6 +118,8 @@ const pageConversation = z.object({
   /** The latest reply's first line. */
   latest: z.string().nullable(),
   running: z.boolean(),
+  /** True when the conversation has unread activity (including hidden Main threads). */
+  unread: z.boolean().optional(),
   needsYou: needsYou.nullable(),
   /** Its last turn failed. */
   failed: z.boolean(),

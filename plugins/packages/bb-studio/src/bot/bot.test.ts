@@ -1447,7 +1447,8 @@ it("FM: Make this the Main on a conversation with no model fills it from the Bot
   // The Bot's default (taken from its first Main) is on another provider, so the provider's default.
   x.db.prepare("UPDATE bots SET default_provider_id = 'claude', default_model = 'claude-x'").run();
   await bots.makeMain("conv_a");
-  expect(x.update).toHaveBeenLastCalledWith(expect.objectContaining({ threadId: "conv_a", model: "codex-default" }));
+  expect(x.update).toHaveBeenCalledWith(expect.objectContaining({ threadId: "conv_a", model: "codex-default" }));
+  expect(x.update).toHaveBeenLastCalledWith({ threadId: "conv_a", title: "Dot" });
   expect(x.leads.storedLead(PERSONAL_PROJECT_ID)).toBe("conv_a");
   // With the Bot's default model on that provider, that one; check-ins on.
   await bots.setDefaultModel({ botId: BOT_ID, providerId: "codex", model: "other", reasoning: "low" });
@@ -1455,7 +1456,8 @@ it("FM: Make this the Main on a conversation with no model fills it from the Bot
   x.add({ id: "conv_b", projectId: PERSONAL_PROJECT_ID, providerId: "codex" });
   x.execution.set("conv_b", { model: null as never, reasoningLevel: "high", permissionMode: "accept-edits" });
   await bots.makeMain("conv_b");
-  expect(x.update).toHaveBeenLastCalledWith(expect.objectContaining({ threadId: "conv_b", model: "other", reasoningLevel: "low" }));
+  expect(x.update).toHaveBeenCalledWith(expect.objectContaining({ threadId: "conv_b", model: "other", reasoningLevel: "low" }));
+  expect(x.update).toHaveBeenLastCalledWith({ threadId: "conv_b", title: "Dot" });
   expect((await checkins(x))[0]?.threadId).toBe("conv_b");
 });
 

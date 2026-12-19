@@ -26234,6 +26234,9 @@
                 "running": {
                   "type": "boolean"
                 },
+                "unread": {
+                  "type": "boolean"
+                },
                 "needsYou": {
                   "anyOf": [
                     {
@@ -26331,6 +26334,9 @@
                     "failed",
                     "done"
                   ]
+                },
+                "unread": {
+                  "type": "boolean"
                 },
                 "ownerConversationId": {
                   "type": [
@@ -26561,6 +26567,9 @@
                 "running": {
                   "type": "boolean"
                 },
+                "unread": {
+                  "type": "boolean"
+                },
                 "needsYou": {
                   "anyOf": [
                     {
@@ -26658,6 +26667,9 @@
                     "failed",
                     "done"
                   ]
+                },
+                "unread": {
+                  "type": "boolean"
                 },
                 "ownerConversationId": {
                   "type": [
@@ -26902,6 +26914,9 @@
                 "running": {
                   "type": "boolean"
                 },
+                "unread": {
+                  "type": "boolean"
+                },
                 "needsYou": {
                   "anyOf": [
                     {
@@ -26965,6 +26980,9 @@
                     "failed",
                     "done"
                   ]
+                },
+                "unread": {
+                  "type": "boolean"
                 },
                 "ownerConversationId": {
                   "type": [

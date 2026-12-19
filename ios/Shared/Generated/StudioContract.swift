@@ -1648,6 +1648,7 @@ public enum Studio {
     public var updatedAt: Double?
     public var latest: String?
     public var running: Bool?
+    public var unread: Bool?
     public var needsYou: BotThreadsViewOutputConversationsItemNeedsYou?
     public var needsYouHeld: BotThreadsViewOutputConversationsItemNeedsYouHeld?
     public var mirrored: Bool?
@@ -1656,7 +1657,7 @@ public enum Studio {
     public var tabCount: Int?
     public var hostName: String?
 
-    public init(threadId: String? = nil, title: String? = nil, isMain: Bool? = nil, forkedFrom: BotThreadsViewOutputConversationsItemForkedFrom? = nil, projectId: String? = nil, updatedAt: Double? = nil, latest: String? = nil, running: Bool? = nil, needsYou: BotThreadsViewOutputConversationsItemNeedsYou? = nil, needsYouHeld: BotThreadsViewOutputConversationsItemNeedsYouHeld? = nil, mirrored: Bool? = nil, providerId: String? = nil, modelName: String? = nil, tabCount: Int? = nil, hostName: String? = nil) {
+    public init(threadId: String? = nil, title: String? = nil, isMain: Bool? = nil, forkedFrom: BotThreadsViewOutputConversationsItemForkedFrom? = nil, projectId: String? = nil, updatedAt: Double? = nil, latest: String? = nil, running: Bool? = nil, unread: Bool? = nil, needsYou: BotThreadsViewOutputConversationsItemNeedsYou? = nil, needsYouHeld: BotThreadsViewOutputConversationsItemNeedsYouHeld? = nil, mirrored: Bool? = nil, providerId: String? = nil, modelName: String? = nil, tabCount: Int? = nil, hostName: String? = nil) {
       self.threadId = threadId
       self.title = title
       self.isMain = isMain
@@ -1665,6 +1666,7 @@ public enum Studio {
       self.updatedAt = updatedAt
       self.latest = latest
       self.running = running
+      self.unread = unread
       self.needsYou = needsYou
       self.needsYouHeld = needsYouHeld
       self.mirrored = mirrored
@@ -1719,6 +1721,7 @@ public enum Studio {
     public var threadId: String?
     public var title: String?
     public var status: BotThreadsViewOutputWorkersItemStatus?
+    public var unread: Bool?
     public var ownerConversationId: String?
     public var ownerTitle: String?
     public var projectId: String?
@@ -1734,10 +1737,11 @@ public enum Studio {
     public var schedule: BotThreadsViewOutputWorkersItemSchedule?
     public var hostName: String?
 
-    public init(threadId: String? = nil, title: String? = nil, status: BotThreadsViewOutputWorkersItemStatus? = nil, ownerConversationId: String? = nil, ownerTitle: String? = nil, projectId: String? = nil, updatedAt: Double? = nil, tag: String? = nil, branch: String? = nil, mirrored: Bool? = nil, sameTitle: Int? = nil, providerId: String? = nil, modelName: String? = nil, spawnedBy: String? = nil, nestUnder: String? = nil, schedule: BotThreadsViewOutputWorkersItemSchedule? = nil, hostName: String? = nil) {
+    public init(threadId: String? = nil, title: String? = nil, status: BotThreadsViewOutputWorkersItemStatus? = nil, unread: Bool? = nil, ownerConversationId: String? = nil, ownerTitle: String? = nil, projectId: String? = nil, updatedAt: Double? = nil, tag: String? = nil, branch: String? = nil, mirrored: Bool? = nil, sameTitle: Int? = nil, providerId: String? = nil, modelName: String? = nil, spawnedBy: String? = nil, nestUnder: String? = nil, schedule: BotThreadsViewOutputWorkersItemSchedule? = nil, hostName: String? = nil) {
       self.threadId = threadId
       self.title = title
       self.status = status
+      self.unread = unread
       self.ownerConversationId = ownerConversationId
       self.ownerTitle = ownerTitle
       self.projectId = projectId
@@ -1829,6 +1833,7 @@ public enum Studio {
     public var updatedAt: Double?
     public var latest: String?
     public var running: Bool?
+    public var unread: Bool?
     public var needsYou: BotThreadsOlderOutputConversationsItemNeedsYou?
     public var needsYouHeld: BotThreadsOlderOutputConversationsItemNeedsYouHeld?
     public var mirrored: Bool?
@@ -1837,7 +1842,7 @@ public enum Studio {
     public var tabCount: Int?
     public var hostName: String?
 
-    public init(threadId: String? = nil, title: String? = nil, isMain: Bool? = nil, forkedFrom: BotThreadsOlderOutputConversationsItemForkedFrom? = nil, projectId: String? = nil, updatedAt: Double? = nil, latest: String? = nil, running: Bool? = nil, needsYou: BotThreadsOlderOutputConversationsItemNeedsYou? = nil, needsYouHeld: BotThreadsOlderOutputConversationsItemNeedsYouHeld? = nil, mirrored: Bool? = nil, providerId: String? = nil, modelName: String? = nil, tabCount: Int? = nil, hostName: String? = nil) {
+    public init(threadId: String? = nil, title: String? = nil, isMain: Bool? = nil, forkedFrom: BotThreadsOlderOutputConversationsItemForkedFrom? = nil, projectId: String? = nil, updatedAt: Double? = nil, latest: String? = nil, running: Bool? = nil, unread: Bool? = nil, needsYou: BotThreadsOlderOutputConversationsItemNeedsYou? = nil, needsYouHeld: BotThreadsOlderOutputConversationsItemNeedsYouHeld? = nil, mirrored: Bool? = nil, providerId: String? = nil, modelName: String? = nil, tabCount: Int? = nil, hostName: String? = nil) {
       self.threadId = threadId
       self.title = title
       self.isMain = isMain
@@ -1846,6 +1851,7 @@ public enum Studio {
       self.updatedAt = updatedAt
       self.latest = latest
       self.running = running
+      self.unread = unread
       self.needsYou = needsYou
       self.needsYouHeld = needsYouHeld
       self.mirrored = mirrored
@@ -1900,6 +1906,7 @@ public enum Studio {
     public var threadId: String?
     public var title: String?
     public var status: BotThreadsOlderOutputWorkersItemStatus?
+    public var unread: Bool?
     public var ownerConversationId: String?
     public var ownerTitle: String?
     public var projectId: String?
@@ -1915,10 +1922,11 @@ public enum Studio {
     public var schedule: BotThreadsOlderOutputWorkersItemSchedule?
     public var hostName: String?
 
-    public init(threadId: String? = nil, title: String? = nil, status: BotThreadsOlderOutputWorkersItemStatus? = nil, ownerConversationId: String? = nil, ownerTitle: String? = nil, projectId: String? = nil, updatedAt: Double? = nil, tag: String? = nil, branch: String? = nil, mirrored: Bool? = nil, sameTitle: Int? = nil, providerId: String? = nil, modelName: String? = nil, spawnedBy: String? = nil, nestUnder: String? = nil, schedule: BotThreadsOlderOutputWorkersItemSchedule? = nil, hostName: String? = nil) {
+    public init(threadId: String? = nil, title: String? = nil, status: BotThreadsOlderOutputWorkersItemStatus? = nil, unread: Bool? = nil, ownerConversationId: String? = nil, ownerTitle: String? = nil, projectId: String? = nil, updatedAt: Double? = nil, tag: String? = nil, branch: String? = nil, mirrored: Bool? = nil, sameTitle: Int? = nil, providerId: String? = nil, modelName: String? = nil, spawnedBy: String? = nil, nestUnder: String? = nil, schedule: BotThreadsOlderOutputWorkersItemSchedule? = nil, hostName: String? = nil) {
       self.threadId = threadId
       self.title = title
       self.status = status
+      self.unread = unread
       self.ownerConversationId = ownerConversationId
       self.ownerTitle = ownerTitle
       self.projectId = projectId
@@ -1997,10 +2005,11 @@ public enum Studio {
     public var summary: String?
     public var latest: String?
     public var running: Bool?
+    public var unread: Bool?
     public var needsYou: BotConversationsAllOutputConversationsItemNeedsYou?
     public var failed: Bool?
 
-    public init(threadId: String? = nil, title: String? = nil, isMain: Bool? = nil, forkedFrom: BotConversationsAllOutputConversationsItemForkedFrom? = nil, projectId: String? = nil, updatedAt: Double? = nil, archivedAt: Double? = nil, summary: String? = nil, latest: String? = nil, running: Bool? = nil, needsYou: BotConversationsAllOutputConversationsItemNeedsYou? = nil, failed: Bool? = nil) {
+    public init(threadId: String? = nil, title: String? = nil, isMain: Bool? = nil, forkedFrom: BotConversationsAllOutputConversationsItemForkedFrom? = nil, projectId: String? = nil, updatedAt: Double? = nil, archivedAt: Double? = nil, summary: String? = nil, latest: String? = nil, running: Bool? = nil, unread: Bool? = nil, needsYou: BotConversationsAllOutputConversationsItemNeedsYou? = nil, failed: Bool? = nil) {
       self.threadId = threadId
       self.title = title
       self.isMain = isMain
@@ -2011,6 +2020,7 @@ public enum Studio {
       self.summary = summary
       self.latest = latest
       self.running = running
+      self.unread = unread
       self.needsYou = needsYou
       self.failed = failed
     }
@@ -2060,6 +2070,7 @@ public enum Studio {
     public var threadId: String?
     public var title: String?
     public var status: BotConversationsAllOutputWorkersItemStatus?
+    public var unread: Bool?
     public var ownerConversationId: String?
     public var ownerTitle: String?
     public var projectId: String?
@@ -2075,10 +2086,11 @@ public enum Studio {
     public var schedule: BotConversationsAllOutputWorkersItemSchedule?
     public var hostName: String?
 
-    public init(threadId: String? = nil, title: String? = nil, status: BotConversationsAllOutputWorkersItemStatus? = nil, ownerConversationId: String? = nil, ownerTitle: String? = nil, projectId: String? = nil, updatedAt: Double? = nil, tag: String? = nil, branch: String? = nil, mirrored: Bool? = nil, sameTitle: Int? = nil, providerId: String? = nil, modelName: String? = nil, spawnedBy: String? = nil, nestUnder: String? = nil, schedule: BotConversationsAllOutputWorkersItemSchedule? = nil, hostName: String? = nil) {
+    public init(threadId: String? = nil, title: String? = nil, status: BotConversationsAllOutputWorkersItemStatus? = nil, unread: Bool? = nil, ownerConversationId: String? = nil, ownerTitle: String? = nil, projectId: String? = nil, updatedAt: Double? = nil, tag: String? = nil, branch: String? = nil, mirrored: Bool? = nil, sameTitle: Int? = nil, providerId: String? = nil, modelName: String? = nil, spawnedBy: String? = nil, nestUnder: String? = nil, schedule: BotConversationsAllOutputWorkersItemSchedule? = nil, hostName: String? = nil) {
       self.threadId = threadId
       self.title = title
       self.status = status
+      self.unread = unread
       self.ownerConversationId = ownerConversationId
       self.ownerTitle = ownerTitle
       self.projectId = projectId

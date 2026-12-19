@@ -196,6 +196,7 @@ public struct BotConversation: Codable, Hashable, Sendable, Identifiable {
     public var updatedAt: Double
     public var latest: String?
     public var running: Bool
+    public var unread: Bool? = nil
     public var needsYou: NeedsYou?
     public var mirrored: Bool
     /// The agent provider it runs on (BB's provider id, e.g. `claude-code`), and its model's name.
@@ -216,6 +217,7 @@ public struct BotConversation: Codable, Hashable, Sendable, Identifiable {
         updatedAt = wire.updatedAt ?? 0
         latest = wire.latest
         running = wire.running ?? false
+        unread = wire.unread
         needsYou = wire.needsYou.map { NeedsYou(reason: $0.reason ?? "", at: $0.at ?? 0) }
         mirrored = wire.mirrored ?? false
         providerId = wire.providerId
@@ -274,6 +276,7 @@ public struct BotWorker: Codable, Hashable, Sendable, Identifiable {
     public var threadId: String
     public var title: String
     public var status: Status
+    public var unread: Bool? = nil
     public var ownerConversationId: String?
     public var ownerTitle: String?
     public var projectId: String?
@@ -319,6 +322,7 @@ public struct BotWorker: Codable, Hashable, Sendable, Identifiable {
         self.threadId = threadId
         title = wire.title ?? ""
         status = Status(wire.status)
+        unread = wire.unread
         ownerConversationId = wire.ownerConversationId
         ownerTitle = wire.ownerTitle
         projectId = wire.projectId
