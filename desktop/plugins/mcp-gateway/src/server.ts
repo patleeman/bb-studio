@@ -515,6 +515,12 @@ function setUpGateway(
     onUse: (threadId, connectionId) => watch.used(threadId, connectionId),
   });
   bb.onDispose(() => gateway.close());
+  // Pre-warm MCP tool snapshots on thread creation so Turn 1 gets the same
+  // dynamicTools as Turn 2 instead of starting empty and busting the KV prefix.
+  snapshots.get({ threadId: null, projectId: null });
+  bb.events.on("thread.created", ({ thread }) => {
+    snapshots.get({ threadId: thread.id, projectId: thread.projectId ?? null });
+  });
   for (const event of ["thread.archived", "thread.deleted"] as const) {
     bb.events.on(event, ({ thread }) => {
       gateway.stopThread(thread.id);
