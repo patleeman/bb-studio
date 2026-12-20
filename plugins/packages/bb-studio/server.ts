@@ -183,7 +183,7 @@ export default async function plugin(bb: BbPluginApi) {
     nudges: botCare.nudges, ownedThreads: runnersWiring.ownedThreads,
     sideThreads: botCare.sideThreads, themes: botsCore.themes, themeService: botsCore.themeService,
     themeGpu: botsCore.themeGpu, presenceService: botsCore.presenceService, presenceChecks: botsCore.presenceChecks,
-    maintenance: botCare.maintenance, pageState: botThreadExtras.pageState, warmer: botCare.warmer,
+    maintenance: botCare.maintenance, pageState: botThreadExtras.pageState, warmer: botCare.warmer, cacheHitMonitor: botCare.cacheHitMonitor,
     onboarding: botThreadExtras.onboarding, learning: botCare.learning, automations: runnersWiring.automations,
     runners: runnersWiring.runners, newTabSources: views.newTabSources, newTabSearchSources: views.newTabSearchSources,
     overview: hubWiring.overview, contentSearch: hubWiring.contentSearch,

@@ -4,7 +4,7 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
 vi.mock("@get-bb/plugin-sdk/app", () => ({ useBbContext: () => ({ threadId: "thr_1", projectId: null }) }));
-vi.mock("./BotCache", () => ({ BotCacheChip: () => <button type="button">chip</button> }));
+vi.mock("./BotCache", () => ({ BotCacheChip: () => <button type="button">chip</button>, LowCacheHitChip: () => null }));
 
 import { BotCacheFooter, useCacheFooter } from "./cache-footer";
 import { withComposerFooter } from "../../kit/app/host-sdk";

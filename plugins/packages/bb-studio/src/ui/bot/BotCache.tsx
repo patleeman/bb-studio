@@ -190,6 +190,58 @@ function HostCardChip({ threadId }: { threadId: string }) {
 }
 
 /**
+ * Low prompt-cache hit warning chip in the composer footer: only renders when
+ * a warm follow-up turn (Turn 2+, >= 8k tokens, within provider cache TTL) had
+ * < 50% cache hit. Clears automatically on the next healthy turn or on Dismiss.
+ */
+export function LowCacheHitChip({ threadId }: { threadId: string }) {
+  const live = useLive("thread_cache_hit", { threadId }, { enabled: !!threadId, pollMs: POLL_MS });
+  const call = useCall();
+  const [open, setOpen] = useState(false);
+  const data = live.data;
+  if (!data?.low || data.hitPct == null) return null;
+  const cached = data.cachedTokens != null ? formatTokens(data.cachedTokens) : "0";
+  const total = data.totalTokens != null ? formatTokens(data.totalTokens) : "0";
+  const gapSec = data.gapMs != null ? Math.max(1, Math.round(data.gapMs / 1000)) : null;
+  const gapText = gapSec == null ? "" : gapSec >= 60 ? `${Math.round(gapSec / 60)}m after prior turn` : `${gapSec}s after prior turn`;
+  const title = `Low prompt cache hit: ${data.hitPct}% (${cached}/${total} cached${gapText ? `, ${gapText}` : ""})`;
+  return (
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          data-testid="low-cache-hit-chip"
+          aria-label={title}
+          title={title}
+          className="inline-flex h-6 shrink-0 items-center gap-1 rounded-md px-1.5 text-xs text-warning outline-none hover:bg-state-hover focus-visible:ring-2 focus-visible:ring-ring"
+        >
+          <Icon name="AlertTriangle" className="size-3 shrink-0" aria-hidden />
+          <span className="tabular-nums">{data.hitPct}% cache</span>
+        </button>
+      </PopoverTrigger>
+      <PopoverContent align="start" side="top" aria-label="Low prompt cache hit" data-testid="low-cache-hit-popover" style={{ width: 280 }} className="flex max-w-[calc(100vw-2rem)] flex-col gap-2 p-3 text-xs">
+        <p className="text-sm font-medium text-warning">Low prompt cache hit ({data.hitPct}%)</p>
+        <p className="tabular-nums text-muted-foreground">
+          Last turn cached {cached} of {total} prompt tokens{gapText ? ` (${gapText})` : ""}. The prompt prefix or tool list may have changed between turns.
+        </p>
+        <div className="flex flex-wrap gap-1 pt-1">
+          <button
+            type="button"
+            className={`${GHOST_BUTTON} h-7 text-xs`}
+            onClick={() => {
+              setOpen(false);
+              void call("thread_cache_hit_dismiss", { threadId }).then(() => live.refresh(), () => {});
+            }}
+          >
+            Dismiss
+          </button>
+        </div>
+      </PopoverContent>
+    </Popover>
+  );
+}
+
+/**
  * The cache details as a small popover on the composer footer's chip: the
  * status, what it costs, and the two actions. Closes on an outside click or
  * Escape, like BB's other popovers.

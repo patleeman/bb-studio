@@ -4,6 +4,7 @@ import type { AutomationTable } from "../automation-table-contract";
 import type { Automations } from "../automations";
 import { EXTERNAL_AGENTS_PLUGIN_ID, type Bots } from "../bot/bot";
 import type { BotCacheWarmer } from "../bot/cache";
+import type { CacheHitMonitor } from "../bot/cache-hit";
 import type { registerBotFinish } from "../bot/finish";
 import type { BotMaintenance } from "../bot/maintenance";
 import { mainMoveRpc, type MainMoves } from "../bot/main-move";
@@ -80,6 +81,7 @@ export interface StudioRpcDeps {
   maintenance: BotMaintenance;
   pageState: BotPageState;
   warmer: BotCacheWarmer;
+  cacheHitMonitor: CacheHitMonitor;
   onboarding: ReturnType<typeof registerOnboarding>;
   learning: SkillLearning;
   automations: Automations;
@@ -139,6 +141,7 @@ export function registerStudioRpc({
   maintenance,
   pageState,
   warmer,
+  cacheHitMonitor,
   onboarding,
   learning,
   automations,
@@ -340,6 +343,8 @@ export function registerStudioRpc({
     },
     bot_cache_banner_hide: ({ threadId }) => { warmer.hideBanner(threadId); return { ok: true as const }; },
     bot_cache_compact: async ({ threadId }) => { await warmer.compact(threadId); return { ok: true as const }; },
+    thread_cache_hit: ({ threadId }) => cacheHitMonitor.get(threadId),
+    thread_cache_hit_dismiss: ({ threadId }) => { cacheHitMonitor.dismiss(threadId); return { ok: true as const }; },
     thread_handoff_to_model: ({ threadId, providerId, model, reasoning }) => bots.switchModel(threadId, { providerId, model, ...(reasoning ? { reasoning } : {}) }),
     bot_memory: ({ botId }) => { bots.requireStudio(botId, "Memory page"); return { pageId: bots.memoryPage(botId) }; },
     bot_external_providers: () => externalProviders({

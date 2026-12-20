@@ -196,6 +196,7 @@ export function topicsForMethod(method: string): readonly string[] | null {
     case "bot_worker_approval":
     case "bot_finished":
     case "bot_cache_state":
+    case "thread_cache_hit":
     case "bot_chain":
     case "bot_learning":
     case "bot_listed_threads":

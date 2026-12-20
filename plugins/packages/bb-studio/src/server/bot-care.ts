@@ -4,6 +4,7 @@ import { AutoResume, type ResumeTarget } from "../auto-resume";
 import type { Automations } from "../automations";
 import type { Bots } from "../bot/bot";
 import { BotCacheWarmer } from "../bot/cache";
+import { CacheHitMonitor } from "../bot/cache-hit";
 import { BotMaintenance } from "../bot/maintenance";
 import { BotNudges, nudgeReason, type NudgeOwner } from "../bot/nudge";
 import type { BotOwnedThreads } from "../bot/owned";
@@ -337,7 +338,15 @@ export function setupBotCare({
     // Main plus the conversations active in the last two hours; idle ones go cold.
     conversations: () => getBotThreads().store.listed().flatMap((rec) => (rec.kind === "conversation" && !rec.isMain ? [{ botId: rec.botId, threadId: rec.threadId, lastActiveAt: Math.max(rec.latest?.at ?? 0, rec.createdAt) }] : [])),
   });
-  bb.events.on("thread.idle", ({ thread }) => void warmer.idle(thread.id).catch(() => {}));
+  const cacheHitMonitor = new CacheHitMonitor({
+    sdk: bb.sdk,
+    log: (message) => bb.log.warn(message),
+    changed: tagsChanged,
+  });
+  bb.events.on("thread.idle", ({ thread }) => {
+    void warmer.idle(thread.id).catch(() => {});
+    void cacheHitMonitor.check(thread.id, (thread as { providerId?: string | null }).providerId ?? null).catch(() => {});
+  });
   bb.events.on("thread.failed", ({ thread }) => warmer.failed(thread.id));
   triggers.every("cache-warm", 60_000, () => warmer.tick().catch((error) => bb.log.warn(`Cache warming tick failed: ${errorText(error)}`)));
 
@@ -351,5 +360,6 @@ export function setupBotCare({
     memoryService,
     maintenance,
     warmer,
+    cacheHitMonitor,
   };
 }

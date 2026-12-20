@@ -637,6 +637,21 @@ export const rpcContract = defineRpcContract({
   bot_cache_banner_hide: { input: z.object({ threadId: threadIdInput }), output: z.object({ ok: z.literal(true) }) },
   /** Starts BB's compaction of an idle Bot chat (the user's manual action). */
   bot_cache_compact: { input: z.object({ threadId: threadIdInput }), output: z.object({ ok: z.literal(true) }) },
+  /** Latest prompt-cache hit status for any thread (warns on warm follow-up turns < 50% hit). */
+  thread_cache_hit: {
+    input: z.object({ threadId: threadIdInput }),
+    output: z.object({
+      low: z.boolean(),
+      hitPct: z.number().nullable(),
+      cachedTokens: z.number().nullable(),
+      totalTokens: z.number().nullable(),
+      gapMs: z.number().nullable(),
+      at: z.number().nullable(),
+      providerId: z.string().nullable(),
+    }),
+  },
+  /** Dismisses the low-cache-hit warning on a thread until a newer low-hit turn occurs. */
+  thread_cache_hit_dismiss: { input: z.object({ threadId: threadIdInput }), output: z.object({ ok: z.literal(true) }) },
   /** The Bot's old core profile page, when it still exists (none is made now: the always-on skill holds its text). */
   bot_memory: { input: forBot, output: z.object({ pageId: z.string().nullable() }) },
   /** The Bot's chat as one conversation: its thread and the ones it handed off from, oldest first. `threads` carries each one's title: they're hidden, so BB's title lookup shows nothing. */

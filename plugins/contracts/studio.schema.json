@@ -15725,6 +15725,107 @@
         "additionalProperties": false
       }
     },
+    "thread_cache_hit": {
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "threadId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "threadId"
+        ]
+      },
+      "output": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "low": {
+            "type": "boolean"
+          },
+          "hitPct": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "cachedTokens": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "totalTokens": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "gapMs": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "at": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "providerId": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "low",
+          "hitPct",
+          "cachedTokens",
+          "totalTokens",
+          "gapMs",
+          "at",
+          "providerId"
+        ],
+        "additionalProperties": false
+      }
+    },
+    "thread_cache_hit_dismiss": {
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "threadId": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "threadId"
+        ]
+      },
+      "output": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "const": true
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "additionalProperties": false
+      }
+    },
     "bot_memory": {
       "input": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
