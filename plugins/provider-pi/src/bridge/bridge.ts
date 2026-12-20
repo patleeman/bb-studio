@@ -1043,6 +1043,20 @@ async function reconcileTurnOptions(
   ) {
     return threadSession;
   }
+  if (
+    !piExited &&
+    !environmentChanged &&
+    !modelChanged &&
+    thinkingLevelChanged &&
+    turnOptions.thinkingLevel !== undefined
+  ) {
+    await threadSession.session.setThinkingLevel(turnOptions.thinkingLevel);
+    threadSession.construction = {
+      ...construction,
+      thinkingLevel: turnOptions.thinkingLevel,
+    };
+    return threadSession;
+  }
   const rebuildParams: PiSessionParams = {
     ...construction,
     ...(shellEnvOverrides === undefined ? {} : { shellEnvOverrides }),
