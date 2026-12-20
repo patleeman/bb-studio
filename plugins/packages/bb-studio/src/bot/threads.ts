@@ -1631,11 +1631,11 @@ export class BotThreads {
 
 /**
  * What a conversation's session is told after the Bot's own instructions:
- * one short line on which conversation this is (BB cuts a plugin's
- * instructions at 4,096 characters, and the Bot's are long already).
+ * one short static line on whether this is Main or a conversation (omitting
+ * mutable titles so auto-titling or renaming never busts the KV prompt prefix).
  */
-export function conversationInstructions(rec: Pick<BotThreadRecord, "isMain" | "forkedFrom">, title: string, forkedFromTitle: string | null): string {
+export function conversationInstructions(rec: Pick<BotThreadRecord, "isMain" | "forkedFrom">, _title?: string, _forkedFromTitle?: string | null): string {
   if (rec.isMain) return "This is Main: reports and alerts arrive here; see bot_info (view: conversations) for the others.";
-  const fork = rec.forkedFrom ? ` (from ${JSON.stringify(forkedFromTitle ?? "another conversation")})` : "";
-  return `Your conversation ${JSON.stringify(title)}${fork}, not Main (reports go there). Others: bot_info (view: conversations); bot_needs_you flags this one; to finish it: summary, then bot_finish_done.`;
+  const fork = rec.forkedFrom ? " (forked from another conversation)" : "";
+  return `This is a conversation${fork}, not Main (reports go there). Others: bot_info (view: conversations); bot_needs_you flags this one; to finish it: summary, then bot_finish_done.`;
 }

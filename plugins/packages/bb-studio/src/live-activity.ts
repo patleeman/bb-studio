@@ -319,6 +319,8 @@ export interface LiveActivityDeps {
   isAsk?(threadId: string): boolean;
   /** A chat moved by a hand-off that hasn't unlocked it yet (src/ask/): no turn starts on it until the hand-off does. */
   holdMove?(threadId: string): boolean;
+  /** Additional per-turn dynamic context (e.g. VS Code editor state, recent user reactions) appended to trailing turnContext instead of system instructions. */
+  extraContext?(threadId: string): string | null;
 }
 
 /** A thread's details for the lookup tool. */
@@ -399,7 +401,12 @@ export function registerLiveActivity(bb: Bb, db: Database.Database, deps: LiveAc
   bb.events.on("interaction.pending", ({ thread }) => safe("pending", () => activity.pending(thread as ThreadFacts)));
   bb.events.on("thread.deleted", ({ thread }) => safe("deleted", () => { activity.deleted(thread.id); deps.seeds?.forget(thread.id); }));
 
-  const hooked = registerTurnContext(bb, (threadId, context) => turnText(threadId, context, () => turnContext(deps.seeds?.take(threadId) ?? null, deps.isAsk?.(threadId) ? null : digestFor(db, threadId, now())), deps.moves, deps.holdMove), { providerMove: !!deps.moves });
+  const hooked = registerTurnContext(bb, (threadId, context) => turnText(threadId, context, () => {
+    const base = turnContext(deps.seeds?.take(threadId) ?? null, deps.isAsk?.(threadId) ? null : digestFor(db, threadId, now()));
+    const extra = deps.extraContext?.(threadId) ?? null;
+    const parts = [base, extra].filter((part): part is string => Boolean(part && part.trim()));
+    return parts.length > 0 ? parts.join("\n\n") : null;
+  }, deps.moves, deps.holdMove), { providerMove: !!deps.moves });
   if (hooked) deps.seeds?.enable();
 
   bb.agents.registerTool({

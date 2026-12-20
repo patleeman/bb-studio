@@ -71,7 +71,7 @@ export function externalBotInstructions(bot: { name: string; state: BotState; ro
 const SKILLS_LISTED = 8;
 
 export function listedSkills<T extends { name: string; pinned?: boolean; usedAt?: number | null }>(skills: readonly T[]): T[] {
-  return [...skills].sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || (b.usedAt ?? 0) - (a.usedAt ?? 0) || a.name.localeCompare(b.name)).slice(0, SKILLS_LISTED).sort((a, b) => a.name.localeCompare(b.name));
+  return [...skills].sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned) || a.name.localeCompare(b.name)).slice(0, SKILLS_LISTED).sort((a, b) => a.name.localeCompare(b.name));
 }
 
 /** The slot for one Bot's list: it names the Bot, so the list fills even when the session's role isn't known. */

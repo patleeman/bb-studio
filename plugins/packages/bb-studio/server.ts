@@ -161,6 +161,7 @@ export default async function plugin(bb: BbPluginApi) {
     runners: runnersWiring.runners, automations: runnersWiring.automations,
     maintenance: botCare.maintenance, learning: botCare.learning, warmer: botCare.warmer,
     triggers, hostEvents: hubWiring.hostEvents, isDisposed, getActing: () => acting,
+    extraTurnContext: (threadId) => builtins.code.turnContext(threadId),
   });
 
   // 6. Collection, sidebar, and New Tab view helpers --------------------------

@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import path from "node:path";
 
@@ -71,6 +71,26 @@ export function syncAntigravitySkillsConfig(
     const inheritPath = options?.inheritPath ?? BB_SKILLS_INHERIT_PATH;
 
     const entriesByPath = new Map<string, Set<string> | null>();
+    // Preserve existing valid entries from bb-skills.json so concurrent threads/projects
+    // on the same host don't clobber each other's <skills> prefix.
+    const prevBbSkills = readExistingConfig(bbSkillsPath);
+    const prevEntries = Array.isArray(prevBbSkills?.entries) ? prevBbSkills.entries : [];
+    for (const raw of prevEntries) {
+      if (!raw || typeof raw !== "object") continue;
+      const entry = raw as { path?: unknown; include_only?: unknown };
+      const entryPath = typeof entry.path === "string" ? entry.path.trim() : "";
+      if (!entryPath || !existsSync(entryPath)) continue;
+      if (Array.isArray(entry.include_only)) {
+        const names = new Set<string>();
+        for (const n of entry.include_only) {
+          if (typeof n === "string" && n.trim()) names.add(n.trim());
+        }
+        if (names.size > 0) entriesByPath.set(entryPath, names);
+      } else {
+        entriesByPath.set(entryPath, null);
+      }
+    }
+
     for (const root of roots) {
       const rootPath = root.path.trim();
       if (!rootPath) continue;
@@ -90,7 +110,8 @@ export function syncAntigravitySkillsConfig(
     }
 
     const entries: SkillsJsonEntry[] = [];
-    for (const [entryPath, names] of entriesByPath) {
+    for (const entryPath of [...entriesByPath.keys()].sort()) {
+      const names = entriesByPath.get(entryPath) ?? null;
       if (names === null) {
         entries.push({ path: entryPath });
       } else {
@@ -101,7 +122,11 @@ export function syncAntigravitySkillsConfig(
       }
     }
 
-    writeJsonAtomic(bbSkillsPath, { entries });
+    const nextPayload = `${JSON.stringify({ entries }, null, 2)}\n`;
+    const prevPayload = existsSync(bbSkillsPath) ? readFileSync(bbSkillsPath, "utf8") : null;
+    if (prevPayload !== nextPayload) {
+      writeJsonAtomic(bbSkillsPath, { entries });
+    }
 
     const existing = readExistingConfig(skillsPath);
     if (existing === null) {

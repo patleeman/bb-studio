@@ -368,26 +368,27 @@ export function registerCode(
   const contextFor = (threadId: string, projectId: string | null, path: string | null) =>
     editorContext(editorsFor(threadId, projectId, path).map((workspace) => ({ title: workspace.title, folders: workspace.folders, state: bridges.state(workspace.id)! })));
 
-  // Each turn starts knowing what the user has open (plus any extra per-turn
-  // Studio instructions like recent message reactions). The provider can't wait,
-  // so a thread's folder comes from the cache (filled as turns start).
-  bb.agents.contributeInstructions(({ threadId, projectId }) => {
+  // Build per-turn VS Code editor context + extra dynamic context (e.g. recent
+  // user reactions). Delivered via experimental_turnContext (trailing user turn)
+  // rather than contributeInstructions so cursor/scroll/reaction changes never
+  // invalidate the KV prompt prefix.
+  const turnContext = (threadId: string, projectId: string | null = null): string | null => {
     if (!threadPaths.has(threadId)) void threadPath(threadId);
     let codePart: string | null = null;
     try {
       codePart = contextFor(threadId, projectId, threadPaths.get(threadId) ?? null);
     } catch (error) {
-      bb.log.warn(`code instructions failed for ${threadId}: ${error instanceof Error ? error.message : String(error)}`);
+      bb.log.warn(`code turnContext failed for ${threadId}: ${error instanceof Error ? error.message : String(error)}`);
     }
     let extraPart: string | null = null;
     try {
-      extraPart = options?.extraInstructions?.({ threadId, projectId }) ?? null;
+      extraPart = options?.extraInstructions?.({ threadId, projectId: projectId ?? "" }) ?? null;
     } catch (error) {
-      bb.log.warn(`extra instructions failed for ${threadId}: ${error instanceof Error ? error.message : String(error)}`);
+      bb.log.warn(`extra turnContext failed for ${threadId}: ${error instanceof Error ? error.message : String(error)}`);
     }
     const parts = [codePart, extraPart].filter((part): part is string => Boolean(part && part.trim()));
     return parts.length > 0 ? parts.join("\n\n") : null;
-  });
+  };
 
   bb.agents.registerTool({
     name: "code_editor_state",
@@ -740,5 +741,5 @@ export function registerCode(
 
   const provider = codeProvider(store);
   registerCodeMentions(bb, store);
-  return { store, provider };
+  return { store, provider, turnContext };
 }

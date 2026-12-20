@@ -49,7 +49,7 @@ test("old addresses, item ids and mentions resolve to the same workspace in Stud
   expect(parseStudioMentionReference("studio", "workspace:cws_123")).toEqual(ref);
 });
 
-test("combines code and extra instructions and isolates errors in either provider", async () => {
+test("combines code and extra turnContext without mutating system instructions and isolates errors", async () => {
   const { bb, harness } = createFakePluginHost({ pluginId: "studio" });
   cleanup.push(() => harness.lifecycle.dispose());
   const db = bb.storage.database(); bb.storage.migrate(db, MIGRATIONS);
@@ -57,10 +57,10 @@ test("combines code and extra instructions and isolates errors in either provide
   const warnings: string[] = [];
   bb.log.warn = (message: string) => { warnings.push(message); };
 
-  let contributor: ((ctx: { threadId: string; projectId: string }) => string | null) | null = null;
+  let contributorCalled = false;
   const origContribute = bb.agents.contributeInstructions.bind(bb.agents);
   bb.agents.contributeInstructions = ((fn: (ctx: { threadId: string; projectId: string }) => string | null) => {
-    contributor = fn;
+    contributorCalled = true;
     return origContribute(fn as never);
   }) as typeof bb.agents.contributeInstructions;
 
@@ -72,17 +72,17 @@ test("combines code and extra instructions and isolates errors in either provide
     },
   });
 
-  expect(contributor).not.toBeNull();
-  expect(contributor!({ threadId: "thr_1", projectId: "proj_1" })).toBe("Extra for thr_1");
+  expect(contributorCalled).toBe(false);
+  expect(code.turnContext("thr_1", "proj_1")).toBe("Extra for thr_1");
 
   // Extra throwing logs a warning and returns null cleanly instead of propagating
   mode = "throw";
-  expect(contributor!({ threadId: "thr_1", projectId: "proj_1" })).toBeNull();
-  expect(warnings.some((w) => w.includes("extra instructions failed") && w.includes("extra boom"))).toBe(true);
+  expect(code.turnContext("thr_1", "proj_1")).toBeNull();
+  expect(warnings.some((w) => w.includes("extra turnContext failed") && w.includes("extra boom"))).toBe(true);
 
   // Code part throwing logs a warning while still returning extraInstructions
   mode = "ok";
   code.store.list = () => { throw new Error("store boom"); };
-  expect(contributor!({ threadId: "thr_2", projectId: "proj_1" })).toBe("Extra for thr_2");
-  expect(warnings.some((w) => w.includes("code instructions failed") && w.includes("store boom"))).toBe(true);
+  expect(code.turnContext("thr_2", "proj_1")).toBe("Extra for thr_2");
+  expect(warnings.some((w) => w.includes("code turnContext failed") && w.includes("store boom"))).toBe(true);
 });

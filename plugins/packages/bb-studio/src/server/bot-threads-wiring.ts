@@ -66,6 +66,7 @@ export interface BotThreadsDeps {
   artifacts: ReturnType<typeof registerArtifacts>;
   isDisposed: () => boolean;
   getActing: () => (threadId: string | undefined) => Promise<{ botId: string } | null>;
+  extraTurnContext?: (threadId: string) => string | null;
 }
 
 /**
@@ -250,6 +251,7 @@ export interface BotThreadExtrasDeps {
   hostEvents: { listening: boolean };
   isDisposed: () => boolean;
   getActing: () => (threadId: string | undefined) => Promise<{ botId: string } | null>;
+  extraTurnContext?: (threadId: string) => string | null;
 }
 
 /**
@@ -275,6 +277,7 @@ export function setupBotThreadExtras({
   hostEvents,
   isDisposed,
   getActing,
+  extraTurnContext,
 }: BotThreadExtrasDeps) {
   registerContinueNew(bb, {
     conversation: (threadId) => { const rec = botThreads.store.get(threadId); return rec ? { botId: rec.botId, kind: rec.kind, isMain: rec.isMain, title: rec.title } : null; },
@@ -300,6 +303,7 @@ export function setupBotThreadExtras({
     log: (message) => bb.log.warn(message),
     seeds: threadSeeds,
     moves: moveHandoffs,
+    extraContext: extraTurnContext,
   });
   // Finishing a conversation (src/bot-finish.ts): its summary to memory, Main gets the card, then archived.
   const botFinish = registerBotFinish(bb, {
