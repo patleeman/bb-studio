@@ -110,7 +110,7 @@ export function deferredToolInstructions(
   if (listing.deferred.length === 0) return undefined;
   return [
     `Most bb tools are not in your tool list, so the list stays within this agent's tool budget. Find one with \`${BRIDGE_SEARCH_TOOL_NAME}\` (it returns each tool's name, description and input schema), then run it with \`${BRIDGE_CALL_TOOL_NAME}\`, passing its exact \`name\` and an \`arguments\` object that matches its schema. When an instruction tells you to call a bb tool you do not have, call it this way.`,
-    `bb tools available through ${BRIDGE_CALL_TOOL_NAME}: ${listing.deferred.map((tool) => tool.name).join(", ")}`,
+    `bb tools available through ${BRIDGE_CALL_TOOL_NAME}: ${listing.deferred.map((tool) => tool.name).sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)).join(", ")}`,
   ].join("\n\n");
 }
 
