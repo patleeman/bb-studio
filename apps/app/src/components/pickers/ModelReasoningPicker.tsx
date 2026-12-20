@@ -1166,7 +1166,7 @@ export function ModelReasoningPicker({
           showingReasoning
             ? "Reasoning"
             : handoffMode
-              ? "Handoff to new thread"
+              ? "Continue in a new conversation"
               : "Model"
         }
         mobileClassName={cn(
@@ -1348,7 +1348,7 @@ function HandoffModeHeader({ onBack }: { onBack: () => void }) {
         <Icon name="X" className="size-3.5" aria-hidden />
       </button>
       <span className="min-w-0 truncate text-xs font-normal text-subtle-foreground">
-        Handoff to new thread
+        Continue in a new conversation
       </span>
     </div>
   );
