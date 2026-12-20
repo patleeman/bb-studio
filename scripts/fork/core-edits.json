@@ -851,6 +851,21 @@
       "intent": "toObjectSchema in the bridge extension source carries additionalProperties into the TypeBox object: true and false as they are, a schema object through toTypeBoxSchema, so an open map (z.record, Studio's studio_tool_call args) reaches the Pi model as an open object instead of an empty closed-looking one.",
       "budget": 4
     },
+    "plugins/provider-pi/src/bridge/rpc-session.ts": {
+      "seam": "prefix-cache-perf",
+      "intent": "Adds setThinkingLevel(level) on PiRpcSession to send set_thinking_level RPC in place without respawning the pi child process.",
+      "budget": 10
+    },
+    "plugins/provider-pi/src/bridge/bridge.ts": {
+      "seam": "prefix-cache-perf",
+      "intent": "Calls threadSession.session.setThinkingLevel in place inside reconcileTurnOptions when only thinkingLevel changed, preserving the live pi session and KV prefix cache.",
+      "budget": 16
+    },
+    "plugins/provider-pi/src/bridge/bridge.turn-options.test.ts": {
+      "seam": "prefix-cache-perf",
+      "intent": "Updates the reasoning-level turn-options test to assert zero session replacements when switching thinkingLevel in place.",
+      "budget": 6
+    },
     "apps/app/src/lib/timeline-viewport.tsx": {
       "seam": "thread-switch-perf",
       "intent": "TimelineViewportProvider uses useThreadTimelineViewportStore(threadId, createTimelineViewportStore) (timeline-viewport.fork.ts, imported at the top) instead of a single useState store, so switching threads resets viewport state and scroll subscriptions cleanly without keying and remounting PageShell.",
@@ -953,8 +968,8 @@
     },
     "plugins/mcp-gateway/src/server.ts": {
       "seam": "thread-switch-perf",
-      "intent": "Caches threadId -> projectId in a bounded 500-entry Map inside projectOfThread (evicting on thread.deleted) so access.thread avoids a loopback GET /api/v1/threads/:id round-trip on repeated calls.",
-      "budget": 22
+      "intent": "Caches threadId -> projectId in a bounded 500-entry Map inside projectOfThread (evicting on thread.deleted) so access.thread avoids a loopback GET /api/v1/threads/:id round-trip on repeated calls, and pre-warms MCP tool snapshots at startup and on thread.created so Turn 1 matches Turn 2's dynamicTools.",
+      "budget": 28
     },
     "plugins/mcp-gateway/src/service.ts": {
       "seam": "thread-switch-perf",

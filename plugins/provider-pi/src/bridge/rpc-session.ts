@@ -453,6 +453,14 @@ export class PiRpcSession {
     return state;
   }
 
+  async setThinkingLevel(level: string): Promise<void> {
+    await this.requireChild().requestOk(
+      { type: "set_thinking_level", level },
+      CHANNEL_REQUEST_TIMEOUT_MS,
+    );
+    this.options = { ...this.options, thinkingLevel: level };
+  }
+
   prompt(text: string, images?: ImageContent[]): PiInputDispatch {
     const child = this.child;
     if (this.closed || !child || child.exited) {
