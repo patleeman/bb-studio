@@ -2928,7 +2928,10 @@ export function createPluginService(deps: PluginServiceDeps): PluginService {
     async resolveProviderEnv({ providerId, context }) {
       const entries: PluginResolvedProviderEnv["entries"] = [];
       const ownerByName = new Map<string, string>();
-      for (const [pluginId, plugin] of loaded) {
+      const sortedPlugins = [...loaded.entries()].sort(([a], [b]) =>
+        compareCodePoints(a, b),
+      );
+      for (const [pluginId, plugin] of sortedPlugins) {
         const resolve = plugin.handle.providerEnvResolvers.get(providerId);
         if (resolve === undefined) continue;
         const outcome = await invokeWrapped(
