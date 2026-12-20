@@ -160,7 +160,7 @@ it(
 );
 
 it(
-  "rebuilds the session on the reasoning level a later turn carries",
+  "updates the reasoning level in place via set_thinking_level without rebuilding the session",
   async () => {
     const threadId = "thr_turn_options_level";
     await harness.startThread(threadId, { options: MINI });
@@ -179,7 +179,7 @@ it(
     ).toBeUndefined();
     await harness.waitForTurnBoundary(threadId, seen);
 
-    expect(sessionReplacements(threadId)).toHaveLength(1);
+    expect(sessionReplacements(threadId)).toEqual([]);
   },
   TURN_OPTIONS_TEST_TIMEOUT_MS,
 );
