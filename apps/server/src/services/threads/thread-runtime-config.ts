@@ -151,7 +151,8 @@ async function findReposInsideWorkspaceFolders(
     if (found === null) return [];
     return found.repos
       .filter((repo) => repo.source === "discovered")
-      .map((repo) => repo.path);
+      .map((repo) => repo.path)
+      .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
   } catch (error) {
     deps.logger.warn(
       { err: error, environmentId: environment.id },

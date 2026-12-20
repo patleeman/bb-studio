@@ -209,7 +209,8 @@ export async function callThroughGateway(
 export function connectionsLine(
   enabled: readonly { slug: string; name: string }[],
 ): string {
-  return enabled
+  return [...enabled]
+    .sort((a, b) => (a.slug < b.slug ? -1 : a.slug > b.slug ? 1 : 0))
     .map((connection) => `${connection.slug} (${connection.name})`)
     .join(", ");
 }
