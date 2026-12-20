@@ -237,13 +237,22 @@ export async function setupAgentConfig({
     scopes.remember(context.thread.id, scope, { providerId: context.provider.id, model: context.provider.model, ...(context.project?.id ? { projectId: context.project.id } : {}) });
     return presentedEntries(scope).entries as never;
   };
-  /** Which conversation a Bot's session is in (src/bot-threads.ts conversationInstructions); "" before Studio has placed it. */
-  const conversationNote = (threadId: string): string => {
+  /** Which conversation a Bot's session is in (src/bot-threads.ts conversationInstructions); synthesizes from pluginMetadata on Turn 1 before Studio has recorded the row so Turn 1 and Turn 2 emit identical system instructions. */
+  const conversationNote = (threadId: string, pluginMetadata?: Readonly<Record<string, unknown>>, isMain = false): string => {
     const botThreads = getBotThreads();
     const rec = botThreads.store.get(threadId);
-    if (!rec || rec.kind !== "conversation") return "";
-    const title = (id: string) => botThreads.store.get(id)?.title ?? null;
-    return conversationInstructions(rec, rec.title ?? "this conversation", rec.forkedFrom ? title(rec.forkedFrom.threadId) : null);
+    if (rec) {
+      if (rec.kind !== "conversation") return "";
+      return conversationInstructions(rec);
+    }
+    if (isMain) return conversationInstructions({ isMain: true, forkedFrom: null });
+    if (typeof pluginMetadata?.botSideThread === "string") {
+      return conversationInstructions({ isMain: false, forkedFrom: { threadId: "", messageId: null, turnId: null } });
+    }
+    if (typeof pluginMetadata?.botConversation === "string") {
+      return conversationInstructions({ isMain: false, forkedFrom: null });
+    }
+    return "";
   };
   /** Every Studio tool a Bot's conversation may have (Main's and a runner's own aside), with the kinds turned off in Setup left out. */
   const conversationTools = (off: ReadonlySet<string>): string[] => {
@@ -290,7 +299,7 @@ export async function setupAgentConfig({
     }
     // A runner is told its job and how to report; it reports with runner_report only.
     const runner = bot ? null : runners.forThread(context.thread.id, context.pluginMetadata);
-    const which = bot ? conversationNote(context.thread.id) : "";
+    const which = bot ? conversationNote(context.thread.id, context.pluginMetadata, !!own) : "";
     const full = [...tools, ...BOT_TOOLS, ...BOT_TELL_TOOLS, ...WORKER_SPAWN_TOOLS, ...COUNCIL_TOOLS, ...DATASET_REVIEW_TOOLS, ...AREA_TOOLS, ...FLUID_THREAD_TOOLS, ...MESSAGE_REACTION_TOOLS, ...IMAGE_GEN_TOOLS, ...(bot ? [...BOT_OWN_TOOLS, ...CONVERSATION_TOOLS, ...THEME_TOOLS, ...PRESENCE_TOOLS] : []), ...(own ? MAIN_TOOLS : []), ...(runner ? RUNNER_TOOLS : [])];
     const kind: ScopeKind = own ? "main" : runner ? "runner" : bot ? "conversation" : isLead(context.thread.id) ? "lead" : conversation?.kind === "worker" ? "worker" : "conversation";
     const lean = leanFor(leanModes.current, context.provider.id, context.provider.model);
