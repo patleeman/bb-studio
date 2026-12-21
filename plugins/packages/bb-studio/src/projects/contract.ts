@@ -190,4 +190,9 @@ export const studioProjectsSchemas = {
     input: z.object({ projectId }),
     output: z.object({ statusSummary: z.string() }),
   },
+  /** Sends an inline follow-up reply directly to a thread from the Project Command Center. */
+  studio_projects_reply_thread: {
+    input: z.object({ threadId, text: z.string().trim().min(1).max(20_000) }),
+    output: z.object({ ok: z.literal(true) }),
+  },
 } as const;

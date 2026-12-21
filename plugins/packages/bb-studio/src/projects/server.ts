@@ -228,6 +228,15 @@ export function setupStudioProjects(deps: SetupStudioProjectsDeps) {
     studio_projects_refresh_status: async ({ projectId }: { projectId: string }) => ({
       statusSummary: await updater.refreshNow(projectId),
     }),
+    studio_projects_reply_thread: async ({ threadId, text }: { threadId: string; text: string }) => {
+      await bb.sdk.threads.send({
+        threadId,
+        mode: "auto",
+        input: [{ type: "text", text, mentions: [] }],
+      });
+      changed();
+      return { ok: true as const };
+    },
   };
 
   const registerTool = () => {
