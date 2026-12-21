@@ -3,7 +3,7 @@ import { ChevronDown, Plus, Trash2, Users } from "lucide-react";
 import { toast } from "sonner";
 import { errorMessage } from "../../kit/format";
 import { Popover, PopoverContent, PopoverTrigger } from "../../kit/ui/popover";
-import { useCall } from "../../ui/live";
+import { useCall, useLive } from "../../ui/live";
 import type { CouncilMemberSpec, CouncilPreset, CouncilProviderOption } from "../contract";
 
 export function MemberSpecEditor({
@@ -15,6 +15,8 @@ export function MemberSpecEditor({
   providers: CouncilProviderOption[];
   onChange: (next: CouncilMemberSpec[]) => void;
 }) {
+  const botsLive = useLive("bot_spaces", {}, { pollMs: 60_000 });
+  const bots = botsLive.data?.bots ?? [];
   const update = (index: number, patch: Partial<CouncilMemberSpec>) => {
     onChange(members.map((m, i) => (i === index ? { ...m, ...patch } : m)));
   };
@@ -22,12 +24,32 @@ export function MemberSpecEditor({
     if (members.length <= 1) return;
     onChange(members.filter((_, i) => i !== index));
   };
+  const toggleBot = (bot: (typeof bots)[number]) => {
+    const existingIndex = members.findIndex((m) => m.botId === bot.id || m.name.toLowerCase() === bot.name.toLowerCase());
+    if (existingIndex >= 0) {
+      if (members.length <= 1) return;
+      onChange(members.filter((_, i) => i !== existingIndex));
+      return;
+    }
+    if (members.length >= 8) return;
+    const first = providers[0] ?? { id: "antigravity", name: "Antigravity", models: ["claude-opus-5-5"] };
+    onChange([
+      ...members,
+      {
+        botId: bot.id,
+        name: bot.name,
+        providerId: first.id,
+        model: null,
+        instructions: null,
+      },
+    ]);
+  };
   const add = () => {
     const first = providers[0] ?? { id: "antigravity", name: "Antigravity", models: ["claude-opus-5-5"] };
     onChange([
       ...members,
       {
-        name: `Expert ${members.length + 1}`,
+        name: `Member ${members.length + 1}`,
         providerId: first.id,
         model: first.models[0] ?? null,
         instructions: "",
@@ -37,6 +59,32 @@ export function MemberSpecEditor({
 
   return (
     <div className="max-h-72 space-y-2 overflow-y-auto pr-0.5">
+      {bots.length > 0 ? (
+        <div className="space-y-1">
+          <div className="text-[10.5px] font-semibold tracking-wide text-muted-foreground uppercase">
+            Invite Bots
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {bots.map((bot) => {
+              const included = members.some((m) => m.botId === bot.id || m.name.toLowerCase() === bot.name.toLowerCase());
+              return (
+                <button
+                  key={bot.id}
+                  type="button"
+                  onClick={() => toggleBot(bot)}
+                  className={`inline-flex items-center gap-1 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors ${
+                    included
+                      ? "border-foreground bg-foreground text-background"
+                      : "border-border/70 bg-background/60 text-foreground/85 hover:bg-state-hover"
+                  }`}
+                >
+                  <span>{bot.name}</span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      ) : null}
       {members.map((member, index) => {
         const providerObj = providers.find((p) => p.id === member.providerId);
         const models = providerObj?.models ?? [];
@@ -153,7 +201,7 @@ export function NewCouncilMembersBar({
   const activePreset = presets.find((p) => p.id === selectedPresetId) ?? null;
 
   const handleSavePreset = async () => {
-    const name = presetName.trim() || activePreset?.name || "Custom Council";
+    const name = presetName.trim() || activePreset?.name || "Custom Group";
     try {
       const res = await call("councils.presetSave", {
         id: activePreset && activePreset.name === name ? activePreset.id : undefined,
@@ -180,7 +228,7 @@ export function NewCouncilMembersBar({
         >
           <Users className="size-3.5 shrink-0" />
           <span className="truncate font-medium text-foreground/90">
-            {activePreset ? activePreset.name : "Council"}
+            {activePreset ? activePreset.name : "Group"}
           </span>
           <span className="truncate opacity-80">· {summary}</span>
           <ChevronDown className="size-3 shrink-0 opacity-70" />

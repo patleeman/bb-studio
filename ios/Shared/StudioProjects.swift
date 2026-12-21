@@ -65,6 +65,7 @@ struct StudioProjectSummary: Codable, Hashable, Identifiable {
     let itemCount: Int
     let repoCount: Int
     let threads: [StudioProjectThreadView]
+    let groupIds: [String]
 }
 
 struct StudioProjectDetail: Codable, Hashable, Identifiable {
@@ -87,6 +88,7 @@ struct StudioProjectDetail: Codable, Hashable, Identifiable {
     let itemCount: Int
     let repoCount: Int
     let threads: [StudioProjectThreadView]
+    let groupIds: [String]
     let items: [StudioProjectItemView]
     let repos: [StudioProjectRepoView]
     let worklog: [StudioProjectWorklogView]

@@ -36,7 +36,7 @@ function trimTitle(prompt: string, explicit?: string): string {
     .split(/\r?\n/u)
     .map((line) => line.trim())
     .find((line) => line.length > 0);
-  if (!firstLine) return "Untitled Council";
+  if (!firstLine) return "Untitled Group";
   return firstLine.length > 88 ? `${firstLine.slice(0, 87)}…` : firstLine;
 }
 
@@ -96,8 +96,8 @@ function buildInitialPrompt(
 ): string {
   const roster = allMembers.map((m) => m.name).join(", ");
   const lines = [
-    `[Council: ${title}]`,
-    `You are ${member.name}, part of a ${allMembers.length}-member council (${roster}).`,
+    `[Group: ${title}]`,
+    `You are ${member.name}, part of a ${allMembers.length}-member group chat (${roster}).`,
   ];
   if (member.instructions?.trim()) {
     lines.push(`Perspective: ${member.instructions.trim()}`);
@@ -244,9 +244,12 @@ async function readMemberLiveState(bb: BbPluginApi, member: StoredCouncilMember)
 export interface SetupCouncilsDeps {
   bb: BbPluginApi;
   db: Database.Database;
+  resolveBotMember?: (botId: string) => Promise<CouncilMemberSpec | null> | CouncilMemberSpec | null;
+  onCouncilCreated?: (councilId: string, studioProjectId: string | null) => void;
+  projectContextFor?: (studioProjectId: string) => string | null;
 }
 
-export function setupCouncils({ bb, db }: SetupCouncilsDeps): { store: CouncilStore } {
+export function setupCouncils({ bb, db, resolveBotMember, onCouncilCreated, projectContextFor }: SetupCouncilsDeps): { store: CouncilStore } {
   const store = new CouncilStore(db);
   store.failStaleRunningSyntheses();
 
@@ -356,6 +359,7 @@ export function setupCouncils({ bb, db }: SetupCouncilsDeps): { store: CouncilSt
     presetId?: string;
     members?: CouncilMemberSpec[];
     projectId?: string | null;
+    studioProjectId?: string | null;
     botId?: string | null;
   }): Promise<CouncilDetail> => {
     let resolvedPresetId: string | null = null;
@@ -379,11 +383,31 @@ export function setupCouncils({ bb, db }: SetupCouncilsDeps): { store: CouncilSt
       memberSpecs = preset.members;
     }
     if (memberSpecs.length === 0) {
-      throw new Error("A council needs at least one member.");
+      throw new Error("A group needs at least one member.");
+    }
+    if (resolveBotMember) {
+      memberSpecs = await Promise.all(
+        memberSpecs.map(async (spec) => {
+          if (!spec.botId) return spec;
+          const resolved = await resolveBotMember(spec.botId);
+          if (!resolved) return spec;
+          return {
+            ...resolved,
+            ...spec,
+            name: spec.name?.trim() || resolved.name,
+            providerId: spec.providerId?.trim() || resolved.providerId,
+            model: spec.model ?? resolved.model ?? null,
+            instructions: [resolved.instructions, spec.instructions].filter(Boolean).join("\n\n") || null,
+          };
+        }),
+      );
     }
 
     const projectId = await resolveLocalProjectId(bb, input.projectId);
     const title = trimTitle(input.prompt, input.title);
+    const studioProjectId = input.studioProjectId?.trim() || null;
+    const projectPrefix = studioProjectId && projectContextFor ? projectContextFor(studioProjectId) : null;
+    const effectivePrompt = projectPrefix ? `${projectPrefix}\n\n${input.prompt}` : input.prompt;
     const { council, members } = store.createCouncil({
       title,
       presetId: resolvedPresetId,
@@ -399,7 +423,7 @@ export function setupCouncils({ bb, db }: SetupCouncilsDeps): { store: CouncilSt
           councilTitle: title,
           projectId,
           member,
-          promptText: buildInitialPrompt(title, member, input.prompt, members),
+          promptText: buildInitialPrompt(title, member, effectivePrompt, members),
           rawInput: input.input,
         }),
       ),
@@ -425,6 +449,9 @@ export function setupCouncils({ bb, db }: SetupCouncilsDeps): { store: CouncilSt
     }
 
     store.touchCouncil(council.id);
+    if (studioProjectId) {
+      onCouncilCreated?.(council.id, studioProjectId);
+    }
     publishChanged();
     return buildDetail(store.getCouncil(council.id)!);
   };

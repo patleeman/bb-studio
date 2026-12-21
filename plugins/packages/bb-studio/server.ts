@@ -312,7 +312,42 @@ export default async function plugin(bb: BbPluginApi) {
   });
   datasetReview.registerTool();
   studioProjects.registerTool();
-  setupCouncils({ bb, db });
+  setupCouncils({
+    bb,
+    db,
+    resolveBotMember: (botId) => {
+      const bot = botsCore.bots.stored(botId);
+      if (!bot) return null;
+      const modelSel = botsCore.bots.defaultModel(bot.id);
+      const memRow = bot.memoryPageId
+        ? (db.prepare("SELECT markdown FROM pages WHERE id = ?").get(bot.memoryPageId) as { markdown?: string } | undefined)
+        : undefined;
+      const memText = memRow?.markdown?.trim() ? `Memory & Bio:\n${memRow.markdown.trim().slice(0, 2400)}` : "";
+      const bio = [bot.role ? `Role: ${bot.role}` : "", memText].filter(Boolean).join("\n\n").trim();
+      return {
+        botId: bot.id,
+        name: bot.name,
+        providerId: modelSel?.providerId || bot.providerId || "antigravity",
+        model: modelSel?.model ?? bot.model ?? null,
+        reasoningLevel: modelSel?.reasoning ?? null,
+        instructions: bio || null,
+      };
+    },
+    onCouncilCreated: (councilId, studioProjectId) => {
+      if (studioProjectId) {
+        studioProjects.store.attachItem(studioProjectId, `councils:${councilId}`);
+      }
+    },
+    projectContextFor: (studioProjectId) => {
+      const row = studioProjects.store.getRow(studioProjectId);
+      if (!row) return null;
+      return [
+        `[Studio Project Context: ${row.name}]`,
+        row.status_summary ? `Status: ${row.status_summary}` : "",
+        row.brief ? `Brief:\n${row.brief.slice(0, 2000)}` : "",
+      ].filter(Boolean).join("\n");
+    },
+  });
   registerWorkerSpawnTool({
     bb,
     bots: botsCore.bots,

@@ -37,6 +37,20 @@ export function setupStudioProjects(deps: SetupStudioProjectsDeps) {
     if (colon <= 0) return null;
     const pluginId = itemKey.slice(0, colon);
     const itemId = itemKey.slice(colon + 1);
+    if (pluginId === "councils") {
+      const row = db
+        .prepare("SELECT id, title, updated_at FROM councils WHERE id = ? AND archived_at IS NULL")
+        .get(itemId) as { id: string; title: string; updated_at: number } | undefined;
+      if (!row) return null;
+      return {
+        itemKey,
+        pluginId: "councils",
+        itemId: row.id,
+        title: row.title || "Untitled Group",
+        kind: "group",
+        updatedAt: row.updated_at,
+      };
+    }
     const indexed = itemIndex.get(itemId, pluginId);
     if (!indexed) return null;
     return {

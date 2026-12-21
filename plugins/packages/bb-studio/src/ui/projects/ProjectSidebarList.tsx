@@ -1,5 +1,6 @@
-import { useCallback, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { toast } from "sonner";
+import type { CouncilSummary } from "../../councils/contract";
 import type { StudioProjectSummary } from "../../projects/contract";
 import { Icon, openAppPath } from "../../kit/app/index";
 import { errorMessage } from "../../kit/format";
@@ -7,33 +8,20 @@ import { usePathname } from "../../kit/app/route";
 import { useCall, useLive } from "../live";
 
 export const PROJECTS_SUBPATH = "projects";
-export const projectPath = (projectId: string) => `/plugins/studio/studio/${PROJECTS_SUBPATH}/${encodeURIComponent(projectId)}`;
-
-const SIDEBAR_MODE_KEY = "bb.studio.sidebarMode";
-export type SidebarMode = "bots" | "projects";
-
-export function readSidebarMode(): SidebarMode {
-  try {
-    return localStorage.getItem(SIDEBAR_MODE_KEY) === "projects" ? "projects" : "bots";
-  } catch {
-    return "bots";
-  }
-}
-
-export function writeSidebarMode(mode: SidebarMode): void {
-  try {
-    localStorage.setItem(SIDEBAR_MODE_KEY, mode);
-  } catch {
-    // ignore storage errors
-  }
-}
+export const projectPath = (projectId: string) =>
+  `/plugins/studio/studio/${PROJECTS_SUBPATH}/${encodeURIComponent(projectId)}`;
 
 function ProjectStatusDot({ project }: { project: StudioProjectSummary }) {
   if (project.needsYouCount > 0) {
     return <span aria-label="Needs you" className="size-2 shrink-0 rounded-full bg-warning shadow-[0_0_6px_var(--warning)]" />;
   }
   if (project.runningCount > 0) {
-    return <span aria-label="Running" className="size-2 shrink-0 rounded-full bg-[var(--studio-worker,var(--success))] shadow-[0_0_6px_var(--studio-worker,var(--success))]" />;
+    return (
+      <span
+        aria-label="Running"
+        className="size-2 shrink-0 rounded-full bg-[var(--studio-worker,var(--success))] shadow-[0_0_6px_var(--studio-worker,var(--success))]"
+      />
+    );
   }
   if (project.failedCount > 0) {
     return <span aria-label="Failed" className="size-2 shrink-0 rounded-full bg-destructive" />;
@@ -41,58 +29,10 @@ function ProjectStatusDot({ project }: { project: StudioProjectSummary }) {
   return <span aria-label="Idle" className="size-1.5 shrink-0 rounded-full bg-muted-foreground/40" />;
 }
 
-export function SidebarModeToggle({
-  mode,
-  onChange,
-  projectCount,
-}: {
-  mode: SidebarMode;
-  onChange: (mode: SidebarMode) => void;
-  projectCount?: number;
-}) {
-  return (
-    <div
-      data-testid="sidebar-mode-toggle"
-      data-studio-no-drag="all"
-      className="mx-1.5 mb-1.5 flex items-center rounded-lg border border-border/60 bg-background/40 p-0.5 text-[11px] font-medium"
-      role="tablist"
-      aria-label="Sidebar view"
-    >
-      <button
-        type="button"
-        role="tab"
-        aria-selected={mode === "bots"}
-        onClick={() => onChange("bots")}
-        className={`flex-1 rounded-md px-2 py-1 transition-colors ${
-          mode === "bots"
-            ? "bg-accent text-foreground shadow-xs"
-            : "text-muted-foreground hover:text-foreground"
-        }`}
-      >
-        Bots
-      </button>
-      <button
-        type="button"
-        role="tab"
-        aria-selected={mode === "projects"}
-        onClick={() => onChange("projects")}
-        className={`flex flex-1 items-center justify-center gap-1 rounded-md px-2 py-1 transition-colors ${
-          mode === "projects"
-            ? "bg-accent text-foreground shadow-xs"
-            : "text-muted-foreground hover:text-foreground"
-        }`}
-      >
-        <span>Projects</span>
-        {projectCount ? (
-          <span className="rounded-full bg-foreground/10 px-1.5 text-[10px] tabular-nums">
-            {projectCount}
-          </span>
-        ) : null}
-      </button>
-    </div>
-  );
-}
-
+/**
+ * Unified sidebar `Projects` section: each Project opens its Mission Control view
+ * and expands inline to show its attached Groups and Threads (with Bot badges).
+ */
 export function ProjectSidebarList({
   activeThreadId,
   onOpenThread,
@@ -103,6 +43,7 @@ export function ProjectSidebarList({
   const pathname = usePathname();
   const call = useCall();
   const live = useLive("studio_projects_list", { includeArchived: false }, { pollMs: 15_000 });
+  const councilsLive = useLive("councils.list", {}, { pollMs: 15_000 });
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState("");
@@ -110,6 +51,19 @@ export function ProjectSidebarList({
 
   const projects = live.data?.projects ?? [];
   const importableTagCount = live.data?.importableTagCount ?? 0;
+
+  // Map Studio Project id -> attached Groups (via project.groupIds)
+  const groupsByProject = useMemo(() => {
+    const byId = new Map((councilsLive.data?.councils ?? []).map((g) => [g.id, g]));
+    const map = new Map<string, CouncilSummary[]>();
+    for (const project of projects) {
+      const list = (project.groupIds ?? [])
+        .map((id) => byId.get(id))
+        .filter((g): g is CouncilSummary => Boolean(g));
+      if (list.length > 0) map.set(project.id, list);
+    }
+    return map;
+  }, [projects, councilsLive.data?.councils]);
 
   const toggleExpand = useCallback((projectId: string) => {
     setExpanded((prev) => {
@@ -152,8 +106,8 @@ export function ProjectSidebarList({
   }, [busy, call, live]);
 
   return (
-    <div data-testid="projects-sidebar-list" className="flex flex-col gap-1 px-1 pb-3">
-      <div className="flex items-center justify-between px-1.5 py-1">
+    <section data-testid="projects-sidebar-section" className="mb-1 flex flex-col gap-0.5 px-1">
+      <div className="flex h-7 items-center justify-between px-1.5">
         <span className="text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">
           Projects
         </span>
@@ -166,13 +120,14 @@ export function ProjectSidebarList({
               title="Promote existing Studio tags into Projects"
               className="rounded-md border border-border/60 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground hover:bg-state-hover hover:text-foreground disabled:opacity-50"
             >
-              Import tags ({importableTagCount})
+              Import ({importableTagCount})
             </button>
           ) : null}
           <button
             type="button"
+            data-studio-no-drag="all"
             onClick={() => setCreating((v) => !v)}
-            title="New Studio Project"
+            title="New Project"
             className="flex size-5 items-center justify-center rounded-md text-muted-foreground hover:bg-state-hover hover:text-foreground"
           >
             <Icon name="Plus" className="size-3.5" />
@@ -212,29 +167,23 @@ export function ProjectSidebarList({
         </form>
       ) : null}
 
-      {projects.length === 0 && !live.loading ? (
-        <div className="px-2 py-4 text-center text-xs text-muted-foreground">
-          <p className="mb-2">No Projects yet.</p>
-          <p className="text-[11px] opacity-80">
-            Create a Project to share briefs, docs, repos, and live threads across any Bot.
-          </p>
-        </div>
-      ) : null}
-
       {projects.map((project) => {
         const href = projectPath(project.id);
         const isSelected = pathname === href || pathname === `/plugins/studio/studio/${PROJECTS_SUBPATH}/${project.slug}`;
         const isOpen = expanded.has(project.id);
+        const projectGroups = groupsByProject.get(project.id) ?? [];
+        const hasChildren = project.threads.length > 0 || projectGroups.length > 0;
+
         return (
           <div key={project.id} className="flex flex-col">
             <div
-              className={`group flex items-start gap-1.5 rounded-lg px-2 py-1.5 text-left transition-colors ${
-                isSelected ? "bg-accent text-foreground" : "hover:bg-state-hover text-foreground/90"
+              className={`group flex items-start gap-1 rounded-lg px-1.5 py-1.5 text-left transition-colors ${
+                isSelected ? "bg-accent text-foreground" : "text-foreground/90 hover:bg-state-hover"
               }`}
             >
               <button
                 type="button"
-                aria-label={isOpen ? "Collapse threads" : "Expand threads"}
+                aria-label={isOpen ? "Collapse project" : "Expand project"}
                 onClick={(e) => {
                   e.stopPropagation();
                   toggleExpand(project.id);
@@ -243,7 +192,7 @@ export function ProjectSidebarList({
               >
                 <Icon
                   name={isOpen ? "ChevronDown" : "ChevronRight"}
-                  className={`size-3 ${project.threads.length === 0 ? "opacity-30" : ""}`}
+                  className={`size-3 ${hasChildren ? "" : "opacity-25"}`}
                 />
               </button>
               <button
@@ -260,26 +209,39 @@ export function ProjectSidebarList({
                   <span className="ml-auto shrink-0 text-[10px] tabular-nums text-muted-foreground">
                     {project.runningCount > 0
                       ? `${project.runningCount} live`
-                      : project.threadCount > 0
-                        ? `${project.threadCount}`
+                      : project.threadCount + projectGroups.length > 0
+                        ? `${project.threadCount + projectGroups.length}`
                         : ""}
                   </span>
                 </div>
                 {project.statusSummary ? (
-                  <p className="line-clamp-1 text-[11px] text-muted-foreground">
-                    {project.statusSummary}
-                  </p>
-                ) : (
-                  <p className="text-[11px] text-muted-foreground/70">
-                    {project.itemCount} doc{project.itemCount === 1 ? "" : "s"}
-                    {project.repoCount > 0 ? ` · ${project.repoCount} repo${project.repoCount === 1 ? "" : "s"}` : ""}
-                  </p>
-                )}
+                  <p className="line-clamp-1 text-[11px] text-muted-foreground">{project.statusSummary}</p>
+                ) : null}
               </button>
             </div>
 
-            {isOpen && project.threads.length > 0 ? (
-              <div className="ml-5 flex flex-col gap-0.5 border-l border-border/50 pl-2 pt-0.5 pb-1">
+            {isOpen && hasChildren ? (
+              <div className="ml-4 flex flex-col gap-0.5 border-l border-border/50 pl-2 pt-0.5 pb-1">
+                {projectGroups.map((group) => {
+                  const groupHref = `/plugins/studio/studio/councils/${encodeURIComponent(group.id)}`;
+                  const active = pathname === groupHref;
+                  return (
+                    <button
+                      key={group.id}
+                      type="button"
+                      onClick={() => openAppPath(groupHref)}
+                      className={`flex items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-[12px] transition-colors ${
+                        active ? "bg-accent/80 text-foreground" : "text-muted-foreground hover:bg-state-hover hover:text-foreground"
+                      }`}
+                    >
+                      <Icon name="Users" className="size-3 shrink-0 opacity-75" />
+                      <span className="min-w-0 flex-1 truncate">{group.title}</span>
+                      <span className="shrink-0 rounded bg-foreground/8 px-1 text-[10px] text-muted-foreground">
+                        {group.members.map((m) => m.name.split(/\s+/u)[0]).slice(0, 2).join(", ")}
+                      </span>
+                    </button>
+                  );
+                })}
                 {project.threads.slice(0, 8).map((thread) => {
                   const active = thread.threadId === activeThreadId;
                   return (
@@ -316,6 +278,6 @@ export function ProjectSidebarList({
           </div>
         );
       })}
-    </div>
+    </section>
   );
 }

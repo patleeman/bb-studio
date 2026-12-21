@@ -21,13 +21,7 @@ struct ConversationsView: View {
     @State private var archivedBotsOpen = false
     @State private var reorderingBots = false
     @State private var expandedWorkers: Set<String> = []
-    @State private var viewMode: ConversationsViewMode = .bots
     @StateObject private var studioProjects = StudioProjectsStore()
-
-    private enum ConversationsViewMode: String, CaseIterable {
-        case bots = "Bots"
-        case projects = "Projects"
-    }
 
     private func toggleWorkers(_ threadId: String) {
         withAnimation(.snappy) {
@@ -46,56 +40,37 @@ struct ConversationsView: View {
 
     var body: some View {
         List {
-            Section {
-                Picker("View", selection: $viewMode) {
-                    ForEach(ConversationsViewMode.allCases, id: \.self) { mode in
-                        Text(mode.rawValue).tag(mode)
-                    }
-                }
-                .pickerStyle(.segmented)
-            }
-            .listRowBackground(Color.clear)
-            .listRowInsets(EdgeInsets(top: 4, leading: 16, bottom: 4, trailing: 16))
-
-            if viewMode == .projects {
-                if studioProjects.projects.isEmpty && studioProjects.loaded {
-                    Section {
-                        Text("No Projects yet. Create one in the Projects tab.")
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                    }
-                } else {
-                    Section("Projects") {
-                        ForEach(studioProjects.projects) { project in
-                            NavigationLink {
-                                ProjectDetailView(projectId: project.id, bot: bot, store: store)
-                            } label: {
-                                VStack(alignment: .leading, spacing: 3) {
-                                    HStack(spacing: 6) {
-                                        Circle()
-                                            .fill(project.needsYouCount > 0 ? Color.orange : (project.runningCount > 0 ? Color.green : Color.secondary.opacity(0.45)))
-                                            .frame(width: 7, height: 7)
-                                        Text(project.icon.map { "\($0) \(project.name)" } ?? project.name)
-                                            .font(.subheadline.weight(.semibold))
-                                        Spacer()
-                                        if project.threadCount > 0 {
-                                            Text("\(project.threadCount)")
-                                                .font(.caption)
-                                                .foregroundStyle(.secondary)
-                                        }
-                                    }
-                                    if !project.statusSummary.isEmpty {
-                                        Text(project.statusSummary)
+            if !studioProjects.projects.isEmpty {
+                Section("Projects") {
+                    ForEach(studioProjects.projects) { project in
+                        NavigationLink {
+                            ProjectDetailView(projectId: project.id, bot: bot, store: store)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 3) {
+                                HStack(spacing: 6) {
+                                    Circle()
+                                        .fill(project.needsYouCount > 0 ? Color.orange : (project.runningCount > 0 ? Color.green : Color.secondary.opacity(0.45)))
+                                        .frame(width: 7, height: 7)
+                                    Text(project.icon.map { "\($0) \(project.name)" } ?? project.name)
+                                        .font(.subheadline.weight(.semibold))
+                                    Spacer()
+                                    if project.threadCount > 0 {
+                                        Text("\(project.threadCount)")
                                             .font(.caption)
                                             .foregroundStyle(.secondary)
-                                            .lineLimit(1)
                                     }
+                                }
+                                if !project.statusSummary.isEmpty {
+                                    Text(project.statusSummary)
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
                                 }
                             }
                         }
                     }
                 }
-            } else {
+            }
             if multiBot {
                 ForEach(bots) { sectionBot in
                     botSection(for: sectionBot)
@@ -125,7 +100,6 @@ struct ConversationsView: View {
             }
             Section {
                 HomePlaceRow(title: "Archive", symbol: "archivebox", id: "homeArchive") { router.path = [.place(.archive)] }
-            }
             }
         }
         .modifier(ShellListStyle(column: column))

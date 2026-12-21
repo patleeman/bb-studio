@@ -31516,6 +31516,12 @@
                     ],
                     "additionalProperties": false
                   }
+                },
+                "groupIds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
                 }
               },
               "required": [
@@ -31536,7 +31542,8 @@
                 "threadCount",
                 "itemCount",
                 "repoCount",
-                "threads"
+                "threads",
+                "groupIds"
               ],
               "additionalProperties": false
             }
@@ -31717,6 +31724,12 @@
                       "additionalProperties": false
                     }
                   },
+                  "groupIds": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
                   "brief": {
                     "type": "string"
                   },
@@ -31860,6 +31873,7 @@
                   "itemCount",
                   "repoCount",
                   "threads",
+                  "groupIds",
                   "brief",
                   "items",
                   "repos",
@@ -32070,6 +32084,12 @@
                   "additionalProperties": false
                 }
               },
+              "groupIds": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
               "brief": {
                 "type": "string"
               },
@@ -32213,6 +32233,7 @@
               "itemCount",
               "repoCount",
               "threads",
+              "groupIds",
               "brief",
               "items",
               "repos",
@@ -32434,6 +32455,12 @@
                   "additionalProperties": false
                 }
               },
+              "groupIds": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
               "brief": {
                 "type": "string"
               },
@@ -32577,6 +32604,7 @@
               "itemCount",
               "repoCount",
               "threads",
+              "groupIds",
               "brief",
               "items",
               "repos",
@@ -49156,6 +49184,18 @@
                       "id": {
                         "type": "string"
                       },
+                      "botId": {
+                        "anyOf": [
+                          {
+                            "type": "string",
+                            "minLength": 1,
+                            "maxLength": 120
+                          },
+                          {
+                            "type": "null"
+                          }
+                        ]
+                      },
                       "name": {
                         "type": "string",
                         "minLength": 1,
@@ -49298,6 +49338,18 @@
                   "minLength": 1,
                   "maxLength": 64
                 },
+                "botId": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 120
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "name": {
                   "type": "string",
                   "minLength": 1,
@@ -49379,6 +49431,18 @@
                   "properties": {
                     "id": {
                       "type": "string"
+                    },
+                    "botId": {
+                      "anyOf": [
+                        {
+                          "type": "string",
+                          "minLength": 1,
+                          "maxLength": 120
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     },
                     "name": {
                       "type": "string",
@@ -49937,6 +50001,18 @@
                   "minLength": 1,
                   "maxLength": 64
                 },
+                "botId": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "minLength": 1,
+                      "maxLength": 120
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
                 "name": {
                   "type": "string",
                   "minLength": 1,
@@ -49993,6 +50069,18 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "studioProjectId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "minLength": 1,
+                "maxLength": 120
+              },
+              {
+                "type": "null"
+              }
             ]
           },
           "botId": {
@@ -51558,6 +51646,18 @@
                 "type": "string",
                 "minLength": 1,
                 "maxLength": 64
+              },
+              "botId": {
+                "anyOf": [
+                  {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "name": {
                 "type": "string",

@@ -65,11 +65,11 @@ function memberDotClass(index: number): string {
 
 function stripCouncilWrapper(text: string): string {
   const trimmed = text.trim();
-  if (trimmed.startsWith("[Council: ")) {
+  if (trimmed.startsWith("[Council: ") || trimmed.startsWith("[Group: ")) {
     const splitIndex = trimmed.indexOf("\n\n");
     if (splitIndex > 0) return trimmed.slice(splitIndex + 2).trim();
   }
-  if (trimmed.startsWith("[Council cross-check for ")) {
+  if (trimmed.startsWith("[Council cross-check for ") || trimmed.startsWith("[Group cross-check for ")) {
     return "__CROSS_CHECK__";
   }
   return trimmed;
@@ -311,7 +311,7 @@ const SynthesisCard = memo(function SynthesisCard({
       <div className="mb-2 flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 text-xs font-semibold text-foreground">
           <Sparkles className={`size-3.5 text-primary ${isRunning ? "animate-pulse" : ""}`} />
-          <span>Council Synthesis</span>
+          <span>Group Synthesis</span>
         </div>
         <button
           type="button"
@@ -626,7 +626,7 @@ function HeaderMembersPopover({
         </button>
       </PopoverTrigger>
       <PopoverContent align="end" sideOffset={6} className="w-[380px] max-w-[calc(100vw-2rem)] space-y-3 p-3">
-        <div className="text-xs font-semibold text-foreground">Council members</div>
+        <div className="text-xs font-semibold text-foreground">Group members</div>
         <div className="space-y-1">
           {members.map((m, idx) => (
             <div key={m.id} className="flex items-center justify-between gap-2 rounded-md bg-foreground/[0.04] px-2.5 py-1.5 text-xs">
@@ -1182,12 +1182,16 @@ function StandaloneNewCouncilView({
 
   const handleSubmit = async (request: NewThreadRequest) => {
     const prompt = extractRequestText(request) || "See attached.";
+    const studioProjectId = typeof window !== "undefined"
+      ? new URLSearchParams(window.location.search).get("projectId")
+      : null;
     const res = await call("councils.convene", {
       prompt,
       input: request.input as unknown[],
       presetId: selectedPresetId ?? undefined,
       members: members.length > 0 ? members : undefined,
       projectId: request.projectId ?? null,
+      ...(studioProjectId?.startsWith("sproj_") ? { studioProjectId } : {}),
     });
     openAppPath(`/plugins/studio/studio/councils/${encodeURIComponent(res.council.id)}`);
   };

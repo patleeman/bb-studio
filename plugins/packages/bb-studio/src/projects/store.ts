@@ -440,6 +440,12 @@ export class StudioProjectStore {
       this.db.prepare("SELECT COUNT(*) AS c FROM studio_project_repos WHERE project_id = ?").get(row.id) as { c: number }
     ).c;
 
+    const groupIds = (
+      this.db
+        .prepare("SELECT item_key FROM studio_project_items WHERE project_id = ? AND item_key LIKE 'councils:%' ORDER BY attached_at DESC")
+        .all(row.id) as Array<{ item_key: string }>
+    ).map((r) => r.item_key.slice("councils:".length));
+
     return {
       id: row.id,
       slug: row.slug,
@@ -459,6 +465,7 @@ export class StudioProjectStore {
       itemCount,
       repoCount,
       threads,
+      groupIds,
     };
   }
 

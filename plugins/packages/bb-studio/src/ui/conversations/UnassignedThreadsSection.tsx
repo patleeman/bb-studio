@@ -93,8 +93,19 @@ export function UnassignedThreadsSection({
   }, []);
   const live = useLive("threads_unassigned", {}, { pollMs: 30_000 });
   const councilsLive = useLive("councils.list", {}, { pollMs: 15_000 });
+  const projectsLive = useLive("studio_projects_list", { includeArchived: false }, { pollMs: 15_000 });
+  const attachedGroupIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const project of projectsLive.data?.projects ?? []) {
+      for (const gid of project.groupIds ?? []) ids.add(gid);
+    }
+    return ids;
+  }, [projectsLive.data?.projects]);
   const rows = live.data?.threads ?? [];
-  const councils = councilsLive.data?.councils ?? [];
+  const councils = useMemo(
+    () => (councilsLive.data?.councils ?? []).filter((c) => !attachedGroupIds.has(c.id)),
+    [councilsLive.data?.councils, attachedGroupIds],
+  );
   const multiHost = !!live.data?.multiHost;
   const tree = useMemo(() => buildUnassignedTree(rows), [rows]);
   const assignableBots = useMemo(() => bots.filter((each) => !isSingleThreadBot(each)), [bots]);

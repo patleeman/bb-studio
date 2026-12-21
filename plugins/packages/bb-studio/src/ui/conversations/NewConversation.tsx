@@ -196,7 +196,7 @@ export function NewConversationPage({ botId, projectId }: { botId: string; proje
                     : "text-muted-foreground hover:text-foreground"
                 }`}
               >
-                Council
+                Group
               </button>
             </div>
             {mode === "council" ? (
@@ -220,7 +220,7 @@ export function NewConversationPage({ botId, projectId }: { botId: string; proje
               layout="document"
               draftKey={`studio-bot-new:${bot ?? "none"}`}
               focusRequest={focus}
-              placeholder={mode === "council" ? "Ask the council anything…" : "Ask anything…"}
+              placeholder={mode === "council" ? "Message the group…" : "Ask anything…"}
               {...(selectedProjectId ? { defaultProjectId: selectedProjectId } : {})}
               {...(preset ? { defaultProviderId: preset.providerId, defaultModel: preset.model, ...(preset.reasoningLevel ? { defaultReasoningLevel: preset.reasoningLevel } : {}) } : {})}
               onSubmit={submit}

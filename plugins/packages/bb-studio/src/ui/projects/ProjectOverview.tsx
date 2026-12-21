@@ -16,6 +16,7 @@ interface BbProjectSummary {
 }
 
 function itemHref(pluginId: string, itemId: string, kind: string): string {
+  if (pluginId === "councils" || kind === "group") return `/plugins/studio/studio/councils/${encodeURIComponent(itemId)}`;
   if (pluginId === "pages" || kind === "doc") return `/plugins/studio/studio/pages/${encodeURIComponent(itemId)}`;
   if (pluginId === "drawings" || kind === "whiteboard") return `/plugins/studio/studio/drawings/${encodeURIComponent(itemId)}`;
   if (pluginId === "designs" || kind === "design") return `/plugins/studio/studio/designs/${encodeURIComponent(itemId)}`;
@@ -321,6 +322,15 @@ export default function ProjectOverview({ projectId }: { projectId: string }) {
                 </button>
               </div>
             ) : null}
+            <button
+              type="button"
+              onClick={() => openAppPath(`/plugins/studio/studio/councils/new?projectId=${encodeURIComponent(project.id)}`)}
+              title="Start a Group chat with Bots for this Project"
+              className="flex items-center gap-1 rounded-lg border border-border px-2.5 py-1.5 text-xs text-muted-foreground hover:bg-state-hover hover:text-foreground"
+            >
+              <Icon name="Users" className="size-3.5" />
+              New group
+            </button>
             <button
               type="button"
               disabled={refreshing}

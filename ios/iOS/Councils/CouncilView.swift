@@ -23,10 +23,10 @@ private func cleanCouncilAssistantText(_ text: String) -> String {
 
 private func stripCouncilUserWrapper(_ text: String) -> String {
     let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-    if trimmed.hasPrefix("[Council: "), let range = trimmed.range(of: "\n\n") {
+    if (trimmed.hasPrefix("[Council: ") || trimmed.hasPrefix("[Group: ")), let range = trimmed.range(of: "\n\n") {
         return String(trimmed[range.upperBound...]).trimmingCharacters(in: .whitespacesAndNewlines)
     }
-    if trimmed.hasPrefix("[Council cross-check for ") {
+    if trimmed.hasPrefix("[Council cross-check for ") || trimmed.hasPrefix("[Group cross-check for ") {
         return "__CROSS_CHECK__"
     }
     return trimmed
@@ -209,13 +209,13 @@ struct CouncilView: View {
                 councilBody(council)
             } else {
                 ContentUnavailableView(
-                    "Council not found",
+                    "Group not found",
                     systemImage: "person.2.slash",
                     description: Text(error ?? "This council may have been deleted.")
                 )
             }
         }
-        .navigationTitle(council?.title ?? "Council")
+        .navigationTitle(council?.title ?? "Group")
         .navigationBarTitleDisplayMode(.inline)
         .toolbar {
             if let council {
@@ -229,7 +229,7 @@ struct CouncilView: View {
                                 .font(.caption.monospacedDigit())
                         }
                     }
-                    .accessibilityLabel("Council members")
+                    .accessibilityLabel("Group members")
 
                     Menu {
                         Button {
@@ -747,7 +747,7 @@ private struct CouncilSynthesisCard: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Label("Council Synthesis", systemImage: "sparkles")
+                Label("Group Synthesis", systemImage: "sparkles")
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.primary)
                 Spacer()
@@ -882,7 +882,7 @@ struct CouncilMembersManageSheet: View {
                     }
                 }
             }
-            .navigationTitle("Council Members")
+            .navigationTitle("Group Members")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {
@@ -1037,7 +1037,7 @@ struct CouncilPresetPickerSheet: View {
                     .disabled(presetName.trimmingCharacters(in: .whitespaces).isEmpty || members.isEmpty || saving)
                 }
             }
-            .navigationTitle("Council Setup")
+            .navigationTitle("Group Setup")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .confirmationAction) {

@@ -3,6 +3,7 @@ import { z } from "zod";
 
 export const councilMemberSpec = z.object({
   id: z.string().min(1).max(64).optional(),
+  botId: z.string().trim().min(1).max(120).nullable().optional(),
   name: z.string().trim().min(1).max(60),
   providerId: z.string().trim().min(1).max(60),
   model: z.string().trim().min(1).max(120).nullable().optional(),
@@ -144,6 +145,7 @@ export const councilsContract = defineRpcContract({
       presetId: z.string().optional(),
       members: z.array(councilMemberSpec).min(1).max(8).optional(),
       projectId: z.string().nullable().optional(),
+      studioProjectId: z.string().trim().min(1).max(120).nullable().optional(),
       botId: z.string().nullable().optional(),
     }),
     output: z.object({ council: councilDetail }),

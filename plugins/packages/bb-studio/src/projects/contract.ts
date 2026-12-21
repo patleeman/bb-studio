@@ -61,6 +61,7 @@ export const studioProjectSummary = z.object({
   itemCount: z.number().int().min(0),
   repoCount: z.number().int().min(0),
   threads: z.array(studioProjectThreadView),
+  groupIds: z.array(z.string()),
 });
 
 export const studioProjectDetail = studioProjectSummary.extend({
