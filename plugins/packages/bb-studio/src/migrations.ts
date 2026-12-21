@@ -1682,4 +1682,7 @@ export const MIGRATIONS: string[] = [
    CREATE INDEX IF NOT EXISTS studio_project_notes_project ON studio_project_notes (project_id, pinned DESC, updated_at DESC);`,
   // Assigned/default Bot for a Studio Project (Projects remain top-level, not nested under Bots).
   `ALTER TABLE studio_projects ADD COLUMN default_bot_id TEXT;`,
+  // Assign automations to a Studio Project so reassigning a Project's Bot moves its automations & output automatically.
+  `ALTER TABLE bot_automations ADD COLUMN studio_project_id TEXT;
+   CREATE INDEX IF NOT EXISTS bot_automations_studio_project ON bot_automations (studio_project_id);`,
 ];

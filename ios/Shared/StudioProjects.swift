@@ -97,6 +97,7 @@ public struct StudioProjectAutomationRow: Codable, Hashable, Sendable, Identifia
     public let lastRun: String?
     public let status: String
     public let threadId: String?
+    public let studioProjectId: String?
 }
 
 public struct StudioProjectSummary: Codable, Hashable, Sendable, Identifiable {

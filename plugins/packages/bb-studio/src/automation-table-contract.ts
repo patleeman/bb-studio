@@ -30,6 +30,8 @@ export const automationTableRow = z.object({
   bb: z.object({ id: z.string(), projectId: z.string() }).nullable(),
   /** The thread it wakes or runs in, when known. */
   threadId: z.string().nullable(),
+  /** The Studio Project this automation belongs to (proxies to the Project's assigned Bot). */
+  studioProjectId: z.string().nullable().optional(),
   /** What it does: the instruction, runner job or agent prompt. */
   instruction: z.string().nullable(),
   /** A watcher's script. */

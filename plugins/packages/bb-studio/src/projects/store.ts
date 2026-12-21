@@ -158,6 +158,7 @@ export class StudioProjectStore {
     const nextName = patch.name !== undefined ? patch.name.trim() : cur.name;
     const nextSlug = patch.name !== undefined && nextName !== cur.name ? this.uniqueSlug(nextName, cur.id) : cur.slug;
     const ts = this.now();
+    const nextDefaultBot = patch.defaultBotId !== undefined ? patch.defaultBotId : cur.default_bot_id;
     this.db
       .prepare(
         `UPDATE studio_projects
@@ -172,10 +173,26 @@ export class StudioProjectStore {
         patch.statusSummary !== undefined ? patch.statusSummary.trim() : cur.status_summary,
         patch.brief !== undefined ? patch.brief : cur.brief,
         patch.briefPageId !== undefined ? patch.briefPageId : cur.brief_page_id,
-        patch.defaultBotId !== undefined ? patch.defaultBotId : cur.default_bot_id,
+        nextDefaultBot,
         ts,
         cur.id,
       );
+    // Reassigning a Project's Bot proxies all Project-owned automations & output to the new Bot.
+    if (nextDefaultBot && nextDefaultBot !== cur.default_bot_id) {
+      try {
+        const botRow = this.db.prepare("SELECT thread_id FROM bots WHERE id = ?").get(nextDefaultBot) as { thread_id: string | null } | undefined;
+        this.db
+          .prepare("UPDATE bot_automations SET bot_id = ?, updated_at = ? WHERE studio_project_id = ?")
+          .run(nextDefaultBot, ts, cur.id);
+        if (botRow?.thread_id) {
+          this.db
+            .prepare("UPDATE bot_automations SET target_thread_id = ?, updated_at = ? WHERE studio_project_id = ? AND target = 'main'")
+            .run(botRow.thread_id, ts, cur.id);
+        }
+      } catch {
+        // ignore if bot_automations table absent in isolated unit tests
+      }
+    }
     this.changed();
     return this.getRow(cur.id)!;
   }

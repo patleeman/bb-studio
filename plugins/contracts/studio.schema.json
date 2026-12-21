@@ -8743,6 +8743,12 @@
                     "null"
                   ]
                 },
+                "studioProjectId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "instruction": {
                   "type": [
                     "string",

@@ -137,6 +137,7 @@ export interface StudioEntry {
   /** The bb automations (or Studio schedules, `trg_…`) behind it. */
   bbIds: { id: string; projectId: string }[];
   threadId: string | null;
+  studioProjectId?: string | null;
   lastRunAt: number | null;
   lastRun: LastRun;
   instruction: string | null;
@@ -176,7 +177,7 @@ export type ScheduleStatus = (id: string) => { lastRunAt: number | null; lastRun
 type AutomationRow = {
   id: string; bot_id: string; kind: "watcher" | "checkin" | "reminder"; name: string; instruction: string; script: string | null;
   schedule_json: string; state: string; project_id: string; bb_ids: string; resources: string | null; target: string;
-  target_thread_id: string | null; last_fired_at: number | null; created_at: number;
+  target_thread_id: string | null; studio_project_id?: string | null; last_fired_at: number | null; created_at: number;
 };
 type RunnerRow = {
   id: string; bot_id: string; name: string; job: string; thread_id: string | null; project_id: string; state: string;
@@ -212,8 +213,9 @@ export function readStudioEntries(db: Database.Database, scheduleStatus: Schedul
       status: row.state === "active" ? "active" : row.state === "paused" ? "paused" : "off",
       createdAt: row.created_at, bbIds: refs,
       threadId: row.kind === "watcher"
-        ? (row.target !== "main" ? runnerThread.get(row.target) ?? null : botThread.get(row.bot_id) ?? null)
+        ? (row.target !== "main" ? runnerThread.get(row.target) ?? row.target_thread_id ?? row.target : botThread.get(row.bot_id) ?? null)
         : (row.target !== "main" ? row.target_thread_id ?? row.target : row.target_thread_id ?? botThread.get(row.bot_id) ?? null),
+      studioProjectId: row.studio_project_id ?? null,
       lastRunAt: own.at, lastRun: own.status,
       instruction: row.instruction.trim() || null, script: row.kind === "watcher" ? row.script : null,
     };
@@ -403,7 +405,7 @@ export function automationTable(input: TableInput): AutomationTable {
     rows.push({
       id: entry.id, kind: entry.kind, name: entry.name, when: entry.when || (behind[0] ? bbWhen(behind[0]) : ""),
       lastRunAt: last.at, lastRun: last.status, status: entry.status, inBb: mirrored, readOnly: mirrored,
-      bb, threadId: entry.threadId, instruction: entry.instruction, script: entry.script, via: "studio",
+      bb, threadId: entry.threadId, studioProjectId: entry.studioProjectId ?? null, instruction: entry.instruction, script: entry.script, via: "studio",
     });
   }
   for (const { entry, via } of loose) {
@@ -412,7 +414,7 @@ export function automationTable(input: TableInput): AutomationTable {
     rows.push({
       id: entry.id, kind: "bb", name: entry.name, when: bbWhen(entry), lastRunAt: entry.lastRunAt, lastRun: entry.lastRunAt === null ? null : lastRunMark(entry.lastRunStatus),
       status, inBb: mirrored, readOnly: mirrored, bb: { id: entry.id, projectId: entry.projectId },
-      threadId: entry.threadIds[0] ?? null, instruction: entry.instruction, script: null, via,
+      threadId: entry.threadIds[0] ?? null, studioProjectId: null, instruction: entry.instruction, script: null, via,
     });
   }
   rows.sort((a, b) => Number(b.status === "active") - Number(a.status === "active") || a.name.localeCompare(b.name, undefined, { sensitivity: "base" }) || a.id.localeCompare(b.id));

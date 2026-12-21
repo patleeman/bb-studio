@@ -448,6 +448,7 @@ struct ProjectDetailView: View {
         let projectThreadIds = Set(project.threads.map(\.threadId))
         let threadsById = Dictionary(uniqueKeysWithValues: project.threads.map { ($0.threadId, $0) })
         let direct = automations.filter { row in
+            if row.studioProjectId == project.id { return true }
             guard let tid = row.threadId else { return false }
             return projectThreadIds.contains(tid)
         }

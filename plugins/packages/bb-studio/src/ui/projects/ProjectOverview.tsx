@@ -242,9 +242,11 @@ export default function ProjectOverview({ projectId }: { projectId: string }) {
 
   const projectAutomations = useMemo(() => {
     const threadIds = new Set(enrichedThreads.map((t) => t.threadId));
-    const direct = allAutomations.filter((a) => a.threadId && threadIds.has(a.threadId));
+    const direct = allAutomations.filter(
+      (a) => a.studioProjectId === project?.id || (a.threadId && threadIds.has(a.threadId)),
+    );
     return { direct, display: showAllAutos || direct.length === 0 ? allAutomations : direct };
-  }, [allAutomations, enrichedThreads, showAllAutos]);
+  }, [allAutomations, enrichedThreads, project?.id, showAllAutos]);
 
   const visibleNotes = useMemo(() => {
     const list = project?.notes ?? [];
