@@ -32,7 +32,8 @@ struct ProjectDetailView: View {
     }
 
     private var activeBotId: String {
-        selectedBotId.isEmpty ? bot.id : selectedBotId
+        if !selectedBotId.isEmpty { return selectedBotId }
+        return detail?.defaultBotId ?? bot.id
     }
 
     var body: some View {
@@ -48,6 +49,29 @@ struct ProjectDetailView: View {
                 .navigationTitle(project.name)
                 .toolbar {
                     ToolbarItemGroup(placement: .primaryAction) {
+                        Menu {
+                            ForEach(availableBots) { b in
+                                Button {
+                                    selectedBotId = b.id
+                                    Task {
+                                        if let updated = try? await app.client.studioProjectUpdate(project.id, defaultBotId: .some(b.id)) {
+                                            detail = updated
+                                            await load()
+                                        }
+                                    }
+                                } label: {
+                                    if project.defaultBotId == b.id {
+                                        Label("\(b.avatar) \(b.name)", systemImage: "checkmark")
+                                    } else {
+                                        Text("\(b.avatar) \(b.name)")
+                                    }
+                                }
+                            }
+                        } label: {
+                            Image(systemName: "person.crop.circle")
+                        }
+                        .accessibilityLabel("Assign Bot")
+
                         Button {
                             showRefsSheet = true
                         } label: {
@@ -536,10 +560,9 @@ struct ProjectDetailView: View {
 
     private func load() async {
         loading = detail == nil
-        async let loadedDetail = try? app.client.studioProjectGet(projectId)
-        async let loadedAutos = try? app.client.studioProjectAutomations()
-        detail = await loadedDetail
-        if let rows = await loadedAutos {
+        let loadedDetail = try? await app.client.studioProjectGet(projectId)
+        detail = loadedDetail
+        if let rows = try? await app.client.studioProjectAutomations(botId: loadedDetail?.defaultBotId) {
             automations = rows
         }
         loading = false

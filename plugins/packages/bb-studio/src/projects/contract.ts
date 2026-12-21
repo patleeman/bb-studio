@@ -89,6 +89,7 @@ export const studioProjectSummary = z.object({
   color: z.string().nullable(),
   statusSummary: z.string(),
   briefPageId: z.string().nullable(),
+  defaultBotId: z.string().nullable(),
   archivedAt: z.number().nullable(),
   createdAt: z.number(),
   updatedAt: z.number(),
@@ -152,10 +153,11 @@ export const studioProjectsSchemas = {
       color: z.string().trim().max(32).nullable().optional(),
       brief: z.string().max(40_000).optional(),
       statusSummary: z.string().max(1_000).optional(),
+      defaultBotId: z.string().max(120).nullable().optional(),
     }),
     output: z.object({ project: studioProjectDetail }),
   },
-  /** Updates a Studio Project's name, icon, color, statusSummary, brief, or briefPageId. */
+  /** Updates a Studio Project's name, icon, color, statusSummary, brief, briefPageId, or defaultBotId. */
   studio_projects_update: {
     input: z.object({
       projectId,
@@ -165,6 +167,7 @@ export const studioProjectsSchemas = {
       statusSummary: z.string().max(1_000).optional(),
       brief: z.string().max(40_000).optional(),
       briefPageId: z.string().max(200).nullable().optional(),
+      defaultBotId: z.string().max(120).nullable().optional(),
     }),
     output: z.object({ project: studioProjectDetail }),
   },

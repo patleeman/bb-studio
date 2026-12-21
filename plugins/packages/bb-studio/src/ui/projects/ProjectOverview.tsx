@@ -74,9 +74,12 @@ export default function ProjectOverview({ projectId }: { projectId: string }) {
   const detailLive = useLive("studio_projects_get", { projectId }, { pollMs: 12_000 });
   const allProjectsLive = useLive("studio_projects_list", { includeArchived: false }, { pollMs: 30_000 });
   const spacesLive = useLive("bot_spaces", {}, { pollMs: 60_000 });
-  const automationsLive = useLive("bot_automation_table", {}, { pollMs: 45_000 });
-
   const project = detailLive.data?.project ?? null;
+  const automationsLive = useLive(
+    "bot_automation_table",
+    project?.defaultBotId ? { botId: project.defaultBotId } : {},
+    { pollMs: 45_000 },
+  );
   const bots = spacesLive.data?.bots ?? [];
   const botsById = useMemo(() => new Map(bots.map((b) => [b.id, b])), [bots]);
   const allAutomations = automationsLive.data?.rows ?? [];
@@ -123,11 +126,13 @@ export default function ProjectOverview({ projectId }: { projectId: string }) {
   const now = Date.now();
 
   useEffect(() => {
-    if (newThreadBotId === undefined && bots.length > 0) {
+    if (project?.defaultBotId) {
+      setNewThreadBotId(project.defaultBotId);
+    } else if (newThreadBotId === undefined && bots.length > 0) {
       const primary = bots.find((b) => b.primary) ?? bots[0]!;
       setNewThreadBotId(primary.id);
     }
-  }, [bots, newThreadBotId]);
+  }, [project?.id, project?.defaultBotId, bots]);
 
   useEffect(() => {
     if (!refsOpen && !repoPickerOpen) return;
@@ -546,6 +551,63 @@ export default function ProjectOverview({ projectId }: { projectId: string }) {
         </div>
 
         <div className="flex items-center gap-1.5">
+          {/* Assigned Bot picker for this Project */}
+          {bots.length > 0 ? (
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  title="Assigned Bot for this project"
+                  className="inline-flex h-6 items-center gap-1.5 rounded border border-border/70 px-2 text-[11.5px] text-muted-foreground hover:bg-state-hover hover:text-foreground"
+                >
+                  {project.defaultBotId && botsById.get(project.defaultBotId) ? (
+                    <>
+                      <BotPresence bot={botsById.get(project.defaultBotId)!} size={13} still />
+                      <span className="max-w-[110px] truncate text-foreground/90">
+                        {botsById.get(project.defaultBotId)!.name}
+                      </span>
+                    </>
+                  ) : (
+                    <span>Assign Bot</span>
+                  )}
+                </button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end">
+                {bots.map((b) => (
+                  <DropdownMenuItem
+                    key={b.id}
+                    onSelect={() => {
+                      void call("studio_projects_update", { projectId: project.id, defaultBotId: b.id }).then(() => {
+                        detailLive.refresh();
+                        toast.success(`Assigned ${b.name} to ${project.name}.`);
+                      });
+                    }}
+                  >
+                    <span className="flex items-center gap-2">
+                      <BotPresence bot={b} size={14} still />
+                      <span>{b.name}</span>
+                      {project.defaultBotId === b.id ? <span className="ml-auto text-xs text-muted-foreground">✓</span> : null}
+                    </span>
+                  </DropdownMenuItem>
+                ))}
+                {project.defaultBotId ? (
+                  <>
+                    <DropdownMenuSeparator />
+                    <DropdownMenuItem
+                      onSelect={() => {
+                        void call("studio_projects_update", { projectId: project.id, defaultBotId: null }).then(() => {
+                          detailLive.refresh();
+                          toast.success(`Unassigned Bot from ${project.name}.`);
+                        });
+                      }}
+                    >
+                      Unassign Bot
+                    </DropdownMenuItem>
+                  </>
+                ) : null}
+              </DropdownMenuContent>
+            </DropdownMenu>
+          ) : null}
           <button
             type="button"
             onClick={() => setRefsOpen(true)}

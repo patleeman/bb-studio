@@ -22,6 +22,7 @@ struct ConversationsView: View {
     @State private var reorderingBots = false
     @State private var expandedWorkers: Set<String> = []
     @State private var expandedProjects: Set<String> = []
+    @State private var selectedProject: StudioProjectSummary?
     @StateObject private var studioProjects = StudioProjectsStore()
 
     private func toggleWorkers(_ threadId: String) {
@@ -110,8 +111,8 @@ struct ConversationsView: View {
         let isExpanded = expandedProjects.contains(project.id)
 
         HStack(spacing: 8) {
-            NavigationLink {
-                ProjectDetailView(projectId: project.id, bot: bot, store: store)
+            Button {
+                selectedProject = project
             } label: {
                 HStack(spacing: 8) {
                     Circle()
@@ -119,9 +120,13 @@ struct ConversationsView: View {
                         .frame(width: 7, height: 7)
                     Text(project.name)
                         .font(.subheadline.weight(.medium))
+                        .foregroundStyle(.primary)
                         .lineLimit(1)
+                    Spacer()
                 }
+                .contentShape(Rectangle())
             }
+            .buttonStyle(.plain)
 
             if !activeThreads.isEmpty {
                 Button {
@@ -232,6 +237,9 @@ struct ConversationsView: View {
         }
         .modifier(ShellListStyle(column: column))
         .scrollContentBackground(.hidden)
+        .navigationDestination(item: $selectedProject) { project in
+            ProjectDetailView(projectId: project.id, bot: bot, store: store)
+        }
         .environment(\.defaultMinListRowHeight, 24)
         .refreshable {
             MemoryStore.shared(botId: bot.id, client: app.client).loadSummary(force: true)

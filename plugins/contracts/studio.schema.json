@@ -31408,6 +31408,12 @@
                     "null"
                   ]
                 },
+                "defaultBotId": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
                 "archivedAt": {
                   "type": [
                     "number",
@@ -31536,6 +31542,7 @@
                 "color",
                 "statusSummary",
                 "briefPageId",
+                "defaultBotId",
                 "archivedAt",
                 "createdAt",
                 "updatedAt",
@@ -31608,6 +31615,12 @@
                     "type": "string"
                   },
                   "briefPageId": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "defaultBotId": {
                     "type": [
                       "string",
                       "null"
@@ -31918,6 +31931,7 @@
                   "color",
                   "statusSummary",
                   "briefPageId",
+                  "defaultBotId",
                   "archivedAt",
                   "createdAt",
                   "updatedAt",
@@ -31989,6 +32003,17 @@
           "statusSummary": {
             "type": "string",
             "maxLength": 1000
+          },
+          "defaultBotId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -32027,6 +32052,12 @@
                 "type": "string"
               },
               "briefPageId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "defaultBotId": {
                 "type": [
                   "string",
                   "null"
@@ -32337,6 +32368,7 @@
               "color",
               "statusSummary",
               "briefPageId",
+              "defaultBotId",
               "archivedAt",
               "createdAt",
               "updatedAt",
@@ -32419,6 +32451,17 @@
                 "type": "null"
               }
             ]
+          },
+          "defaultBotId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -32457,6 +32500,12 @@
                 "type": "string"
               },
               "briefPageId": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "defaultBotId": {
                 "type": [
                   "string",
                   "null"
@@ -32767,6 +32816,7 @@
               "color",
               "statusSummary",
               "briefPageId",
+              "defaultBotId",
               "archivedAt",
               "createdAt",
               "updatedAt",

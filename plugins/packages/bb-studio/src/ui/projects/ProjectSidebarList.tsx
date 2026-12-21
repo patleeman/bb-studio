@@ -377,7 +377,7 @@ export function ProjectSidebarList({
                           aria-label={`New thread in ${project.name}`}
                           onClick={(e) => {
                             e.stopPropagation();
-                            if (onNewThreadInProject) onNewThreadInProject(project.id, primaryBotId);
+                            if (onNewThreadInProject) onNewThreadInProject(project.id, project.defaultBotId ?? primaryBotId);
                             else openAppPath(href);
                           }}
                           className="flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 hover:bg-background/60 hover:text-foreground group-hover/proj:opacity-100 focus-visible:opacity-100"

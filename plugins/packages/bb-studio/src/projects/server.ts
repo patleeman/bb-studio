@@ -183,6 +183,7 @@ export function setupStudioProjects(deps: SetupStudioProjectsDeps) {
       color?: string | null;
       brief?: string;
       statusSummary?: string;
+      defaultBotId?: string | null;
     }) => {
       const row = store.create(input);
       const detail = await store.detailView(row.id);
@@ -197,6 +198,7 @@ export function setupStudioProjects(deps: SetupStudioProjectsDeps) {
       statusSummary?: string;
       brief?: string;
       briefPageId?: string | null;
+      defaultBotId?: string | null;
     }) => {
       const { projectId, ...patch } = input;
       const row = store.update(projectId, patch);

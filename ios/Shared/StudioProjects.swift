@@ -107,6 +107,7 @@ public struct StudioProjectSummary: Codable, Hashable, Sendable, Identifiable {
     public let color: String?
     public let statusSummary: String
     public let briefPageId: String?
+    public let defaultBotId: String?
     public let archivedAt: Double?
     public let createdAt: Double
     public let updatedAt: Double
@@ -130,6 +131,7 @@ public struct StudioProjectDetail: Codable, Hashable, Sendable, Identifiable {
     public let statusSummary: String
     public let brief: String
     public let briefPageId: String?
+    public let defaultBotId: String?
     public let archivedAt: Double?
     public let createdAt: Double
     public let updatedAt: Double
@@ -219,11 +221,14 @@ public extension BBClient {
         return env.project
     }
 
-    func studioProjectUpdate(_ projectId: String, name: String? = nil, brief: String? = nil, statusSummary: String? = nil) async throws -> StudioProjectDetail {
+    func studioProjectUpdate(_ projectId: String, name: String? = nil, brief: String? = nil, statusSummary: String? = nil, defaultBotId: String?? = nil) async throws -> StudioProjectDetail {
         var payload: [String: JSONValue] = ["projectId": .string(projectId)]
         if let name { payload["name"] = .string(name) }
         if let brief { payload["brief"] = .string(brief) }
         if let statusSummary { payload["statusSummary"] = .string(statusSummary) }
+        if let defaultBotId {
+            payload["defaultBotId"] = defaultBotId.map { .string($0) } ?? .null
+        }
         let env: StudioProjectCreatedEnvelope = try await rpc("studio", "studio_projects_update", .object(payload))
         return env.project
     }
@@ -341,8 +346,10 @@ public extension BBClient {
         ]))
     }
 
-    func studioProjectAutomations() async throws -> [StudioProjectAutomationRow] {
-        let env: StudioProjectAutomationTableEnvelope = try await rpc("studio", "bot_automation_table", .object([:]))
+    func studioProjectAutomations(botId: String? = nil) async throws -> [StudioProjectAutomationRow] {
+        var payload: [String: JSONValue] = [:]
+        if let botId { payload["botId"] = .string(botId) }
+        let env: StudioProjectAutomationTableEnvelope = try await rpc("studio", "bot_automation_table", .object(payload))
         return env.rows
     }
 }

@@ -20,6 +20,7 @@ export interface ProjectRow {
   status_summary: string;
   brief: string;
   brief_page_id: string | null;
+  default_bot_id: string | null;
   archived_at: number | null;
   created_at: number;
   updated_at: number;
@@ -114,14 +115,15 @@ export class StudioProjectStore {
     color?: string | null;
     brief?: string;
     statusSummary?: string;
+    defaultBotId?: string | null;
   }): ProjectRow {
     const id = makeId("sproj");
     const slug = this.uniqueSlug(input.name);
     const ts = this.now();
     this.db
       .prepare(
-        `INSERT INTO studio_projects (id, slug, name, icon, color, status_summary, brief, brief_page_id, archived_at, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?)`,
+        `INSERT INTO studio_projects (id, slug, name, icon, color, status_summary, brief, brief_page_id, default_bot_id, archived_at, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, NULL, ?, NULL, ?, ?)`,
       )
       .run(
         id,
@@ -131,6 +133,7 @@ export class StudioProjectStore {
         input.color?.trim() || null,
         (input.statusSummary ?? "").trim(),
         input.brief ?? "",
+        input.defaultBotId ?? null,
         ts,
         ts,
       );
@@ -147,6 +150,7 @@ export class StudioProjectStore {
       statusSummary?: string;
       brief?: string;
       briefPageId?: string | null;
+      defaultBotId?: string | null;
     },
   ): ProjectRow {
     const cur = this.getRow(projectId);
@@ -157,7 +161,7 @@ export class StudioProjectStore {
     this.db
       .prepare(
         `UPDATE studio_projects
-         SET slug = ?, name = ?, icon = ?, color = ?, status_summary = ?, brief = ?, brief_page_id = ?, updated_at = ?
+         SET slug = ?, name = ?, icon = ?, color = ?, status_summary = ?, brief = ?, brief_page_id = ?, default_bot_id = ?, updated_at = ?
          WHERE id = ?`,
       )
       .run(
@@ -168,6 +172,7 @@ export class StudioProjectStore {
         patch.statusSummary !== undefined ? patch.statusSummary.trim() : cur.status_summary,
         patch.brief !== undefined ? patch.brief : cur.brief,
         patch.briefPageId !== undefined ? patch.briefPageId : cur.brief_page_id,
+        patch.defaultBotId !== undefined ? patch.defaultBotId : cur.default_bot_id,
         ts,
         cur.id,
       );
@@ -571,6 +576,7 @@ export class StudioProjectStore {
       color: row.color,
       statusSummary: row.status_summary,
       briefPageId: row.brief_page_id,
+      defaultBotId: row.default_bot_id ?? null,
       archivedAt: row.archived_at,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
