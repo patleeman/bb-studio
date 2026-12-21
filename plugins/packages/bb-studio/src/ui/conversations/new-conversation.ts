@@ -3,6 +3,12 @@
 // Bot's Main's (the composer's starting project).
 export const NEW_CONVERSATION_SUBPATH = "new-conversation";
 
+let pendingStudioProjectId: string | null = null;
+export const setPendingStudioProject = (studioProjectId: string | null): void => {
+  pendingStudioProjectId = studioProjectId;
+};
+export const getPendingStudioProject = (): string | null => pendingStudioProjectId;
+
 export const newConversationPath = (botId: string, projectId: string | null): string =>
   `${NEW_CONVERSATION_SUBPATH}/${encodeURIComponent(botId)}${projectId ? `/${encodeURIComponent(projectId)}` : ""}`;
 

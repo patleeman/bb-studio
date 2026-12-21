@@ -277,29 +277,42 @@ export function UnassignedThreadsSection({
                   const draggedId = readDraggedThreadId(event.dataTransfer, draggingThreadId);
                   if (draggedId && draggedId !== row.threadId) onReparent(draggedId, row.threadId);
                 }}
-                className={`flex h-7 w-full min-w-0 items-center gap-1.5 rounded-md px-2 text-left text-[13px] text-foreground outline-none transition-opacity hover:bg-state-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-[current=page]:bg-state-active ${menuOpen ? "bg-state-hover pr-12" : "group-hover/thread:pr-12 group-focus-within/thread:pr-12"} ${isIdle ? "opacity-45 hover:opacity-100 focus-visible:opacity-100" : ""} ${dropHere ? "bg-primary/10 ring-1 ring-primary" : ""}`}
+                className={`flex w-full min-w-0 flex-col rounded-md px-2 py-1 text-left text-[13px] text-foreground outline-none transition-opacity hover:bg-state-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-[current=page]:bg-state-active ${
+                  needsYou
+                    ? "bg-warning/10 shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--warning)_45%,transparent)]"
+                    : row.running
+                      ? "bg-success/[0.08] shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--success)_30%,transparent)]"
+                      : ""
+                } ${menuOpen ? "bg-state-hover pr-12" : "group-hover/thread:pr-12 group-focus-within/thread:pr-12"} ${isIdle ? "opacity-45 hover:opacity-100 focus-visible:opacity-100" : ""} ${dropHere ? "bg-primary/10 ring-1 ring-primary" : ""}`}
               >
-                {row.running ? (
-                  <span role="img" aria-label="Working" className="size-2.5 shrink-0 animate-spin rounded-full border-[1.5px] border-success border-r-transparent" />
-                ) : unread ? (
-                  <span
-                    data-testid="unassigned-thread-unread-dot"
-                    aria-label="Unread"
-                    className="size-2 shrink-0 rounded-full bg-primary shadow-[0_0_6px_color-mix(in_oklab,var(--primary)_60%,transparent)]"
-                  />
-                ) : null}
-                <span data-testid="unassigned-thread-title" className="min-w-0 flex-1 truncate">{row.title}</span>
-                {row.repoName ? (
-                  <span data-testid="unassigned-thread-repo" title={row.branch ? `${row.repoName} · ${row.branch}` : row.repoName} className="max-w-[72px] shrink-0 truncate rounded bg-foreground/[0.06] px-1.5 text-[11px] leading-4 text-muted-foreground">
-                    {row.repoName}
-                  </span>
-                ) : null}
-                {multiHost && row.hostName ? (
-                  <span data-testid="unassigned-thread-machine" title={row.hostName} className={`max-w-[72px] shrink-0 truncate rounded bg-foreground/[0.06] px-1.5 py-px text-[10px] leading-[14px] font-medium text-muted-foreground ${menuOpen ? "opacity-100" : "opacity-0 group-hover/thread:opacity-100 group-focus-within/thread:opacity-100"}`}>
-                    {shortMachineName(row.hostName)}
-                  </span>
-                ) : null}
-                <span className={`shrink-0 text-[11px] tabular-nums ${INK_55} ${menuOpen ? "opacity-100" : "opacity-0 group-hover/thread:opacity-100 group-focus-within/thread:opacity-100"}`}>{shortAge(row.updatedAt, now)}</span>
+                <div className="flex min-w-0 items-center gap-1.5">
+                  {row.running ? (
+                    <span role="img" aria-label="Working" className="size-2.5 shrink-0 animate-spin rounded-full border-[1.5px] border-success border-r-transparent" />
+                  ) : needsYou ? (
+                    <span role="img" aria-label="Needs you" className="size-2 shrink-0 rounded-full bg-warning" />
+                  ) : unread ? (
+                    <span
+                      data-testid="unassigned-thread-unread-dot"
+                      aria-label="Unread"
+                      className="size-2 shrink-0 rounded-full bg-primary shadow-[0_0_6px_color-mix(in_oklab,var(--primary)_60%,transparent)]"
+                    />
+                  ) : null}
+                  <span data-testid="unassigned-thread-title" className="min-w-0 flex-1 truncate text-[12.5px] font-medium leading-[17px]">{row.title}</span>
+                  {row.repoName ? (
+                    <span data-testid="unassigned-thread-repo" title={row.branch ? `${row.repoName} · ${row.branch}` : row.repoName} className="max-w-[72px] shrink-0 truncate rounded bg-foreground/[0.06] px-1.5 text-[11px] leading-4 text-muted-foreground">
+                      {row.repoName}
+                    </span>
+                  ) : null}
+                  {multiHost && row.hostName ? (
+                    <span data-testid="unassigned-thread-machine" title={row.hostName} className={`max-w-[72px] shrink-0 truncate rounded bg-foreground/[0.06] px-1.5 py-px text-[10px] leading-[14px] font-medium text-muted-foreground ${menuOpen ? "opacity-100" : "opacity-0 group-hover/thread:opacity-100 group-focus-within/thread:opacity-100"}`}>
+                      {shortMachineName(row.hostName)}
+                    </span>
+                  ) : null}
+                  <span className={`shrink-0 text-[10.5px] tabular-nums ${INK_55} ${menuOpen ? "opacity-100" : "group-hover/thread:hidden group-focus-within/thread:hidden"}`}>{shortAge(row.updatedAt, now)}</span>
+                </div>
+                <span className={`truncate text-[11px] leading-[15px] ${needsYou ? "text-warning" : row.running ? "text-success" : "text-muted-foreground/75"}`}>
+                  {needsYou ? "Needs you" : row.running ? "Working…" : "Idle"}
+                </span>
               </button>
               <span className={`absolute right-1 flex items-center gap-0.5 ${menuOpen ? "opacity-100" : "opacity-0 group-hover/thread:opacity-100 group-focus-within/thread:opacity-100"}`} data-studio-no-drag="all">
                 <Tooltip label="Archive" side="top">
@@ -440,6 +453,9 @@ export function UnassignedThreadsSection({
       </div>
     );
   };
+
+  const totalLoose = councils.length + unattachedBotThreads.length + tree.length;
+  if (totalLoose === 0 && !draggingThreadId) return null;
 
   return (
     <section aria-label="Threads" data-testid="unassigned-threads-section" className="mt-2 flex flex-col">

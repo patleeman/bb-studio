@@ -23,6 +23,7 @@
 // main view draws no page card (START_PAGE_CSS), so the composer's own glass
 // card is alone on the scene.
 import { experimental_NewThreadComposer as NewThreadComposer, useBbNavigate, type NewThreadRequest } from "@get-bb/plugin-sdk/app";
+import { getPendingStudioProject, setPendingStudioProject } from "./new-conversation";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { openAppPath, StudioBar } from "../../kit/app/index";
 import { PageBar } from "../page-bar";
@@ -129,6 +130,15 @@ export function NewConversationPage({ botId, projectId }: { botId: string; proje
     setCouncilMembers(nextPreset.members);
   };
 
+  const [studioProjectId, setStudioProjectId] = useState<string | null>(() => getPendingStudioProject());
+  useEffect(() => {
+    const next = getPendingStudioProject();
+    if (next) {
+      setStudioProjectId(next);
+      setPendingStudioProject(null);
+    }
+  }, [botId, projectId]);
+
   const submit = async (request: NewThreadRequest) => {
     setError(null);
     if (mode === "council") {
@@ -142,6 +152,12 @@ export function NewConversationPage({ botId, projectId }: { botId: string; proje
           projectId: request.projectId ?? selectedProjectId ?? null,
           botId: bot,
         });
+        if (studioProjectId) {
+          await call("studio_projects_attach_item", {
+            projectId: studioProjectId,
+            itemKey: `councils:${res.council.id}`,
+          }).catch(() => {});
+        }
         openAppPath(`/plugins/studio/studio/councils/${encodeURIComponent(res.council.id)}`);
       } catch (cause) {
         setError(errorMessage(cause));
@@ -157,6 +173,9 @@ export function NewConversationPage({ botId, projectId }: { botId: string; proje
         if (mainProject) finalRequest = { ...finalRequest, projectId: mainProject };
       }
       const { threadId } = await call("bot_conversation_start", { botId: bot, request: finalRequest });
+      if (studioProjectId) {
+        await call("studio_projects_attach_thread", { projectId: studioProjectId, threadId }).catch(() => {});
+      }
       navigate.toThread(threadId);
     } catch (cause) {
       setError(errorMessage(cause));

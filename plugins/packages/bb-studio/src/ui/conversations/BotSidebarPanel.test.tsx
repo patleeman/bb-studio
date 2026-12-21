@@ -301,7 +301,7 @@ it("keeps the shared nav header at the top while the list scrolls, and each bot'
   await mount();
   expect($('[data-testid="bot-sidebar-header"]')?.className.split(" ")).toEqual(expect.arrayContaining(["sticky", "top-0"]));
   const cosMenu = $('[data-testid="bot-group"][data-bot-id="cos"] [data-testid="context-menu"]')!;
-  expect([...cosMenu.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent)).toEqual(["Chief of Staff overview & activity", "Edit Chief of Staff…", "Bot settings…", "Default model"]);
+  expect([...cosMenu.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent)).toEqual(["Edit Chief of Staff…", "Bot settings…", "Default model"]);
 });
 
 it("has no + New beside Conversations; the New row shows BB's New conversation shortcut", async () => {
@@ -334,7 +334,7 @@ it("has the same Bot menu where BB has plugin windows", async () => {
     await mount();
     const cosMenu = $('[data-testid="bot-group"][data-bot-id="cos"] [data-testid="context-menu"]')!;
     const items = [...cosMenu.querySelectorAll('[role="menuitem"]')];
-    expect(items.map((item) => item.textContent)).toEqual(["Chief of Staff overview & activity", "Edit Chief of Staff…", "Bot settings…", "Default model"]);
+    expect(items.map((item) => item.textContent)).toEqual(["Edit Chief of Staff…", "Bot settings…", "Default model"]);
   } finally { state.windows = false; }
 });
 
@@ -407,7 +407,7 @@ describe("the Bot's space (round 7)", () => {
     await mount();
     expect($('[data-testid="bot-group"][data-bot-id="cos"] [data-testid="bot-group-status"]')!.textContent).toBe("Stopped");
     expect($('[data-testid="bot-sidebar-resume"]')!.textContent).toBe("Resume");
-    expect(cosMenuItems().map((item) => item.textContent)).toEqual(["Resume Chief of Staff", "Chief of Staff overview & activity", "Edit Chief of Staff…", "Bot settings…", "Default model"]);
+    expect(cosMenuItems().map((item) => item.textContent)).toEqual(["Resume Chief of Staff", "Edit Chief of Staff…", "Bot settings…", "Default model"]);
     state.call.mockClear();
     await act(async () => { $('[data-testid="bot-sidebar-resume"]')!.click(); });
     expect(state.call).toHaveBeenCalledWith("bot_resume", { botId: "cos" });
@@ -619,7 +619,7 @@ describe("Unified All-Bots Sidebar", () => {
     expect(threadIds).toEqual(expect.arrayContaining(["fork", "trunc", "home_notes"]));
   });
 
-  it("opens a bot's Main thread on row click, its overview on Configure, and starts a new thread via its + button", async () => {
+  it("opens a bot's Main thread on row click and its Settings on Configure (no per-bot + button)", async () => {
     await mount();
     await act(async () => { $('[data-testid="bot-group"][data-bot-id="home"] [data-testid="bot-group-open"]')!.click(); });
     expect(state.navigate.toThread).toHaveBeenLastCalledWith("home_main");
@@ -627,12 +627,8 @@ describe("Unified All-Bots Sidebar", () => {
     expect($('[data-testid="bot-sidebar-name"]')?.textContent).toBe("Home");
 
     await act(async () => { $('[data-testid="bot-group"][data-bot-id="home"] [aria-label="Configure Home"]')!.click(); });
-    expect(state.navigate.toPluginPanel).toHaveBeenLastCalledWith("studio", { subPath: "bot/home" });
-
-    const before = newRequest();
-    await act(async () => { $('[data-testid="bot-group"][data-bot-id="cos"] [data-testid="bot-group-new"]')!.click(); });
-    expect(newRequest()).toEqual({ botId: "cos", n: before.n + 1 });
-    expect(state.navigate.toPluginPanel).toHaveBeenLastCalledWith("studio", { subPath: "new-conversation/cos/proj_personal" });
+    expect(state.navigate.toPluginPanel).toHaveBeenLastCalledWith("studio", { subPath: "bot/home/controls" });
+    expect($('[data-testid="bot-group-new"]')).toBeNull();
   });
 
   it("opens a bot's Main or a thread in BB's second pane on Option/Alt-click", async () => {
@@ -648,13 +644,10 @@ describe("Unified All-Bots Sidebar", () => {
     expect(state.openLink).toHaveBeenLastCalledWith("bb://conversation/home_notes", { source: "botPage", how: "secondPane" });
   });
 
-  it("hides the + new conversation button on a chatgpt-dot Bot while keeping Main clickable and showing + on normal Bots", async () => {
+  it("keeps Main clickable on a single-thread Bot", async () => {
     (state.live.bot_spaces as { bots: Record<string, unknown>[] }).bots[1]!.singleThread = true;
     await mount();
-    // Normal Bot still has its + button.
-    expect($('[data-testid="bot-group"][data-bot-id="cos"] [data-testid="bot-group-new"]')).not.toBeNull();
-    // Single-thread Bot hides the + button, while clicking the bot opens its Main thread.
-    expect($('[data-testid="bot-group"][data-bot-id="home"] [data-testid="bot-group-new"]')).toBeNull();
+    expect($('[data-testid="bot-group-new"]')).toBeNull();
     const homeOpen = $('[data-testid="bot-group"][data-bot-id="home"] [data-testid="bot-group-open"]')!;
     expect(homeOpen).not.toBeNull();
     await act(async () => { homeOpen.click(); });

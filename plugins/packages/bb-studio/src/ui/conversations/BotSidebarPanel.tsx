@@ -62,7 +62,7 @@ import { skillsPagePath } from "../skills/paths";
 import { setLinkActionHandler } from "../../links/actions";
 import { openLinkFromAnywhere } from "../../links/open";
 import { DefaultModelDialog } from "../bot/DefaultModel";
-import { newConversationPath } from "./new-conversation";
+import { newConversationPath, setPendingStudioProject } from "./new-conversation";
 import { botLanding, threadLocator } from "../bot/threadListSwitch";
 import { noteKnownWorkers } from "./ReadOnlyComposer";
 import { resumeWord, SharedSpaceNav, spaceLine, spacePageAt, type SpacePage } from "./SpaceHeader";
@@ -168,7 +168,7 @@ interface BotGroupSectionProps {
 }
 
 const BotGroupSection = memo(function BotGroupSection({
-  space, isActive, onOpenBot, onNewConversation, onOpenConversation,
+  space, isActive, onOpenBot, onNewConversation: _onNewConversation, onOpenConversation,
   onEdit, onSettings, onDefaultModel, onResume, onTheme, themes, themeId, botRow, welcomeProblem,
   live, activeThreadId, isLaunch, cleared,
   mainProjectsRef, listedByBotRef, stayOnRef, onLand,
@@ -337,25 +337,16 @@ const BotGroupSection = memo(function BotGroupSection({
                 {formatShortcutHint(`⌃⌥${botShortcutIndex}`, `Ctrl+Alt+${botShortcutIndex}`)}
               </kbd>
             ) : null}
-            <Tooltip label={`Configure ${space.name} (bio, memory, activity)`} side="top">
+            <Tooltip label={`Settings for ${space.name}`} side="top">
               <button
                 type="button"
                 aria-label={`Configure ${space.name}`}
-                onClick={(event) => { event.stopPropagation(); onOpenBot(space.id); }}
+                onClick={(event) => { event.stopPropagation(); onSettings(space.id); }}
                 className="flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 outline-none hover:bg-state-hover hover:text-foreground group-hover/bot:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <Icon name="SlidersHorizontal" className="size-3" />
               </button>
             </Tooltip>
-            {singleThread ? null : (
-              <Tooltip label={`New thread with ${space.name}`} side="top">
-                <button type="button" data-testid="bot-group-new" aria-label={`New thread with ${space.name}`}
-                  onClick={(event) => { event.stopPropagation(); onNewConversation(space.id, mainProjectId); }}
-                  className="flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground opacity-70 outline-none hover:bg-state-hover hover:text-foreground hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring">
-                  <Icon name="Plus" className="size-3.5" />
-                </button>
-              </Tooltip>
-            )}
           </div>
         </ContextMenuTrigger>
         <ContextMenuContent>
@@ -363,7 +354,6 @@ const BotGroupSection = memo(function BotGroupSection({
             <ContextMenuItem data-testid="bot-menu-resume" onSelect={() => onResume(space.id, space.name)}>{resume === "Resume" ? `Resume ${space.name}` : `Run ${space.name} here`}</ContextMenuItem>
             <ContextMenuSeparator />
           </> : null}
-          <ContextMenuItem onSelect={() => onOpenBot(space.id)}>{space.name} overview &amp; activity</ContextMenuItem>
           <ContextMenuItem onSelect={() => onEdit(space.id)}>Edit {space.name}…</ContextMenuItem>
           <ContextMenuItem onSelect={() => onSettings(space.id)}>Bot settings…</ContextMenuItem>
           <ContextMenuItem onSelect={() => onDefaultModel(space.id)}>Default model</ContextMenuItem>
@@ -1047,11 +1037,15 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
             onArchiveThread={handleArchiveThread}
             onDeleteThread={handleDeleteThread}
             onNewThreadInProject={(projectId, defaultBotId) => {
-              if (defaultBotId) {
-                setCurrentBot(defaultBotId);
-                focusBot(defaultBotId);
+              const targetBot = defaultBotId ?? bots[0]?.id ?? null;
+              setPendingStudioProject(projectId);
+              if (targetBot) {
+                setCurrentBot(targetBot);
+                focusBot(targetBot);
+                startNewForBot(targetBot, null, true);
+              } else {
+                startNewUnassigned();
               }
-              toPanel(`projects/${encodeURIComponent(projectId)}`);
             }}
           />
           <UnassignedThreadsSection

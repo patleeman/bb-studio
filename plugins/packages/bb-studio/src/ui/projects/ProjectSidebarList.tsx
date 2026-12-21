@@ -432,9 +432,21 @@ export function ProjectSidebarList({
               </ContextMenuContent>
             </ContextMenu>
 
-            {isOpen ? (
+            {(() => {
+              // When collapsed, still auto-surface any live (running / needs-you) threads so active work is visible at a glance
+              const shownThreads = isOpen
+                ? activeProjectThreads.slice(0, 10)
+                : activeProjectThreads.filter((t) => {
+                    const lt = liveThreads.get(t.threadId);
+                    return t.status === "running" || t.status === "needs-you" || isLiveRunning(lt) || !!lt?.hasPendingInteraction;
+                  });
+              const shownGroups = isOpen
+                ? projectGroups
+                : projectGroups.filter((g) => g.runningCount > 0 || g.needsInputCount > 0);
+              if (shownGroups.length === 0 && shownThreads.length === 0) return null;
+              return (
               <div className="flex flex-col gap-0.5 pl-3 pb-1">
-                {projectGroups.map((group) => {
+                {shownGroups.map((group) => {
                   const groupHref = `/plugins/studio/studio/councils/${encodeURIComponent(group.id)}`;
                   const active = pathname === groupHref;
                   return (
@@ -458,7 +470,7 @@ export function ProjectSidebarList({
                     </button>
                   );
                 })}
-                {activeProjectThreads.slice(0, 10).map((thread) => {
+                {shownThreads.map((thread) => {
                   const lt = liveThreads.get(thread.threadId);
                   const active = thread.threadId === activeThreadId;
                   const running = thread.status === "running" || isLiveRunning(lt);
@@ -472,6 +484,13 @@ export function ProjectSidebarList({
                   const menuOpen = openMenuId === menuKey;
                   const otherProjects = projects.filter((p) => p.id !== project.id);
                   const isIdle = !active && !running && !needsYou && !unread && !failed && !menuOpen && updatedAt > 0 && now - updatedAt > IDLE_FADE_MS;
+                  const statusHighlight = needsYou
+                    ? "bg-warning/10 shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--warning)_45%,transparent)]"
+                    : running
+                      ? "bg-success/[0.08] shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--success)_30%,transparent)]"
+                      : failed
+                        ? "bg-destructive/[0.09] shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--destructive)_35%,transparent)]"
+                        : "";
 
                   return (
                     <ContextMenu key={thread.threadId}>
@@ -482,14 +501,13 @@ export function ProjectSidebarList({
                             data-sidebar-nav-item=""
                             data-thread-id={thread.threadId}
                             data-needs-you={needsYou ? "" : undefined}
+                            data-status={needsYou ? "needs-you" : running ? "running" : failed ? "failed" : "idle"}
                             data-idle={isIdle ? "" : undefined}
                             data-unread={unread ? "" : undefined}
                             aria-current={active ? "page" : undefined}
                             onMouseEnter={() => onPrefetchThread?.(thread.threadId)}
                             onClick={() => onOpenThread(thread.threadId)}
-                            className={`flex w-full min-w-0 flex-col rounded-md px-1.5 py-1 text-left outline-none transition-opacity hover:bg-state-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-[current=page]:bg-state-active ${
-                              needsYou ? "bg-warning/10 shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--warning)_45%,transparent)]" : ""
-                            } ${isIdle ? "opacity-45 hover:opacity-100 focus-visible:opacity-100" : ""} ${menuOpen ? "bg-state-hover pr-11" : "group-hover/trow:pr-11 group-focus-within/trow:pr-11"}`}
+                            className={`flex w-full min-w-0 flex-col rounded-md px-1.5 py-1 text-left outline-none transition-opacity hover:bg-state-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-[current=page]:bg-state-active ${statusHighlight} ${isIdle ? "opacity-45 hover:opacity-100 focus-visible:opacity-100" : ""} ${menuOpen ? "bg-state-hover pr-11" : "group-hover/trow:pr-11 group-focus-within/trow:pr-11"}`}
                           >
                             <div className="flex min-w-0 items-center gap-1.5">
                               {/* Single clean icon on the left: Bot icon (with running/needs-you ring & unread dot), provider mark only on hover */}
@@ -536,19 +554,33 @@ export function ProjectSidebarList({
                                 {shortAge(updatedAt, now)}
                               </span>
                             </div>
-                            {running ? (
-                              <span className="truncate pl-[22px] text-[11px] leading-[15px] text-success">
-                                {thread.latest ? `Working · ${cleanText(thread.latest)}` : "Working…"}
-                              </span>
-                            ) : needsYou ? (
-                              <span className="truncate pl-[22px] text-[11px] leading-[15px] text-warning">
-                                {thread.latest ? `Needs you · ${cleanText(thread.latest)}` : "Needs you"}
-                              </span>
-                            ) : thread.latest ? (
-                              <span className="truncate pl-[22px] text-[11px] leading-[15px] text-muted-foreground/70">
-                                {cleanText(thread.latest)}
-                              </span>
-                            ) : null}
+                            <span
+                              className={`truncate pl-[22px] text-[11px] leading-[15px] ${
+                                needsYou
+                                  ? "text-warning"
+                                  : running
+                                    ? "text-success"
+                                    : failed
+                                      ? "text-destructive"
+                                      : "text-muted-foreground/75"
+                              }`}
+                            >
+                              {needsYou
+                                ? thread.latest
+                                  ? `Needs you · ${cleanText(thread.latest)}`
+                                  : "Needs you"
+                                : running
+                                  ? thread.latest
+                                    ? `Working · ${cleanText(thread.latest)}`
+                                    : "Working…"
+                                  : failed
+                                    ? thread.latest
+                                      ? `Failed · ${cleanText(thread.latest)}`
+                                      : "Failed"
+                                    : thread.latest
+                                      ? cleanText(thread.latest)
+                                      : "Idle"}
+                            </span>
                           </button>
 
                           {/* Hover quick actions: Archive + ··· menu */}
@@ -650,7 +682,7 @@ export function ProjectSidebarList({
                     </ContextMenu>
                   );
                 })}
-                {activeProjectThreads.length > 10 ? (
+                {isOpen && activeProjectThreads.length > 10 ? (
                   <button
                     type="button"
                     onClick={() => openAppPath(href)}
@@ -660,7 +692,8 @@ export function ProjectSidebarList({
                   </button>
                 ) : null}
               </div>
-            ) : null}
+              );
+            })()}
           </div>
         );
       })}
