@@ -80,6 +80,7 @@ import { isThreadMoveDrag, readDraggedThreadId, THREAD_MOVE_DRAG_TYPE, Unassigne
 import { formatShortcutHint } from "../../shortcuts/catalog";
 import { focusComposerElement, openThreadPicker, setSidebarShortcutActions, useModifierHeld } from "../../shortcuts/state";
 import { getVimState } from "../../shortcuts/vim";
+import { ProjectSidebarList, readSidebarMode, SidebarModeToggle, writeSidebarMode, type SidebarMode } from "../projects/ProjectSidebarList";
 export { MEMORY_SUBPATH };
 /** "+ New" in a section head: BB's ghost button (kit/ui/button.tsx, as bb's shared Button), at the head's size, pressed while held. */
 export const OWN_SCROLL_ATTRIBUTE = "data-studio-own-scroll";
@@ -1258,6 +1259,13 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
     }
   }, [collapsed, toggleCollapse, requestArchiveThread]);
 
+  const [sidebarMode, setSidebarMode] = useState<SidebarMode>(readSidebarMode);
+  const handleSidebarModeChange = useCallback((next: SidebarMode) => {
+    setSidebarMode(next);
+    writeSidebarMode(next);
+  }, []);
+  const projectSummaryCount = useLive("studio_projects_list", { includeArchived: false }, { pollMs: 60_000 }).data?.projects.length;
+
   if (spaces.data && !bots.length && welcome.data?.pending !== false) {
     return <nav aria-label="Bot" aria-busy="true" data-testid="bot-sidebar" className="studio-root" />;
   }
@@ -1276,8 +1284,17 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
       <NoDragStyle />
       <div data-testid="bot-sidebar-rows" {...(glass ? { "data-fork-overlay-scroll": "" } : {})} className={glass ? GLASS_ROWS : "contents"} style={glass ? { maskImage: ROWS_FADE, WebkitMaskImage: ROWS_FADE } : undefined}>
         <SharedSpaceNav newKey={newKey} bot={bot} glass={glass} page={page} onPage={openPage} />
+        <SidebarModeToggle mode={sidebarMode} onChange={handleSidebarModeChange} projectCount={projectSummaryCount} />
         {editingBot ? <EditSpace key={editingBot.id} bot={editingBot} bots={bots} stage={stage} onClose={() => setEditing(null)} /> : null}
-        {editingInSidebar ? null : (
+        {editingInSidebar ? null : sidebarMode === "projects" ? (
+          <ProjectSidebarList
+            activeThreadId={activeThreadId}
+            onOpenThread={(threadId) => {
+              openThread(threadId, null);
+              onNavigate();
+            }}
+          />
+        ) : (
           <div data-testid="bot-groups" className="flex flex-col pb-2">
             {bots.map((space, index) => {
               const isActive = space.id === bot?.id;

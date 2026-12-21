@@ -39,6 +39,7 @@ import { registerBotTellTools } from "./src/bot/tell-tools";
 import { registerWorkerSpawnTool } from "./src/bot/worker-spawn";
 import { setupDatasetReview } from "./src/dataset-review/server";
 import { setupCouncils } from "./src/councils/server";
+import { setupStudioProjects } from "./src/projects/server";
 import { registerWindowRelay } from "./src/windows/server";
 
 export default async function plugin(bb: BbPluginApi) {
@@ -154,6 +155,18 @@ export default async function plugin(bb: BbPluginApi) {
     pushRpc: botThreadsWiring.pushRpc, restoreMainFailed: botThreadsWiring.restoreMainFailed,
   });
 
+  const studioProjects = setupStudioProjects({
+    bb,
+    db,
+    bots: botsCore.bots,
+    botThreads: botThreadsWiring.botThreads,
+    itemIndex,
+    conversationBot,
+  });
+  services.setOnThreadLinked((threadId, ref) => {
+    studioProjects.store.autoAttachItemFromThread(threadId, `${ref.pluginId}:${ref.id}`);
+  });
+
   const botThreadExtras = setupBotThreadExtras({
     bb, db, bots: botsCore.bots, botThreads: botThreadsWiring.botThreads,
     botThreadsChanged: botThreadsWiring.botThreadsChanged, threadSeeds: botThreadsWiring.threadSeeds,
@@ -161,7 +174,13 @@ export default async function plugin(bb: BbPluginApi) {
     runners: runnersWiring.runners, automations: runnersWiring.automations,
     maintenance: botCare.maintenance, learning: botCare.learning, warmer: botCare.warmer,
     triggers, hostEvents: hubWiring.hostEvents, isDisposed, getActing: () => acting,
-    extraTurnContext: (threadId) => builtins.code.turnContext(threadId),
+    extraTurnContext: (threadId) => {
+      const parts = [
+        builtins.code.turnContext(threadId),
+        studioProjects.store.turnContextForThread(threadId),
+      ].filter((part): part is string => Boolean(part && part.trim()));
+      return parts.length > 0 ? parts.join("\n\n") : null;
+    },
   });
 
   // 6. Collection, sidebar, and New Tab view helpers --------------------------
@@ -195,6 +214,7 @@ export default async function plugin(bb: BbPluginApi) {
     itemForPath: views.itemForPath, addonPanels: views.addonPanels, recordActivity,
     studioTools: agentConfig.studioTools,
     datasetReview: datasetReview.rpc,
+    studioProjects: studioProjects.rpc,
   });
 
   // 8. Agent tools ------------------------------------------------------------
@@ -291,6 +311,7 @@ export default async function plugin(bb: BbPluginApi) {
     callerBotId: selfBot,
   });
   datasetReview.registerTool();
+  studioProjects.registerTool();
   setupCouncils({ bb, db });
   registerWorkerSpawnTool({
     bb,

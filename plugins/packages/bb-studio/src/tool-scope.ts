@@ -28,7 +28,7 @@ export const TRIO_TOOLS = ["studio_tool_search", "studio_tool_describe", "studio
 const TRIO = new Set<string>(TRIO_TOOLS);
 
 const PAGES = ["pages_list", "pages_read", "pages_create", "pages_edit", "pages_comments"];
-const CONVERSATION = ["bot_conversations", "bot_needs_you", "bot_activity_lookup", "bot_finish_done", "conversation_continue_new"];
+const CONVERSATION = ["bot_conversations", "bot_needs_you", "bot_activity_lookup", "bot_finish_done", "conversation_continue_new", "studio_project"];
 const BOT = ["bot_get", "bot_profile_update", "bot_state", "bot_activity"];
 const BOT_OWN = ["bot_skill_list", "bot_skill_view", "bot_skill_edit", "bot_skill_lint", "bot_history_search", "runner_migrate", "automation_list", "automation_create", "automation_update", "automation_pause", "automation_resume", "automation_run_now", "automation_delete"];
 const AREA = ["area_update", "area_list", "area_get"];

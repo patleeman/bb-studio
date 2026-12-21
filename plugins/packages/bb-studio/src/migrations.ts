@@ -1616,4 +1616,51 @@ export const MIGRATIONS: string[] = [
        PRIMARY KEY (review_id, row_id)
      );
    CREATE INDEX IF NOT EXISTS dataset_review_verdicts_review ON dataset_review_verdicts (review_id);`,
+  // Studio Projects (Context Hubs, src/projects/): orthogonal to Bots and BB git repos.
+  // Many-to-many links for threads, Studio items (replacing Tags), BB repos, and a worklog.
+  `CREATE TABLE IF NOT EXISTS studio_projects (
+       id TEXT PRIMARY KEY,
+       slug TEXT NOT NULL,
+       name TEXT NOT NULL,
+       icon TEXT,
+       color TEXT,
+       status_summary TEXT NOT NULL DEFAULT '',
+       brief TEXT NOT NULL DEFAULT '',
+       brief_page_id TEXT,
+       archived_at INTEGER,
+       created_at INTEGER NOT NULL,
+       updated_at INTEGER NOT NULL
+     );
+   CREATE UNIQUE INDEX IF NOT EXISTS studio_projects_slug ON studio_projects (slug COLLATE NOCASE);
+   CREATE TABLE IF NOT EXISTS studio_project_threads (
+       project_id TEXT NOT NULL,
+       thread_id TEXT NOT NULL,
+       attached_at INTEGER NOT NULL,
+       PRIMARY KEY (project_id, thread_id)
+     );
+   CREATE INDEX IF NOT EXISTS studio_project_threads_thread ON studio_project_threads (thread_id);
+   CREATE TABLE IF NOT EXISTS studio_project_items (
+       project_id TEXT NOT NULL,
+       item_key TEXT NOT NULL,
+       attached_at INTEGER NOT NULL,
+       PRIMARY KEY (project_id, item_key)
+     );
+   CREATE INDEX IF NOT EXISTS studio_project_items_item ON studio_project_items (item_key);
+   CREATE TABLE IF NOT EXISTS studio_project_repos (
+       project_id TEXT NOT NULL,
+       bb_project_id TEXT NOT NULL,
+       repo_name TEXT NOT NULL,
+       repo_path TEXT,
+       attached_at INTEGER NOT NULL,
+       PRIMARY KEY (project_id, bb_project_id)
+     );
+   CREATE TABLE IF NOT EXISTS studio_project_worklog (
+       id TEXT PRIMARY KEY,
+       project_id TEXT NOT NULL,
+       thread_id TEXT,
+       bot_id TEXT,
+       summary TEXT NOT NULL,
+       created_at INTEGER NOT NULL
+     );
+   CREATE INDEX IF NOT EXISTS studio_project_worklog_project ON studio_project_worklog (project_id, created_at DESC);`,
 ];

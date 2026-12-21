@@ -159,7 +159,10 @@ export function topicsForMethod(method: string): readonly string[] | null {
   switch (method) {
     case "bot_library":
     case "newtab_recents":
-      return ["items", "pages", "recordings", "threads"];
+    case "studio_projects_list":
+    case "studio_projects_get":
+    case "studio_projects_for_thread":
+      return ["items", "pages", "recordings", "threads", "bots"];
     case "tabs":
       return ["items", "pages", "recordings", "tabs"];
     case "themes_list":

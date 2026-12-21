@@ -10,7 +10,12 @@ const readActor = (raw: string): Actor => JSON.parse(raw) as Actor;
 const readRef = (pluginId: string, id: string): Ref => ({ pluginId, id });
 
 export class StudioServices {
+  private onThreadLinked: ((threadId: string, ref: Ref) => void) | null = null;
   constructor(private readonly db: Database.Database) {}
+
+  setOnThreadLinked(listener: ((threadId: string, ref: Ref) => void) | null): void {
+    this.onThreadLinked = listener;
+  }
 
   replaceLinks(ref: Ref, source: string, links: readonly ItemLink[]): void {
     if (links.some((link) => link.from.pluginId !== ref.pluginId || link.from.id !== ref.id || link.source !== source)) {
@@ -42,6 +47,7 @@ export class StudioServices {
     this.db.prepare(`INSERT INTO item_threads (thread_id, plugin_id, item_id, role, state, created_at, updated_at, metadata) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
       ON CONFLICT(thread_id, plugin_id, item_id) DO UPDATE SET state = excluded.state, updated_at = excluded.updated_at`)
       .run(thread.threadId, thread.ref.pluginId, thread.ref.id, thread.role, thread.state, thread.createdAt, thread.updatedAt, JSON.stringify(thread.metadata));
+    this.onThreadLinked?.(thread.threadId, thread.ref);
   }
 
   threads(ref: Ref): ItemThread[] {

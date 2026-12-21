@@ -184,9 +184,9 @@ private struct ShellTabs: View {
                 ConversationsTab(bot: bot, store: store, width: width)
             }
             .badge(conversationsBadge)
-            Tab("Library", systemImage: BotPage.library.symbol, value: ShellTab.library) {
-                ShellListDetail(path: $router.libraryPath, bot: bot, store: store, width: width, title: "Library", empty: "No item open") {
-                    LibraryPageView(botId: bot.id)
+            Tab("Projects", systemImage: "square.stack.3d.up", value: ShellTab.library) {
+                ShellListDetail(path: $router.libraryPath, bot: bot, store: store, width: width, title: "Projects", empty: "No project open") {
+                    ProjectsListView(bot: bot, store: store)
                 }
             }
             Tab(value: ShellTab.search, role: .search) {

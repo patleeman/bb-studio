@@ -184,6 +184,7 @@ const OlderPage = lazy(() => import("./src/ui/conversations/OlderPage"));
 const SkillsPage = lazy(() => import("./src/ui/skills/SkillsPage"));
 const DatasetReviewView = lazy(() => import("./src/dataset-review/ui/DatasetReviewView"));
 const CouncilView = lazy(() => import("./src/councils/ui/CouncilView"));
+const ProjectOverview = lazy(() => import("./src/ui/projects/ProjectOverview"));
 
 /** The Studio app: links in it open as Studio tabs (src/ui/studio-open.tsx). */
 function StudioRoot({ subPath }: { subPath: string }) {
@@ -202,6 +203,11 @@ function StudioRootView({ subPath }: { subPath: string }) {
   if (path === "councils" || path.startsWith("councils/")) {
     const rest = path === "councils" ? "new" : decodeSegment(path.slice("councils/".length));
     return <Suspense fallback={null}><CouncilView councilId={rest || "new"} /></Suspense>;
+  }
+  // Studio Projects (Context Hubs): `/plugins/studio/studio/projects/<projectId>`.
+  if (path.startsWith("projects/")) {
+    const projectId = decodeSegment(path.slice("projects/".length));
+    if (projectId) return <Suspense fallback={null}><ProjectOverview projectId={projectId} /></Suspense>;
   }
   // The Bot page: the selected Bot's Info, or the create flow; its chat and
   // threads open as BB threads, with the Bots list in BB's sidebar.

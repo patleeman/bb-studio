@@ -9,6 +9,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import { useBbContext } from "@get-bb/plugin-sdk/app";
 import { BotCacheChip, LowCacheHitChip } from "./BotCache";
+import { ThreadProjectsPill } from "../projects/ThreadProjectsPill";
 
 const mounted = new Map<string, number>();
 const subscribers = new Set<() => void>();
@@ -38,6 +39,7 @@ function Chip({ threadId }: { threadId: string }) {
   }, [threadId]);
   return (
     <>
+      <ThreadProjectsPill threadId={threadId} />
       <BotCacheChip threadId={threadId} />
       <LowCacheHitChip threadId={threadId} />
     </>
