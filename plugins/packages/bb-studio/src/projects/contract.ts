@@ -130,6 +130,11 @@ export const studioProjectsSchemas = {
     input: z.object({ projectId, archived: z.boolean() }),
     output: z.object({ ok: z.literal(true) }),
   },
+  /** Permanently deletes a Studio Project (keeps all underlying threads, docs, and repos). */
+  studio_projects_delete: {
+    input: z.object({ projectId }),
+    output: z.object({ ok: z.literal(true) }),
+  },
   /** Attaches a thread to a Studio Project (many-to-many). */
   studio_projects_attach_thread: {
     input: z.object({ projectId, threadId }),

@@ -474,33 +474,73 @@ export function UnassignedThreadsSection({
           {councils.map((council) => renderCouncilRow(council))}
           {unattachedBotThreads.map((item) => {
             const selected = item.threadId === activeThreadId;
+            const activeProjects = projectsLive.data?.projects ?? [];
             return (
-              <div key={item.threadId} className="group/thread relative flex items-center">
-                <button
-                  type="button"
-                  data-sidebar-nav-item=""
-                  data-thread-id={item.threadId}
-                  aria-current={selected ? "page" : undefined}
-                  onMouseEnter={() => scheduleHoverPrefetch(item.threadId)}
-                  onMouseLeave={cancelHoverPrefetch}
-                  onClick={(event) => onOpenThread(item.threadId, item.projectId, event)}
-                  className={`flex h-7 w-full min-w-0 items-center gap-1.5 rounded-md px-2 text-left text-[13px] text-foreground outline-none hover:bg-state-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-[current=page]:bg-state-active`}
-                >
-                  {item.needsYou ? (
-                    <span role="img" aria-label="Needs you" className="size-1.5 shrink-0 rounded-full bg-warning" />
-                  ) : item.running ? (
-                    <span role="img" aria-label="Running" className="size-2.5 shrink-0 animate-spin rounded-full border-[1.5px] border-success border-r-transparent" />
-                  ) : item.failed ? (
-                    <span role="img" aria-label="Failed" className="size-1.5 shrink-0 rounded-full bg-destructive" />
-                  ) : (
-                    <span className="size-1.5 shrink-0 rounded-full bg-muted-foreground/35" />
-                  )}
-                  <span className="min-w-0 flex-1 truncate">{item.title}</span>
-                  <span className="shrink-0 rounded bg-foreground/8 px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                    {item.botName.split(/\s+/u)[0]}
-                  </span>
-                </button>
-              </div>
+              <ContextMenu key={item.threadId}>
+                <ContextMenuTrigger asChild>
+                  <div className="group/thread relative flex items-center">
+                    <button
+                      type="button"
+                      data-sidebar-nav-item=""
+                      data-thread-id={item.threadId}
+                      aria-current={selected ? "page" : undefined}
+                      onMouseEnter={() => scheduleHoverPrefetch(item.threadId)}
+                      onMouseLeave={cancelHoverPrefetch}
+                      onClick={(event) => onOpenThread(item.threadId, item.projectId, event)}
+                      className="flex h-7 w-full min-w-0 items-center gap-1.5 rounded-md px-2 text-left text-[13px] text-foreground outline-none hover:bg-state-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-[current=page]:bg-state-active"
+                    >
+                      {item.needsYou ? (
+                        <span role="img" aria-label="Needs you" className="size-1.5 shrink-0 rounded-full bg-warning" />
+                      ) : item.running ? (
+                        <span role="img" aria-label="Running" className="size-2.5 shrink-0 animate-spin rounded-full border-[1.5px] border-success border-r-transparent" />
+                      ) : item.failed ? (
+                        <span role="img" aria-label="Failed" className="size-1.5 shrink-0 rounded-full bg-destructive" />
+                      ) : (
+                        <span className="size-1.5 shrink-0 rounded-full bg-muted-foreground/35" />
+                      )}
+                      <span className="min-w-0 flex-1 truncate">{item.title}</span>
+                      <span className="shrink-0 rounded bg-foreground/8 px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                        {item.botName.split(/\s+/u)[0]}
+                      </span>
+                    </button>
+                  </div>
+                </ContextMenuTrigger>
+                <ContextMenuContent>
+                  {activeProjects.length > 0 ? (
+                    <ContextMenuSub>
+                      <ContextMenuSubTrigger>
+                        Attach to Project
+                        <span aria-hidden className="ml-auto pl-3 text-muted-foreground">›</span>
+                      </ContextMenuSubTrigger>
+                      <ContextMenuSubContent>
+                        {activeProjects.map((project) => (
+                          <ContextMenuItem
+                            key={project.id}
+                            onSelect={() => {
+                              void call("studio_projects_attach_thread", { projectId: project.id, threadId: item.threadId })
+                                .then(() => {
+                                  projectsLive.refresh();
+                                  toast.success(`Attached to "${project.name}".`);
+                                })
+                                .catch((err) => toast.error(errorMessage(err)));
+                            }}
+                          >
+                            {project.icon ? `${project.icon} ` : ""}{project.name}
+                          </ContextMenuItem>
+                        ))}
+                      </ContextMenuSubContent>
+                    </ContextMenuSub>
+                  ) : null}
+                  <ContextMenuSeparator />
+                  <ContextMenuItem onSelect={() => archiveThread(item.threadId)}>Archive</ContextMenuItem>
+                  <ContextMenuItem
+                    onSelect={() => deleteThread(item.threadId)}
+                    className="text-destructive focus:bg-destructive/15 focus:text-destructive"
+                  >
+                    Delete
+                  </ContextMenuItem>
+                </ContextMenuContent>
+              </ContextMenu>
             );
           })}
           {tree.map((node) => renderNode(node, 0))}

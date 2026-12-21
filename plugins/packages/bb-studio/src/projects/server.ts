@@ -169,6 +169,10 @@ export function setupStudioProjects(deps: SetupStudioProjectsDeps) {
       store.setArchived(projectId, archived);
       return { ok: true as const };
     },
+    studio_projects_delete: ({ projectId }: { projectId: string }) => {
+      store.delete(projectId);
+      return { ok: true as const };
+    },
     studio_projects_attach_thread: ({ projectId, threadId }: { projectId: string; threadId: string }) => {
       store.attachThread(projectId, threadId);
       return { ok: true as const };

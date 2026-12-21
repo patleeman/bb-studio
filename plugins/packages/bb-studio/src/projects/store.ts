@@ -183,6 +183,13 @@ export class StudioProjectStore {
     this.changed();
   }
 
+  delete(projectId: string): void {
+    const cur = this.getRow(projectId);
+    if (!cur) throw new Error(`Project not found: ${projectId}`);
+    this.db.prepare("DELETE FROM studio_projects WHERE id = ?").run(cur.id);
+    this.changed();
+  }
+
   attachThread(projectId: string, threadId: string): void {
     const cur = this.getRow(projectId);
     if (!cur) throw new Error(`Project not found: ${projectId}`);
