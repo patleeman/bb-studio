@@ -477,6 +477,8 @@ function syncPaneVisuals(): void {
   }
   for (const p of panes) {
     if (p === state.pane) continue;
+    // Never dim Chat when Composer is active — you read the transcript while typing in its input area.
+    if (state.pane === "composer" && p === "chat") continue;
     const el = findPaneElement(p);
     if (!el || el === activeEl) continue;
     // Never dim an ancestor of the active pane (e.g. simple DOMs where composer sits inside [data-thread-window]).
