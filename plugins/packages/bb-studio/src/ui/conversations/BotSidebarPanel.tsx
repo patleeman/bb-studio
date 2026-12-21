@@ -51,7 +51,7 @@ import { BotPresence } from "../../presence/ui/BotPresence";
 import { useNeedsYouActions, useNeedsYouHidden } from "../../needs-you/ui/dismiss";
 import { resolveTheme } from "../../theme/appearance";
 import { peekLive, useCall, useLive } from "../live";
-import { conversationLines, doneLabel, foldLevel, hiddenThreadTarget, landingThread, nestLabel, nextRunText, olderPath, secondLine, shortAge, shortMachineName, subtree, switchTarget, workerLines, workerNests, type ConversationLine, type LiveThread, type WorkerLine, type WorkerNest, type WorkerNode } from "./model";
+import { conversationLines, doneLabel, foldLevel, landingThread, nestLabel, nextRunText, olderPath, secondLine, shortAge, shortMachineName, subtree, switchTarget, workerLines, type ConversationLine, type LiveThread, type WorkerLine, type WorkerNest, type WorkerNode } from "./model";
 export { shortMachineName };
 import { collapsedBots, currentBot, hasLanded, isLaunchPage, lastConversation, markLanded, newThreadAsked, openWorkerNests, rememberConversation, setBotCollapsed, setBotSwitcher, setCurrentBot, setConversationStarter, setFocusHandler, setThreadOpener, setWorkerNestOpen, useCurrentBot, watchNewThreadArrivals } from "./state";
 
@@ -69,14 +69,14 @@ import { resumeWord, SharedSpaceNav, spaceLine, spacePageAt, type SpacePage } fr
 import { useNewConversationKey } from "../new-conversation-key";
 import { requestNew } from "./new-page";
 import { useAppMode } from "./app-mode";
-import { publishSceneSignals, workerSlots } from "../../theme/signals";
+import { publishSceneSignals } from "../../theme/signals";
 import { ProviderMark } from "./ProviderMark";
 import type { ProviderCatalogEntry } from "../bot/ProviderStatusMark";
 import { shownAppearance, useAppearanceDraft, useThemeRegistry } from "../../theme/ui/state";
 import { NONE_ID, saveTheme, themeChoices, type ThemeChoice } from "../../theme/ui/quick";
 import { errorMessage } from "../../kit/format";
 import { toast } from "sonner";
-import { isThreadMoveDrag, readDraggedThreadId, THREAD_MOVE_DRAG_TYPE, UnassignedThreadsSection } from "./UnassignedThreadsSection";
+import { isThreadMoveDrag, readDraggedThreadId, THREAD_MOVE_DRAG_TYPE, UnassignedThreadsSection, type BotThreadListItem } from "./UnassignedThreadsSection";
 import { formatShortcutHint } from "../../shortcuts/catalog";
 import { focusComposerElement, openThreadPicker, setSidebarShortcutActions, useModifierHeld } from "../../shortcuts/state";
 import { getVimState } from "../../shortcuts/vim";
@@ -87,7 +87,6 @@ export const OWN_SCROLL_ATTRIBUTE = "data-studio-own-scroll";
 const GLASS_NAV = "studio-root relative flex h-full min-h-0 flex-1 flex-col px-1.5";
 const GLASS_ROWS = "-mx-1.5 flex min-h-0 flex-1 flex-col overflow-y-auto px-1.5 [scrollbar-width:none]";
 const ROWS_FADE = "linear-gradient(to bottom, #000 calc(100% - 24px), transparent)";
-const SECTION_HEAD = "flex h-8 items-end gap-2 px-2 pb-1 text-xs font-semibold text-muted-foreground";
 /** A row's second line and times: the ink at 55% (6a). */
 const INK_55 = "text-[color-mix(in_oklab,var(--foreground)_55%,transparent)]";
 
@@ -409,33 +408,50 @@ interface BotGroupSectionProps {
   onDeleteThread(threadId: string): void;
   onArchiveBot(botId: string, botName: string): void;
   onDeleteBot(botId: string, botName: string): void;
+  onThreadsReported?: (botId: string, items: BotThreadListItem[]) => void;
   botShortcutIndex?: number | null;
   modifierHeld?: boolean;
 }
 
 const BotGroupSection = memo(function BotGroupSection({
-  space, isActive, collapsed, onToggleCollapse, onOpenBot, onNewConversation, onOpenConversation, onOpenWorker, onPrefetchThread,
-  onHandled, onEdit, onSettings, onDefaultModel, onResume, onTheme, themes, themeId, botRow, welcomeProblem,
-  live, targets, activeThreadId, isLaunch, now, providers, cleared, openNests, nestChoices, onToggleNest,
-  folds, onFold, sceneEffectsWorkers, mainProjectsRef, listedByBotRef, stayOnRef, onLand,
+  space, isActive, collapsed, onOpenBot, onNewConversation, onOpenConversation,
+  onEdit, onSettings, onDefaultModel, onResume, onTheme, themes, themeId, botRow, welcomeProblem,
+  live, activeThreadId, isLaunch, cleared,
+  mainProjectsRef, listedByBotRef, stayOnRef, onLand,
   canReorder, isDragging, dropPosition, onBotDragStart, onBotDragOver, onBotDragLeave, onBotDrop, onBotDragEnd,
-  draggingThreadId, onThreadDragStart, onThreadDragEnd, onAssignBot, onReparent, assignableBots, onArchiveThread, onDeleteThread,
-  onArchiveBot, onDeleteBot,
+  draggingThreadId, onAssignBot,
+  onArchiveBot, onDeleteBot, onThreadsReported,
   botShortcutIndex = null, modifierHeld = false,
 }: BotGroupSectionProps) {
-  // Skip full 15s conversation/worker polling while this bot group is collapsed.
-  const view = useLive("bot_threads_view", { botId: space.id }, { enabled: !collapsed, pollMs: 15_000 });
+  const view = useLive("bot_threads_view", { botId: space.id }, { pollMs: 15_000 });
   const data = view.data && view.data.botId === space.id ? view.data : null;
   useEffect(() => {
     for (const row of [...(data?.conversations ?? []), ...(data?.workers ?? [])]) noteBotThread(row.threadId, true);
   }, [data]);
   const conversations = useMemo(() => conversationLines(data?.conversations ?? [], live, activeThreadId, cleared), [data, live, activeThreadId, cleared]);
+  useEffect(() => {
+    if (!onThreadsReported) return;
+    const nonMain: BotThreadListItem[] = conversations
+      .filter((row) => !row.isMain)
+      .map((row) => ({
+        threadId: row.threadId,
+        title: row.title,
+        botId: space.id,
+        botName: space.name,
+        projectId: row.projectId ?? null,
+        running: row.running,
+        needsYou: !!row.needsYou,
+        failed: !!row.failed,
+        updatedAt: row.updatedAt,
+        latest: row.latest ?? null,
+      }));
+    onThreadsReported(space.id, nonMain);
+  }, [onThreadsReported, space.id, space.name, conversations]);
   const workers = useMemo(() => {
     const lines = workerLines(data?.workers ?? [], live, activeThreadId);
     if (lines.length) noteKnownWorkers(lines.map((row) => row.threadId));
     return lines;
   }, [data, live, activeThreadId]);
-  const nested = useMemo(() => workerNests(conversations, workers), [conversations, workers]);
   const listed = useMemo(() => new Set([...conversations, ...workers].map((row) => row.threadId)), [conversations, workers]);
 
   const mainProjectId = useMemo(() => data?.conversations.find((row) => row.isMain)?.projectId ?? null, [data]);
@@ -480,25 +496,7 @@ const BotGroupSection = memo(function BotGroupSection({
     });
   }, [isActive, sceneSignalsKey]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const rowTargets = useMemo(() => {
-    const all = new Map(targets);
-    for (const row of conversations) if (!all.has(row.threadId)) { const target = hiddenThreadTarget(row, row.running ? "running" : "idle"); if (target) all.set(row.threadId, target); }
-    for (const row of workers) if (!all.has(row.threadId)) { const target = hiddenThreadTarget(row, row.status === "running" ? "running" : row.status === "failed" ? "failed" : "idle"); if (target) all.set(row.threadId, target); }
-    return all;
-  }, [targets, conversations, workers]);
-
-  const showMachine = useMemo(() => {
-    if (data?.multiHost) return true;
-    const seen = new Set<string>();
-    for (const row of conversations) if (row.hostName) seen.add(row.hostName);
-    for (const row of workers) if (row.hostName) seen.add(row.hostName);
-    return seen.size > 1;
-  }, [data?.multiHost, conversations, workers]);
-  const slots = useMemo(() => (isActive && sceneEffectsWorkers ? workerSlots(workers) : null), [isActive, sceneEffectsWorkers, workers]);
   const handleConversation = useCallback((row: ConversationLine, event?: ReactMouseEvent<HTMLButtonElement>) => onOpenConversation(space.id, row, event), [onOpenConversation, space.id]);
-  const handleWorker = useCallback((row: WorkerLine, event?: ReactMouseEvent<HTMLButtonElement>) => onOpenWorker(space.id, row, event), [onOpenWorker, space.id]);
-  const workerRow = useMemo(() => ({ now, onOpen: handleWorker, onPrefetch: onPrefetchThread, providers, showMachine, onThreadDragStart, onThreadDragEnd, targetOf: (id: string) => rowTargets.get(id) ?? null, slotOf: (id: string) => slots?.get(id) }), [now, handleWorker, onPrefetchThread, providers, showMachine, onThreadDragStart, onThreadDragEnd, rowTargets, slots]);
-  const nestOpen = (threadId: string, nest: WorkerNest<WorkerLine>) => nestChoices.get(threadId) ?? (openNests.has(threadId) || nest.nodes.some((node) => subtree(node).some((each) => each.selected)));
 
   const running = collapsed
     ? (space.activity?.turn ? 1 : 0) + (space.activity?.workers ?? 0)
@@ -510,8 +508,10 @@ const BotGroupSection = memo(function BotGroupSection({
   const isRunningStatus = !welcomeProblem && !botRow?.mainProblem && botRow?.state !== "paused" && botRow?.state !== "stopped" && !botRow?.inBb && running > 0;
   const [threadDropActive, setThreadDropActive] = useState(false);
 
+  const mainConv = useMemo(() => conversations.find((row) => row.isMain) ?? null, [conversations]);
+
   return (
-    <section aria-label={space.name} data-testid="bot-group" data-bot-id={space.id} data-active={isActive ? "" : undefined} data-amber={space.needsYou ? "" : undefined} className="mt-2 flex flex-col">
+    <section aria-label={space.name} data-testid="bot-group" data-bot-id={space.id} data-active={isActive ? "" : undefined} data-amber={space.needsYou ? "" : undefined} className="flex flex-col">
       <ContextMenu>
         <ContextMenuTrigger asChild>
           <div
@@ -557,9 +557,18 @@ const BotGroupSection = memo(function BotGroupSection({
                 className={`pointer-events-none absolute inset-x-1 z-10 h-0.5 rounded-full bg-primary ${dropPosition === "before" ? "top-0" : "bottom-0"}`}
               />
             ) : null}
-            <button type="button" data-testid="bot-group-open" data-bot-id={space.id} data-sidebar-nav-item="" onClick={() => onOpenBot(space.id)}
+            <button
+              type="button"
+              data-testid="bot-group-open"
+              data-bot-id={space.id}
+              data-sidebar-nav-item=""
+              onClick={(event) => {
+                if (mainConv) handleConversation(mainConv, event);
+                else onOpenBot(space.id);
+              }}
               {...dragSourceProps(refDragItem({ kind: "bot", id: space.id }, space.name))}
-              className="flex min-w-0 flex-1 items-center gap-2 rounded px-1 py-0.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring">
+              className="flex min-w-0 flex-1 items-center gap-2 rounded px-1 py-0.5 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
               <BotPresence bot={space} size={20} still={!isActive && !space.needsYou && !space.activity?.turn && !space.activity?.workers && !running} />
               <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
                 <span data-testid={isActive ? "bot-sidebar-name" : "bot-group-name"} data-bot-name="" className="min-w-0 truncate text-[12.5px] font-semibold text-foreground">{space.name}</span>
@@ -576,20 +585,25 @@ const BotGroupSection = memo(function BotGroupSection({
                 {formatShortcutHint(`⌃⌥${botShortcutIndex}`, `Ctrl+Alt+${botShortcutIndex}`)}
               </kbd>
             ) : null}
+            <Tooltip label={`Configure ${space.name} (bio, memory, activity)`} side="top">
+              <button
+                type="button"
+                aria-label={`Configure ${space.name}`}
+                onClick={(event) => { event.stopPropagation(); onOpenBot(space.id); }}
+                className="flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 outline-none hover:bg-state-hover hover:text-foreground group-hover/bot:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                <Icon name="SlidersHorizontal" className="size-3" />
+              </button>
+            </Tooltip>
             {singleThread ? null : (
-              <Tooltip label={`New conversation with ${space.name}`} side="top">
-                <button type="button" data-testid="bot-group-new" aria-label={`New conversation with ${space.name}`}
+              <Tooltip label={`New thread with ${space.name}`} side="top">
+                <button type="button" data-testid="bot-group-new" aria-label={`New thread with ${space.name}`}
                   onClick={(event) => { event.stopPropagation(); onNewConversation(space.id, mainProjectId); }}
                   className="flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground opacity-70 outline-none hover:bg-state-hover hover:text-foreground hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring">
                   <Icon name="Plus" className="size-3.5" />
                 </button>
               </Tooltip>
             )}
-            <button type="button" data-testid="bot-group-toggle" aria-expanded={!collapsed} aria-label={`${collapsed ? "Expand" : "Collapse"} ${space.name}`}
-              onClick={(event) => { event.stopPropagation(); onToggleCollapse(space.id); }}
-              className="flex size-6 shrink-0 items-center justify-center rounded text-muted-foreground opacity-70 outline-none hover:bg-state-hover hover:text-foreground hover:opacity-100 focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-ring">
-              <Icon name={collapsed ? "ChevronRight" : "ChevronDown"} className="size-3.5" />
-            </button>
           </div>
         </ContextMenuTrigger>
         <ContextMenuContent>
@@ -597,6 +611,7 @@ const BotGroupSection = memo(function BotGroupSection({
             <ContextMenuItem data-testid="bot-menu-resume" onSelect={() => onResume(space.id, space.name)}>{resume === "Resume" ? `Resume ${space.name}` : `Run ${space.name} here`}</ContextMenuItem>
             <ContextMenuSeparator />
           </> : null}
+          <ContextMenuItem onSelect={() => onOpenBot(space.id)}>{space.name} overview &amp; activity</ContextMenuItem>
           <ContextMenuItem onSelect={() => onEdit(space.id)}>Edit {space.name}…</ContextMenuItem>
           <ContextMenuItem onSelect={() => onSettings(space.id)}>Bot settings…</ContextMenuItem>
           <ContextMenuItem onSelect={() => onDefaultModel(space.id)}>Default model</ContextMenuItem>
@@ -619,41 +634,12 @@ const BotGroupSection = memo(function BotGroupSection({
           ) : null}
         </ContextMenuContent>
       </ContextMenu>
-      {(chooseModel || resume) && !collapsed ? (
+      {(chooseModel || resume) ? (
         <div className="flex items-center gap-2 px-2 pb-1 text-xs text-muted-foreground">
           {chooseModel ? <button type="button" data-testid="bot-sidebar-choose-model" onClick={() => onDefaultModel(space.id)} className="rounded-sm text-foreground underline-offset-2 hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">Choose a model</button> : null}
           {resume ? <button type="button" data-testid="bot-sidebar-resume" onClick={() => onResume(space.id, space.name)} className="rounded-sm text-foreground underline-offset-2 hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none">{resume}</button> : null}
         </div>
       ) : null}
-      {collapsed ? null : (
-        <div data-testid="conversations" className="flex flex-col">
-          {conversations.map((row) => {
-            const nest = nested.nests.get(row.threadId);
-            const open = !!nest && nestOpen(row.threadId, nest);
-            return (
-              <div key={row.threadId} data-testid="conversation-item">
-                <ConversationRowView row={row} now={now} onOpen={handleConversation} onPrefetch={onPrefetchThread} onHandled={onHandled} menuTarget={rowTargets.get(row.threadId) ?? null} providers={providers} showMachine={showMachine}
-                  draggingThreadId={draggingThreadId} onThreadDragStart={onThreadDragStart} onThreadDragEnd={onThreadDragEnd} onReparent={onReparent}
-                  currentBotId={space.id} assignableBots={assignableBots} onAssignBot={onAssignBot} onArchiveThread={onArchiveThread} onDeleteThread={onDeleteThread}
-                  nest={nest ?? null} nestOpen={open} onToggleNest={onToggleNest} />
-                {nest && open ? (
-                  <div role="group" aria-label={`${row.title}'s workers`} data-testid="worker-nest" data-conversation={row.threadId} className={NEST_INDENT}>
-                    <WorkerNestLevel nodes={nest.nodes} foldKey={row.threadId} now={now} row={workerRow} folds={folds} onFold={onFold} />
-                  </div>
-                ) : null}
-              </div>
-            );
-          })}
-          {data && !conversations.length ? <Note>No conversations yet</Note> : null}
-          {!data && view.error ? <Note>{view.error}</Note> : null}
-          {nested.other ? (
-            <div aria-label="Other workers" data-testid="other-workers" className="flex flex-col pb-1">
-              <div className={SECTION_HEAD}><h3>Other workers</h3></div>
-              <WorkerNestLevel nodes={nested.other.nodes} foldKey={`${space.id}:other`} now={now} row={workerRow} folds={folds} onFold={onFold} />
-            </div>
-          ) : null}
-        </div>
-      )}
     </section>
   );
 });
@@ -1259,6 +1245,22 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
     }
   }, [collapsed, toggleCollapse, requestArchiveThread]);
 
+  const [botThreadsByBot, setBotThreadsByBot] = useState<Record<string, BotThreadListItem[]>>({});
+  const handleThreadsReported = useCallback((botId: string, items: BotThreadListItem[]) => {
+    setBotThreadsByBot((prev) => {
+      const existing = prev[botId];
+      if (
+        existing &&
+        existing.length === items.length &&
+        existing.every((e, i) => e.threadId === items[i]?.threadId && e.updatedAt === items[i]?.updatedAt && e.running === items[i]?.running && e.needsYou === items[i]?.needsYou && e.title === items[i]?.title)
+      ) {
+        return prev;
+      }
+      return { ...prev, [botId]: items };
+    });
+  }, []);
+  const allBotThreads = useMemo(() => Object.values(botThreadsByBot).flat(), [botThreadsByBot]);
+
   if (spaces.data && !bots.length && welcome.data?.pending !== false) {
     return <nav aria-label="Bot" aria-busy="true" data-testid="bot-sidebar" className="studio-root" />;
   }
@@ -1287,6 +1289,9 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
                 onNavigate();
               }}
             />
+            <div className="mt-1 flex h-7 items-center justify-between px-2">
+              <span className="text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">Bots</span>
+            </div>
             {bots.map((space, index) => {
               const isActive = space.id === bot?.id;
               const groupActiveThreadId = activeThreadId && (isActive || listedByBotRef.current.get(space.id)?.has(activeThreadId))
@@ -1351,11 +1356,13 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
                 assignableBots={assignableBots}
                 onArchiveThread={handleArchiveThread}
                 onDeleteThread={handleDeleteThread}
+                onThreadsReported={handleThreadsReported}
               />
               );
             })}
             <UnassignedThreadsSection
               bots={bots}
+              botThreads={allBotThreads}
               activeThreadId={activeThreadId}
               live={live}
               now={now}
@@ -1406,10 +1413,6 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
       </Dialog>
     </nav>
   );
-}
-
-function Note({ children }: { children: ReactNode }) {
-  return <p className="px-2 py-1 text-xs text-muted-foreground">{children}</p>;
 }
 
 const NO_BOTS: never[] = [];

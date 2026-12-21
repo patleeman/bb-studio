@@ -54,8 +54,22 @@ export function buildUnassignedTree(rows: readonly UnassignedThreadRow[]): Threa
 const INK_55 = "text-[color-mix(in_oklab,var(--foreground)_55%,transparent)]";
 const HOVER_PREFETCH_DELAY_MS = 65;
 
+export interface BotThreadListItem {
+  threadId: string;
+  title: string;
+  botId: string;
+  botName: string;
+  projectId: string | null;
+  running: boolean;
+  needsYou: boolean;
+  failed: boolean;
+  updatedAt: number;
+  latest: string | null;
+}
+
 export interface UnassignedThreadsSectionProps {
   bots: readonly BotSpace[];
+  botThreads?: readonly BotThreadListItem[];
   activeThreadId: string | null;
   live?: ReadonlyMap<string, LiveThread>;
   now: number;
@@ -71,6 +85,7 @@ export interface UnassignedThreadsSectionProps {
 
 export function UnassignedThreadsSection({
   bots,
+  botThreads = [],
   activeThreadId,
   live: liveThreads,
   now,
@@ -101,7 +116,23 @@ export function UnassignedThreadsSection({
     }
     return ids;
   }, [projectsLive.data?.projects]);
-  const rows = live.data?.threads ?? [];
+  const attachedThreadIds = useMemo(() => {
+    const ids = new Set<string>();
+    for (const project of projectsLive.data?.projects ?? []) {
+      for (const t of project.threads ?? []) ids.add(t.threadId);
+    }
+    return ids;
+  }, [projectsLive.data?.projects]);
+  const rows = useMemo(
+    () => (live.data?.threads ?? []).filter((t) => !attachedThreadIds.has(t.threadId)),
+    [live.data?.threads, attachedThreadIds],
+  );
+  const unattachedBotThreads = useMemo(() => {
+    const seen = new Set(rows.map((r) => r.threadId));
+    return botThreads
+      .filter((t) => !attachedThreadIds.has(t.threadId) && !seen.has(t.threadId))
+      .sort((a, b) => b.updatedAt - a.updatedAt);
+  }, [botThreads, attachedThreadIds, rows]);
   const councils = useMemo(
     () => (councilsLive.data?.councils ?? []).filter((c) => !attachedGroupIds.has(c.id)),
     [councilsLive.data?.councils, attachedGroupIds],
@@ -438,9 +469,40 @@ export function UnassignedThreadsSection({
           </button>
         </Tooltip>
       </div>
-      {councils.length > 0 || tree.length > 0 ? (
+      {councils.length > 0 || unattachedBotThreads.length > 0 || tree.length > 0 ? (
         <div data-testid="unassigned-threads-list" className="flex flex-col">
           {councils.map((council) => renderCouncilRow(council))}
+          {unattachedBotThreads.map((item) => {
+            const selected = item.threadId === activeThreadId;
+            return (
+              <div key={item.threadId} className="group/thread relative flex items-center">
+                <button
+                  type="button"
+                  data-sidebar-nav-item=""
+                  data-thread-id={item.threadId}
+                  aria-current={selected ? "page" : undefined}
+                  onMouseEnter={() => scheduleHoverPrefetch(item.threadId)}
+                  onMouseLeave={cancelHoverPrefetch}
+                  onClick={(event) => onOpenThread(item.threadId, item.projectId, event)}
+                  className={`flex h-7 w-full min-w-0 items-center gap-1.5 rounded-md px-2 text-left text-[13px] text-foreground outline-none hover:bg-state-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-[current=page]:bg-state-active`}
+                >
+                  {item.needsYou ? (
+                    <span role="img" aria-label="Needs you" className="size-1.5 shrink-0 rounded-full bg-warning" />
+                  ) : item.running ? (
+                    <span role="img" aria-label="Running" className="size-2.5 shrink-0 animate-spin rounded-full border-[1.5px] border-success border-r-transparent" />
+                  ) : item.failed ? (
+                    <span role="img" aria-label="Failed" className="size-1.5 shrink-0 rounded-full bg-destructive" />
+                  ) : (
+                    <span className="size-1.5 shrink-0 rounded-full bg-muted-foreground/35" />
+                  )}
+                  <span className="min-w-0 flex-1 truncate">{item.title}</span>
+                  <span className="shrink-0 rounded bg-foreground/8 px-1.5 py-0.5 text-[10px] text-muted-foreground">
+                    {item.botName.split(/\s+/u)[0]}
+                  </span>
+                </button>
+              </div>
+            );
+          })}
           {tree.map((node) => renderNode(node, 0))}
         </div>
       ) : null}
