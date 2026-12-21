@@ -13,15 +13,33 @@ struct ProjectDetailView: View {
     @State private var showArchived = false
     @State private var showRefsSheet = false
 
+    // Command Center state
+    @State private var selectedBotId: String = ""
+    @State private var promptDraft = ""
+    @State private var startingThread = false
+    @State private var refreshingStatus = false
+    @State private var steerDrafts: [String: String] = [:]
+    @State private var steeringThreadId: String?
+
     // Unified Notes / Tasks state
     @State private var quickNote = ""
     @State private var quickIsTask = false
     @State private var editingNote: StudioProjectNoteView?
 
+    private var availableBots: [BotSpace] {
+        let list = store.spaces?.bots ?? [bot]
+        return list.isEmpty ? [bot] : list
+    }
+
+    private var activeBotId: String {
+        selectedBotId.isEmpty ? bot.id : selectedBotId
+    }
+
     var body: some View {
         Group {
             if let project = detail {
                 List {
+                    commandCenterSection(project)
                     threadsSection(project)
                     notesSection(project)
                     automationsSection(project)
@@ -36,13 +54,6 @@ struct ProjectDetailView: View {
                             Image(systemName: "doc.text")
                         }
                         .accessibilityLabel("Repos and Docs")
-
-                        Button {
-                            router.newConversation(botId: bot.id)
-                        } label: {
-                            Image(systemName: "plus")
-                        }
-                        .accessibilityLabel("New Thread")
                     }
                 }
                 .sheet(item: $editingNote) { note in
@@ -67,6 +78,85 @@ struct ProjectDetailView: View {
         }
         .task(id: projectId) {
             await load()
+        }
+    }
+
+    @ViewBuilder
+    private func commandCenterSection(_ project: StudioProjectDetail) -> some View {
+        Section {
+            if !project.statusSummary.isEmpty {
+                HStack(alignment: .top, spacing: 8) {
+                    Text(project.statusSummary)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                    Spacer(minLength: 4)
+                    Button {
+                        Task { await refreshStatus() }
+                    } label: {
+                        if refreshingStatus {
+                            ProgressView().controlSize(.mini)
+                        } else {
+                            Image(systemName: "arrow.clockwise")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(refreshingStatus)
+                    .accessibilityLabel("Refresh status")
+                }
+            }
+
+            // Compact Bot picker + inline thread launcher
+            VStack(alignment: .leading, spacing: 8) {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 6) {
+                        ForEach(availableBots) { b in
+                            let selected = activeBotId == b.id
+                            Button {
+                                selectedBotId = b.id
+                            } label: {
+                                HStack(spacing: 4) {
+                                    Text(b.avatar).font(.caption)
+                                    Text(b.name).font(.caption.weight(selected ? .semibold : .regular))
+                                }
+                                .padding(.horizontal, 9)
+                                .padding(.vertical, 5)
+                                .background(
+                                    selected ? Color.accentColor.opacity(0.22) : Color.secondary.opacity(0.12),
+                                    in: Capsule()
+                                )
+                                .foregroundStyle(selected ? .primary : .secondary)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                    }
+                }
+
+                HStack(spacing: 8) {
+                    TextField("Start a thread in \(project.name)…", text: $promptDraft, axis: .vertical)
+                        .lineLimit(1...4)
+                        .submitLabel(.send)
+                        .onSubmit { startProjectThread(project) }
+
+                    Button {
+                        startProjectThread(project)
+                    } label: {
+                        if startingThread {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Image(systemName: "arrow.up.circle.fill")
+                                .font(.title3)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(promptDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || startingThread)
+                    .accessibilityLabel("Start thread")
+                }
+            }
+            .padding(.vertical, 2)
+        } header: {
+            Text("Command Center")
         }
     }
 
@@ -100,36 +190,75 @@ struct ProjectDetailView: View {
 
     @ViewBuilder
     private func threadRow(_ thread: StudioProjectThreadView, projectId: String) -> some View {
-        Button {
-            router.openConversation(thread.threadId)
-        } label: {
-            HStack(spacing: 10) {
-                Circle()
-                    .fill(threadColor(thread))
-                    .frame(width: 7, height: 7)
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
-                        Text(thread.title)
-                            .font(.subheadline.weight(.semibold))
-                            .foregroundStyle(.primary)
-                            .lineLimit(1)
-                        if let botName = thread.botName {
-                            Text(botName)
-                                .font(.caption2)
-                                .foregroundStyle(.secondary)
+        let needsAction = !thread.isArchived && (thread.status == "needs-you" || thread.status == "running")
+
+        VStack(alignment: .leading, spacing: 8) {
+            Button {
+                router.openConversation(thread.threadId)
+            } label: {
+                HStack(spacing: 10) {
+                    Circle()
+                        .fill(threadColor(thread))
+                        .frame(width: 7, height: 7)
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
+                            Text(thread.title)
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                            if let botName = thread.botName {
+                                Text(botName)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
                         }
+                        Text(activityLine(thread))
+                            .font(.caption)
+                            .foregroundStyle(thread.status == "needs-you" ? .orange : (thread.status == "running" ? .green : .secondary))
+                            .lineLimit(2)
                     }
-                    Text(activityLine(thread))
-                        .font(.caption)
-                        .foregroundStyle(thread.status == "needs-you" ? .orange : (thread.status == "running" ? .green : .secondary))
-                        .lineLimit(2)
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.caption2)
+                        .foregroundStyle(.tertiary)
                 }
-                Spacer()
-                Image(systemName: "chevron.right")
-                    .font(.caption2)
-                    .foregroundStyle(.tertiary)
+                .padding(.vertical, 2)
             }
-            .padding(.vertical, 3)
+
+            if needsAction {
+                HStack(spacing: 8) {
+                    TextField(
+                        thread.status == "running" ? "Steer \(thread.title)…" : "Reply to \(thread.title)…",
+                        text: Binding(
+                            get: { steerDrafts[thread.threadId] ?? "" },
+                            set: { steerDrafts[thread.threadId] = $0 }
+                        )
+                    )
+                    .font(.caption)
+                    .submitLabel(.send)
+                    .onSubmit { sendInlineSteer(thread.threadId) }
+
+                    if !(steerDrafts[thread.threadId] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                        Button("Send") { sendInlineSteer(thread.threadId) }
+                            .font(.caption.weight(.semibold))
+                            .buttonStyle(.plain)
+                            .disabled(steeringThreadId == thread.threadId)
+                    } else if thread.status == "running" {
+                        Button("Stop") {
+                            Task {
+                                try? await app.client.studioProjectThreadStop(threadId: thread.threadId)
+                                await load()
+                            }
+                        }
+                        .font(.caption.weight(.medium))
+                        .foregroundStyle(.secondary)
+                        .buttonStyle(.plain)
+                    }
+                }
+                .padding(.horizontal, 10)
+                .padding(.vertical, 6)
+                .background(Color.secondary.opacity(0.1), in: RoundedRectangle(cornerRadius: 8))
+            }
         }
         .swipeActions(edge: .trailing) {
             Button {
@@ -328,6 +457,42 @@ struct ProjectDetailView: View {
                 }
             }
         }
+    }
+
+    private func startProjectThread(_ project: StudioProjectDetail) {
+        let prompt = promptDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !prompt.isEmpty, !startingThread else { return }
+        startingThread = true
+        let targetBot = activeBotId
+        let repoId = project.repos.first?.bbProjectId ?? "proj_personal"
+        Task {
+            defer { startingThread = false }
+            if let newThreadId = try? await app.client.startConversation(botId: targetBot, projectId: repoId, text: prompt) {
+                try? await app.client.studioProjectAttachThread(projectId: project.id, threadId: newThreadId)
+                promptDraft = ""
+                await load()
+                router.openConversation(newThreadId)
+            }
+        }
+    }
+
+    private func sendInlineSteer(_ threadId: String) {
+        let text = (steerDrafts[threadId] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, steeringThreadId == nil else { return }
+        steeringThreadId = threadId
+        steerDrafts[threadId] = ""
+        Task {
+            defer { steeringThreadId = nil }
+            try? await app.client.studioProjectReplyThread(threadId: threadId, text: text)
+            await load()
+        }
+    }
+
+    private func refreshStatus() async {
+        refreshingStatus = true
+        defer { refreshingStatus = false }
+        _ = try? await app.client.studioProjectRefreshStatus(projectId)
+        await load()
     }
 
     private func addQuickNote(_ projectId: String) {
