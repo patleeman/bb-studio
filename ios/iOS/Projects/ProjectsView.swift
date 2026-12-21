@@ -1,17 +1,6 @@
 import SwiftUI
 
 struct ProjectDetailView: View {
-    enum SectionTab: String, CaseIterable {
-        case threads = "Threads"
-        case notes = "Notes"
-        case automations = "Automations"
-    }
-
-    enum ThreadScope: String, CaseIterable {
-        case active = "Active"
-        case archived = "Archived"
-    }
-
     let projectId: String
     let bot: BotSpace
     @ObservedObject var store: BotSpacesStore
@@ -21,39 +10,21 @@ struct ProjectDetailView: View {
     @State private var detail: StudioProjectDetail?
     @State private var automations: [StudioProjectAutomationRow] = []
     @State private var loading = true
-    @State private var tab: SectionTab = .threads
-    @State private var threadScope: ThreadScope = .active
+    @State private var showArchived = false
     @State private var showRefsSheet = false
 
     // Unified Notes / Tasks state
     @State private var quickNote = ""
     @State private var quickIsTask = false
-    @State private var tasksOnly = false
     @State private var editingNote: StudioProjectNoteView?
 
     var body: some View {
         Group {
             if let project = detail {
                 List {
-                    Section {
-                        Picker("Section", selection: $tab) {
-                            ForEach(SectionTab.allCases, id: \.self) { t in
-                                Text(t.rawValue).tag(t)
-                            }
-                        }
-                        .pickerStyle(.segmented)
-                    }
-                    .listRowBackground(Color.clear)
-                    .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
-
-                    switch tab {
-                    case .threads:
-                        threadsSections(project)
-                    case .notes:
-                        notesSections(project)
-                    case .automations:
-                        automationsSections(project)
-                    }
+                    threadsSection(project)
+                    notesSection(project)
+                    automationsSection(project)
                 }
                 .scrollContentBackground(.hidden)
                 .navigationTitle(project.name)
@@ -100,113 +71,117 @@ struct ProjectDetailView: View {
     }
 
     @ViewBuilder
-    private func threadsSections(_ project: StudioProjectDetail) -> some View {
-        let filtered = project.threads.filter { threadScope == .archived ? $0.isArchived : !$0.isArchived }
+    private func threadsSection(_ project: StudioProjectDetail) -> some View {
+        let active = project.threads.filter { !$0.isArchived }
+        let archived = project.threads.filter(\.isArchived)
 
-        Section {
-            Picker("Threads", selection: $threadScope) {
-                ForEach(ThreadScope.allCases, id: \.self) { scope in
-                    Text(scope.rawValue).tag(scope)
-                }
-            }
-            .pickerStyle(.segmented)
-        }
-        .listRowBackground(Color.clear)
-        .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 2, trailing: 0))
-
-        Section {
-            if filtered.isEmpty {
-                Text(threadScope == .archived ? "No archived threads in this project." : "No active threads yet.")
+        Section("Threads") {
+            if active.isEmpty {
+                Text("No active threads yet.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             } else {
-                ForEach(filtered) { thread in
-                    Button {
-                        router.openConversation(thread.threadId)
-                    } label: {
-                        HStack(spacing: 10) {
-                            Circle()
-                                .fill(threadColor(thread))
-                                .frame(width: 7, height: 7)
-                            VStack(alignment: .leading, spacing: 3) {
-                                HStack(spacing: 6) {
-                                    Text(thread.title)
-                                        .font(.subheadline.weight(.semibold))
-                                        .foregroundStyle(.primary)
-                                        .lineLimit(1)
-                                    if let botName = thread.botName {
-                                        Text(botName)
-                                            .font(.caption2)
-                                            .foregroundStyle(.secondary)
-                                    }
-                                }
-                                Text(activityLine(thread))
-                                    .font(.caption)
-                                    .foregroundStyle(thread.status == "needs-you" ? .orange : (thread.status == "running" ? .green : .secondary))
-                                    .lineLimit(2)
-                            }
-                            Spacer()
-                            Image(systemName: "chevron.right")
-                                .font(.caption2)
-                                .foregroundStyle(.tertiary)
-                        }
-                        .padding(.vertical, 3)
-                    }
-                    .swipeActions(edge: .trailing) {
-                        Button {
-                            Task {
-                                try? await app.client.studioProjectThreadArchive(threadId: thread.threadId, archived: !thread.isArchived)
-                                await load()
-                            }
-                        } label: {
-                            Label(thread.isArchived ? "Restore" : "Archive", systemImage: thread.isArchived ? "tray.and.arrow.up" : "archivebox")
-                        }
-                        .tint(.indigo)
-                    }
-                    .contextMenu {
-                        Button {
-                            router.openConversation(thread.threadId)
-                        } label: {
-                            Label("Open Thread", systemImage: "arrow.up.right")
-                        }
-                        if thread.status == "running" {
-                            Button {
-                                Task {
-                                    try? await app.client.studioProjectThreadStop(threadId: thread.threadId)
-                                    await load()
-                                }
-                            } label: {
-                                Label("Stop", systemImage: "stop.circle")
-                            }
-                        }
-                        Button {
-                            Task {
-                                try? await app.client.studioProjectThreadArchive(threadId: thread.threadId, archived: !thread.isArchived)
-                                await load()
-                            }
-                        } label: {
-                            Label(thread.isArchived ? "Unarchive" : "Archive", systemImage: "archivebox")
-                        }
-                        Button(role: .destructive) {
-                            Task {
-                                try? await app.client.studioProjectDetachThread(projectId: project.id, threadId: thread.threadId)
-                                await load()
-                            }
-                        } label: {
-                            Label("Remove from Project", systemImage: "minus.circle")
-                        }
+                ForEach(active) { thread in
+                    threadRow(thread, projectId: project.id)
+                }
+            }
+
+            if !archived.isEmpty {
+                DisclosureGroup("Archived", isExpanded: $showArchived) {
+                    ForEach(archived) { thread in
+                        threadRow(thread, projectId: project.id)
                     }
                 }
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
             }
         }
     }
 
     @ViewBuilder
-    private func notesSections(_ project: StudioProjectDetail) -> some View {
-        let allNotes = project.notes ?? []
-        let shownNotes = tasksOnly ? allNotes.filter(\.isTask) : allNotes
+    private func threadRow(_ thread: StudioProjectThreadView, projectId: String) -> some View {
+        Button {
+            router.openConversation(thread.threadId)
+        } label: {
+            HStack(spacing: 10) {
+                Circle()
+                    .fill(threadColor(thread))
+                    .frame(width: 7, height: 7)
+                VStack(alignment: .leading, spacing: 3) {
+                    HStack(spacing: 6) {
+                        Text(thread.title)
+                            .font(.subheadline.weight(.semibold))
+                            .foregroundStyle(.primary)
+                            .lineLimit(1)
+                        if let botName = thread.botName {
+                            Text(botName)
+                                .font(.caption2)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    Text(activityLine(thread))
+                        .font(.caption)
+                        .foregroundStyle(thread.status == "needs-you" ? .orange : (thread.status == "running" ? .green : .secondary))
+                        .lineLimit(2)
+                }
+                Spacer()
+                Image(systemName: "chevron.right")
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+            }
+            .padding(.vertical, 3)
+        }
+        .swipeActions(edge: .trailing) {
+            Button {
+                Task {
+                    try? await app.client.studioProjectThreadArchive(threadId: thread.threadId, archived: !thread.isArchived)
+                    await load()
+                }
+            } label: {
+                Label(thread.isArchived ? "Restore" : "Archive", systemImage: thread.isArchived ? "tray.and.arrow.up" : "archivebox")
+            }
+            .tint(.indigo)
+        }
+        .contextMenu {
+            Button {
+                router.openConversation(thread.threadId)
+            } label: {
+                Label("Open Thread", systemImage: "arrow.up.right")
+            }
+            if thread.status == "running" {
+                Button {
+                    Task {
+                        try? await app.client.studioProjectThreadStop(threadId: thread.threadId)
+                        await load()
+                    }
+                } label: {
+                    Label("Stop", systemImage: "stop.circle")
+                }
+            }
+            Button {
+                Task {
+                    try? await app.client.studioProjectThreadArchive(threadId: thread.threadId, archived: !thread.isArchived)
+                    await load()
+                }
+            } label: {
+                Label(thread.isArchived ? "Unarchive" : "Archive", systemImage: "archivebox")
+            }
+            Button(role: .destructive) {
+                Task {
+                    try? await app.client.studioProjectDetachThread(projectId: projectId, threadId: thread.threadId)
+                    await load()
+                }
+            } label: {
+                Label("Remove from Project", systemImage: "minus.circle")
+            }
+        }
+    }
 
-        Section {
+    @ViewBuilder
+    private func notesSection(_ project: StudioProjectDetail) -> some View {
+        let allNotes = project.notes ?? []
+
+        Section("Notes") {
             HStack(spacing: 8) {
                 Button {
                     quickIsTask.toggle()
@@ -226,100 +201,89 @@ struct ProjectDetailView: View {
                 }
             }
 
-            Toggle("Tasks only", isOn: $tasksOnly)
-                .font(.caption)
-        }
-
-        Section {
-            if shownNotes.isEmpty {
-                Text(tasksOnly ? "No tasks yet." : "Jot down your own notes or tasks here.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            } else {
-                ForEach(shownNotes) { note in
-                    HStack(alignment: .top, spacing: 10) {
-                        if note.isTask {
-                            Button {
-                                Task {
-                                    _ = try? await app.client.studioProjectNoteUpdate(noteId: note.id, done: !note.done)
-                                    await load()
-                                }
-                            } label: {
-                                Image(systemName: note.done ? "checkmark.square.fill" : "square")
-                                    .foregroundStyle(note.done ? .secondary : .primary)
-                            }
-                            .buttonStyle(.plain)
-                            .padding(.top, 2)
-                        } else {
-                            Circle()
-                                .fill(Color.secondary.opacity(0.45))
-                                .frame(width: 6, height: 6)
-                                .padding(.top, 7)
-                        }
-
-                        VStack(alignment: .leading, spacing: 3) {
-                            HStack(spacing: 6) {
-                                Text(note.title)
-                                    .font(.subheadline.weight(.medium))
-                                    .strikethrough(note.done)
-                                    .foregroundStyle(note.done ? .secondary : .primary)
-                                if note.pinned {
-                                    Text("PINNED")
-                                        .font(.caption2.monospaced())
-                                        .foregroundStyle(.orange)
-                                }
-                            }
-                            if !note.body.isEmpty {
-                                Text(note.body)
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(2)
-                            }
-                        }
-                        Spacer()
-                    }
-                    .contentShape(Rectangle())
-                    .onTapGesture { editingNote = note }
-                    .swipeActions(edge: .trailing) {
-                        Button(role: .destructive) {
+            ForEach(allNotes) { note in
+                HStack(alignment: .top, spacing: 10) {
+                    if note.isTask {
+                        Button {
                             Task {
-                                try? await app.client.studioProjectNoteDelete(noteId: note.id)
+                                _ = try? await app.client.studioProjectNoteUpdate(noteId: note.id, done: !note.done)
                                 await load()
                             }
                         } label: {
-                            Label("Delete", systemImage: "trash")
+                            Image(systemName: note.done ? "checkmark.square.fill" : "square")
+                                .foregroundStyle(note.done ? .secondary : .primary)
+                        }
+                        .buttonStyle(.plain)
+                        .padding(.top, 2)
+                    } else {
+                        Circle()
+                            .fill(Color.secondary.opacity(0.45))
+                            .frame(width: 6, height: 6)
+                            .padding(.top, 7)
+                    }
+
+                    VStack(alignment: .leading, spacing: 3) {
+                        HStack(spacing: 6) {
+                            Text(note.title)
+                                .font(.subheadline.weight(.medium))
+                                .strikethrough(note.done)
+                                .foregroundStyle(note.done ? .secondary : .primary)
+                            if note.pinned {
+                                Text("PINNED")
+                                    .font(.caption2.monospaced())
+                                    .foregroundStyle(.orange)
+                            }
+                        }
+                        if !note.body.isEmpty {
+                            Text(note.body)
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(2)
                         }
                     }
-                    .contextMenu {
-                        Button {
-                            editingNote = note
-                        } label: {
-                            Label("Edit", systemImage: "pencil")
+                    Spacer()
+                }
+                .contentShape(Rectangle())
+                .onTapGesture { editingNote = note }
+                .swipeActions(edge: .trailing) {
+                    Button(role: .destructive) {
+                        Task {
+                            try? await app.client.studioProjectNoteDelete(noteId: note.id)
+                            await load()
                         }
-                        Button {
-                            Task {
-                                _ = try? await app.client.studioProjectNoteUpdate(noteId: note.id, isTask: !note.isTask)
-                                await load()
-                            }
-                        } label: {
-                            Label(note.isTask ? "Remove Task Status" : "Turn into Task", systemImage: "checklist")
+                    } label: {
+                        Label("Delete", systemImage: "trash")
+                    }
+                }
+                .contextMenu {
+                    Button {
+                        editingNote = note
+                    } label: {
+                        Label("Edit", systemImage: "pencil")
+                    }
+                    Button {
+                        Task {
+                            _ = try? await app.client.studioProjectNoteUpdate(noteId: note.id, isTask: !note.isTask)
+                            await load()
                         }
-                        Button {
-                            Task {
-                                _ = try? await app.client.studioProjectNoteUpdate(noteId: note.id, pinned: !note.pinned)
-                                await load()
-                            }
-                        } label: {
-                            Label(note.pinned ? "Unpin" : "Pin to Top", systemImage: "pin")
+                    } label: {
+                        Label(note.isTask ? "Remove Task Status" : "Turn into Task", systemImage: "checklist")
+                    }
+                    Button {
+                        Task {
+                            _ = try? await app.client.studioProjectNoteUpdate(noteId: note.id, pinned: !note.pinned)
+                            await load()
                         }
-                        Button(role: .destructive) {
-                            Task {
-                                try? await app.client.studioProjectNoteDelete(noteId: note.id)
-                                await load()
-                            }
-                        } label: {
-                            Label("Delete", systemImage: "trash")
+                    } label: {
+                        Label(note.pinned ? "Unpin" : "Pin to Top", systemImage: "pin")
+                    }
+                    Button(role: .destructive) {
+                        Task {
+                            try? await app.client.studioProjectNoteDelete(noteId: note.id)
+                            await load()
                         }
+                    } label: {
+                        Label("Delete", systemImage: "trash")
                     }
                 }
             }
@@ -327,22 +291,17 @@ struct ProjectDetailView: View {
     }
 
     @ViewBuilder
-    private func automationsSections(_ project: StudioProjectDetail) -> some View {
+    private func automationsSection(_ project: StudioProjectDetail) -> some View {
         let projectThreadIds = Set(project.threads.map(\.threadId))
         let threadsById = Dictionary(uniqueKeysWithValues: project.threads.map { ($0.threadId, $0) })
         let direct = automations.filter { row in
             guard let tid = row.threadId else { return false }
             return projectThreadIds.contains(tid)
         }
-        let shown = direct.isEmpty ? automations : direct
 
-        Section {
-            if shown.isEmpty {
-                Text("No upcoming automations scheduled.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            } else {
-                ForEach(shown) { auto in
+        if !direct.isEmpty {
+            Section("Upcoming Automations") {
+                ForEach(direct) { auto in
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 8) {
                             Circle()

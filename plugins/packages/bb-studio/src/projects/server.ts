@@ -86,6 +86,28 @@ export function setupStudioProjects(deps: SetupStudioProjectsDeps) {
     for (const t of archivedList) byId.set(t.id, { raw: t, archived: true });
     for (const t of activeList) byId.set(t.id, { raw: t, archived: Boolean(t.archivedAt || t.isArchived) });
 
+    // Resolve hidden/runner threads that threads.list omits (e.g. runner threads).
+    const missing = [...wanted].filter((id) => !byId.has(id));
+    if (missing.length > 0) {
+      const fetched = await Promise.all(
+        missing.slice(0, 20).map(async (id) => {
+          const t = (await bb.sdk.threads.get({ threadId: id }).catch(() => null)) as RawThread | null;
+          return t ? { id, raw: t } : null;
+        }),
+      );
+      for (const item of fetched) {
+        if (item) byId.set(item.id, { raw: item.raw, archived: Boolean(item.raw.archivedAt || item.raw.isArchived) });
+      }
+    }
+
+    const runnerNames = new Map<string, string>();
+    try {
+      const rows = db.prepare("SELECT thread_id, name FROM bot_runners WHERE thread_id IS NOT NULL").all() as Array<{ thread_id: string; name: string }>;
+      for (const r of rows) runnerNames.set(r.thread_id, r.name);
+    } catch {
+      // ignore if table absent in isolated tests
+    }
+
     for (const threadId of wanted) {
       const rec = botThreads.store.get(threadId);
       const entry = byId.get(threadId);
@@ -102,7 +124,7 @@ export function setupStudioProjects(deps: SetupStudioProjectsDeps) {
         status = "failed";
       }
       const updatedAt = raw?.updatedAt ?? rec?.updatedAt ?? Date.now();
-      const title = raw?.title?.trim() || rec?.title?.trim() || threadId;
+      const title = raw?.title?.trim() || rec?.title?.trim() || runnerNames.get(threadId) || threadId;
       out.set(threadId, {
         threadId,
         title,
