@@ -1,36 +1,20 @@
-// The Bot page (under the Studio panel, /plugins/studio/studio/bot[/<botId>]):
-// the selected Bot's Info (BotTabs.tsx), with BB's sidebar showing the Bots
-// list (BotSidebar.tsx). The bare /plugins/studio/studio/bot opens
-// the window's last Bot thread, or the Bot's chat, and shows the primary's
-// Info only when there's neither. A Bot's chat isn't embedded here: it opens as BB's own
-// thread page, from the Bots list or Info's Open chat. With no Bot yet, the
-// page is a welcome that asks what the Bot should help with; Create makes it
-// and opens its chat, where it sets itself up. "New Bot"
-// (/plugins/studio/studio/bot/new) does the same for another Bot.
-// The route picks the Bot (selection.ts).
+// Shared Bot settings / controls helpers used by BotControls, BotInfoRows, and ProfileChanges:
+// RPC action wrapper, check-in presets, status label, profile editor, skills list, and confirmation dialogs.
 import { errorMessage, relativeTime } from "../../kit/format";
-import { Badge, BAR_BUTTON, DANGER_BUTTON, GHOST_BUTTON, OUTLINE_BUTTON, openAppPath, PageColumn, PRIMARY_BUTTON, usePathname } from "../../kit/app/index";
-import { useBbNavigate, useSdk } from "@get-bb/plugin-sdk/app";
+import { Badge, BAR_BUTTON, DANGER_BUTTON, GHOST_BUTTON, OUTLINE_BUTTON, openAppPath, PRIMARY_BUTTON } from "../../kit/app/index";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, Icon, Input, Textarea } from "../../kit/ui/index";
-import { Fragment, useEffect, useRef, useState, type ComponentType, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import type { BotActivityView, BotLearningView, BotView, HeartbeatRun } from "../../contract";
 import { memoryPath } from "../../memory/shared";
 import { useCall, useLive, type Method, type RpcInput } from "../live";
 import { HeartbeatFields, useHeartbeatForm } from "../ProjectLeads";
-import { BOT_COLORS, BOT_SHAPES, botProvider, colorForName, DEFAULT_SHAPE, isBotShape } from "./BotAvatar";
+import { botProvider, colorForName, isBotShape } from "./BotAvatar";
 import { BotFace } from "../../presence/ui/BotFace";
-import { Welcome } from "./Onboarding";
-import { startingDefault, type DefaultModelChoice } from "./DefaultModel";
-import { useOpenThread } from "./workspace";
-import { botLanding, readLastBotThread, threadLocator } from "./threadListSwitch";
-import { BOT_PATH, botPath, forBot, forgetBot, rememberBot, useBotSelection } from "./selection";
+import { BOT_PATH, forBot, forgetBot } from "./selection";
 import { formatModelName } from "../../model-names";
-import { STARTER_BOT } from "../../starter-bot";
 
-export { BOT_PATH };
-/** The Bot page's path under the Studio panel. */
-export const BOT_SUBPATH = "bot";
 type Preset = "morning" | "evening" | "working" | "off";
+
 /** Check-in presets (bot_checkin_preset): one schedule and one line in the always-on skill's Check-in section each. */
 export const PRESETS: { id: Preset; label: string; hint: string }[] = [
   { id: "morning", label: "Morning brief", hint: "Weekdays 8:00" },
@@ -47,11 +31,10 @@ export function presetOf(run: HeartbeatRun | null): Preset | null {
   if (run.cadence === "custom" && run.cron === "0 9-17/2 * * 1-5") return "working";
   return null;
 }
-const threadPath = (id: string) => `/threads/${encodeURIComponent(id)}`;
 
 const STATE_LABEL = { active: "Active", paused: "Paused", stopped: "Stopped" } as const;
 
-/** Calls an RPC, refreshing the Bot after; errors show in the home. bot_* calls act on `botId` when given. */
+/** Calls an RPC, refreshing the Bot after; errors show inline. bot_* calls act on `botId` when given. */
 export function useAction(refresh: () => void, botId?: string) {
   const call = useCall();
   const [busy, setBusy] = useState<string | null>(null);
@@ -73,93 +56,12 @@ export function useAction(refresh: () => void, botId?: string) {
   return { run, busy, error };
 }
 
-/** The Bot page: the selected Bot's `Info` (BotTabs.tsx passes it, so the two don't import each other), or the create flow. */
-export function BotHome({ Info }: { Info: ComponentType<{ view: BotView; refresh(): void }> }) {
-  const { botId, creating } = useBotSelection();
-  const pathname = usePathname();
-  const view = useLive("bot_get", forBot(creating ? undefined : botId), { pollMs: 30_000 });
-  const landing = useBotLanding(isBareBotPath(pathname), view.data ?? undefined);
-  if (view.loading && !view.data) return <PageColumn><p className="text-sm text-muted-foreground">Loading…</p></PageColumn>;
-  if (view.error && !view.data) return <PageColumn><p role="alert" className="text-sm text-destructive">{view.error}</p></PageColumn>;
-  if (landing) return <PageColumn><p className="text-sm text-muted-foreground">Loading…</p></PageColumn>;
-  const bot = view.data?.bot;
-  if (!bot || creating) return <CreateBot key={creating ? "new" : "first"} first={!bot} defaultModel={startingDefault(bot)} onCreated={view.refresh} />;
-  return <Info key={bot.id} view={view.data!} refresh={view.refresh} />;
-}
-
-/** The bare Bot page, where the rail's Bot item goes (not a Bot's Info by id, nor New Bot). */
-export const isBareBotPath = (pathname: string) => pathname.replace(/\/+$/, "") === BOT_PATH;
-
-/**
- * The rail's Bot item opens the window's last Bot thread (threadListSwitch.ts):
- * on the bare Bot page it goes to that thread while it exists, else the Bot's
- * chat, keeping the Bots list. The page's history entry becomes the thread's
- * first, so Back doesn't return here and redirect again. True while it
- * decides; false once the page itself should show (no Bot, or no thread).
- */
-function useBotLanding(bare: boolean, view: BotView | undefined): boolean {
-  const sdk = useSdk();
-  const navigate = useBbNavigate();
-  const [settled, setSettled] = useState(false);
-  const chatId = view?.bot?.threadId ?? null;
-  const ready = bare && !!view;
-  useEffect(() => { if (!bare) setSettled(false); }, [bare]);
-  useEffect(() => {
-    if (!ready) return;
-    let cancelled = false;
-    void botLanding(readLastBotThread(), chatId, threadLocator(sdk)).then((target) => {
-      if (cancelled) return;
-      if (!target) { setSettled(true); return; }
-      window.history.replaceState(window.history.state, "", target.path);
-      navigate.toThread(target.threadId);
-    });
-    return () => { cancelled = true; };
-  }, [ready, chatId, sdk, navigate]);
-  return bare && !settled;
-}
-
 /** shape null: the emoji avatar. */
 export type Profile = { name: string; shape: Exclude<RpcInput<"bot_set">["shape"], undefined>; color: string | null; role: string; emoji: string };
 
-/** The first Bot's name until it picks its own (the same as onboarding's); a further Bot's. */
-export const FIRST_BOT_NAME = STARTER_BOT.name;
-export const NEXT_BOT_NAME = "New Bot";
-
-/**
- * No Bot yet, or New Bot: the welcome (Onboarding.tsx). Create makes the Bot
- * with a default name and drawn avatar, its first message the setup (it asks
- * a couple of questions, then names and draws itself), and opens its chat.
- */
-function CreateBot({ first, defaultModel, onCreated }: { first: boolean; defaultModel?: DefaultModelChoice | null; onCreated(): void }) {
-  const look = first
-    ? { shape: DEFAULT_SHAPE, color: BOT_COLORS[0] as string, emoji: "🤖" }
-    : { shape: (BOT_SHAPES[3] ?? DEFAULT_SHAPE), color: (BOT_COLORS[2] ?? BOT_COLORS[0]) as string, emoji: "🤖" };
-  const { run, busy, error } = useAction(onCreated);
-  const openThread = useOpenThread();
-  const make = async (goal: string, model?: DefaultModelChoice) => {
-    if (busy) return false;
-    const made = await run("bot_create", {
-      name: first ? FIRST_BOT_NAME : NEXT_BOT_NAME,
-      avatar: look.emoji,
-      shape: look.shape,
-      color: look.color,
-      setup: goal,
-      ...(model?.providerId ? { providerId: model.providerId, ...(model.model ? { model: model.model } : {}), reasoning: model.reasoningLevel } : {}),
-    }) as BotView | null;
-    // Its chat opens as BB's thread page; with no chat yet, the page moves to the new Bot's Info.
-    if (made?.bot) {
-      rememberBot(made.bot.id);
-      if (made.bot.threadId) openThread(made.bot.threadId);
-      else openAppPath(botPath(made.bot.id), { replace: true });
-    }
-    return !!made;
-  };
-  return <Welcome first={first} look={look} defaultModel={defaultModel} busy={!!busy} error={error} onCreate={make} />;
-}
-
 export type Sheet = "checkins" | "stop" | "archive" | "delete" | null;
 
-/** The Bot's controls, shared by the page, its pane and Controls: RPCs, dialogs (Check-ins, Stop), and opening its Memory. */
+/** The Bot's controls, shared by Controls and Info rows: RPCs, dialogs (Check-ins, Stop, Archive, Delete), and opening its Memory. */
 export function useBotControls(view: BotView, refresh: () => void, running: number) {
   const bot = view.bot!;
   const { run, busy, error } = useAction(refresh, bot.id);
@@ -175,7 +77,6 @@ export function useBotControls(view: BotView, refresh: () => void, running: numb
     };
     if (Object.keys(input).length) void run("bot_set", input);
   };
-  // Memory is its own page now (Core, Skills, History); the old core profile page isn't the source any more.
   const openMemory = async () => { openAppPath(memoryPath(bot.id)); };
   const archiveBot = async () => {
     const archived = await run("bot_archive", { botId: bot.id });
@@ -255,7 +156,6 @@ export function useBotControls(view: BotView, refresh: () => void, running: numb
 
 /** Threads it started that are running now. */
 export const runningCount = (activity: BotActivityView | null | undefined) => activity?.inProgress.filter((thread) => thread.relation === "started").length ?? 0;
-export const openThreadPage = (threadId: string) => openAppPath(threadPath(threadId));
 
 export function statusLabel(run: HeartbeatRun | null, state: keyof typeof STATE_LABEL, running = 0): string {
   if (state !== "active") return STATE_LABEL[state];
@@ -300,10 +200,9 @@ function CheckinsDialog({ run, busy, onClose, onPreset, onSave }: { run: Heartbe
 }
 
 /**
- * The head of Bot info: presence, name, status and description, with Edit and
- * `actions` (the ⋯ menu) on the name's row. Edit or the name opens the inline
- * editor (name and description; the presence is Edit space's). `children`
- * (Profile changes) sit under the description.
+ * The head of Bot settings: presence, name, status and description, with Edit and
+ * `actions` on the name's row. Edit or the name opens the inline editor.
+ * `children` (Profile changes) sit under the description.
  */
 export function BotProfileEditor({ bot, value, status, statusDot, busy, onSave, actions, children }: {
   bot: NonNullable<BotView["bot"]>;
@@ -521,7 +420,6 @@ function SkillHistory({ botId, onRevert }: { botId: string; onRevert(): void }) 
     </div>
   );
 }
-
 
 export function modelLabel(value: Pick<BotLearningView, "modelNames">, model: string): string {
   return value.modelNames?.[model] ?? formatModelName(model);

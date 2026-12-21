@@ -7,7 +7,7 @@ import { Icon } from "../../kit/ui/index";
 import { useState } from "react";
 import type { BotProfileChangeView } from "../../contract";
 import { useLive } from "../live";
-import { useAction } from "./BotHome";
+import { useAction } from "./bot-controls-shared";
 
 const FIELD_LABEL: Record<BotProfileChangeView["field"], string> = {
   name: "name", role: "description", avatar: "emoji", shape: "shape", color: "color", avatarImage: "avatar",

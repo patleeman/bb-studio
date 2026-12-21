@@ -11,7 +11,7 @@ import type { BotView } from "../../contract";
 import { useLive } from "../live";
 import { BotPresence } from "../../presence/ui/BotPresence";
 import { botProvider, ProviderLogo } from "./BotAvatar";
-import { useBotControls } from "./BotHome";
+import { useBotControls } from "./bot-controls-shared";
 import { botPath } from "./selection";
 import { resumeWord } from "./bot-state";
 

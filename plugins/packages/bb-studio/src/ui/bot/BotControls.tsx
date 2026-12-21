@@ -17,7 +17,7 @@ import { formatModelName } from "../../model-names";
 import { useLive } from "../live";
 import { BotFace } from "../../presence/ui/BotFace";
 import { botProvider } from "./BotAvatar";
-import { BotProfileEditor, PRESETS, presetOf, runningCount, SkillsList, statusLabel, useBotControls } from "./BotHome";
+import { BotProfileEditor, PRESETS, presetOf, runningCount, SkillsList, statusLabel, useBotControls } from "./bot-controls-shared";
 import { SwitchModelDialog } from "./BotModel";
 import { DefaultModelDialog } from "./DefaultModel";
 import { MainPicker } from "./MainPicker";

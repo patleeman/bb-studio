@@ -7,7 +7,6 @@ import { registerQuietTurnClassifier } from "../kit/quiet-turns";
 import { MIGRATIONS } from "../migrations";
 import { ensureColumns, ensureTables } from "../schema-columns";
 import { StudioServices } from "../services";
-import { claimFirstLoad, finishStudioImport } from "../studio-data/start";
 import { TriggerEngine } from "../triggers/engine";
 import { EngineScheduler } from "../triggers/scheduler";
 
@@ -17,22 +16,6 @@ import { EngineScheduler } from "../triggers/scheduler";
  * log, and StudioServices instance.
  */
 export async function bootstrapStorage(bb: BbPluginApi) {
-  // "Bring over BB Studio data" from bb is applied here, before Studio opens
-  // its database (src/studio-data/start.ts). A failure leaves the journal for
-  // the next start and this install's data as it was.
-  await finishStudioImport({
-    dataDir: bb.server.experimental_dataDir,
-    kv: bb.storage.kv,
-    migrate: (database, statements) => bb.storage.migrate(database, statements),
-    migrations: MIGRATIONS,
-    log: bb.log,
-    firstLoad: claimFirstLoad(),
-    threads: {
-      archive: (threadId) => bb.sdk.threads.archive({ threadId }),
-      unarchive: (threadId) => bb.sdk.threads.unarchive({ threadId }),
-    },
-  }).catch((error) => bb.log.warn(`BB Studio data from bb could not be applied; this install's data is unchanged: ${errorText(error)}`));
-
   registerQuietTurnClassifier(bb);
 
   const changes = new ChangeLog();

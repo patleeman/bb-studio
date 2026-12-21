@@ -5,7 +5,7 @@ import { registerCodeApp } from "./src/code/register";
 import { registerSettingsApp } from "./src/settings/ui/sections";
 import { lazy, Suspense, useEffect, useLayoutEffect, type ComponentType } from "react";
 import { StudioWorkspace, WorkspaceBridge } from "./src/ui/Workspace";
-import { forkOnly, hasGlobalWorkbench, registerCommandPalette, registerFirstRun, registerModelPickerGate, registerNewConversation, registerNewTabItems, registerSidebarSection } from "./src/kit/app/host-sdk";
+import { forkOnly, hasGlobalWorkbench, registerCommandPalette, registerFirstRun, registerModelPickerGate, registerNewConversation, registerNewTabItems } from "./src/kit/app/host-sdk";
 import { WelcomeLanding } from "./src/ui/bot/WelcomeMessage";
 import { ConnectModel } from "./src/ui/onboarding/ConnectModel";
 import { SignInGate } from "./src/ui/onboarding/SignInGate";
@@ -96,16 +96,15 @@ import { QuickOpen, toggleQuickOpen } from "./src/ui/QuickOpen";
 import { openCollection, showLibrary, StudioPanel } from "./src/ui/StudioPanel";
 import { HealthFooter, HealthWatch, SETUP_SUBPATH, setHealthFooter } from "./src/ui/health/HealthViews";
 import { SetupPage } from "./src/ui/setup/SetupPage";
-import { BOT_SUBPATH } from "./src/ui/bot/BotHome";
+import { BOT_SUBPATH } from "./src/ui/bot/paths";
 import { BotPanel } from "./src/ui/bot/BotTabs";
 import { BotCacheBanner } from "./src/ui/bot/BotCache";
 import { BotThreadDirective, openThreadBeside, ReplyInThreadAction, SIDE_THREAD_ACTION, SideThreadPanel, ThreadIndicators } from "./src/ui/bot/SideThreads";
 import { BOT_THREAD_DIRECTIVE } from "./src/bot/side-threads";
 import { registerForkFromHere } from "./src/ui/conversations/fork-from-here";
 import { canShowBot, openThreadVia, showBotNumber } from "./src/ui/conversations/state";
-import { BotsSidebarSection, BotThreadList, ThreadListSwitcher } from "./src/ui/bot/BotSidebar";
 import { StudioThreadList } from "./src/ui/StudioSidebar";
-import { BOT_LIST_ID, STUDIO_LIST_ID } from "./src/ui/bot/threadListSwitch";
+import { STUDIO_LIST_ID } from "./src/ui/bot/threadListSwitch";
 import { registerThreadAutomations } from "./src/ui/automations/register";
 import { AUTOMATIONS_PANEL, AutomationsPanel } from "./src/ui/automations/AutomationsPanel";
 import { useCodePageTitle, VSCODE_PANEL } from "./src/code/page-title";
@@ -317,7 +316,7 @@ export default definePluginApp((app) => {
   // user's choice of it are left alone. Elsewhere Studio replaces the list
   // (below) and switches the preference to show it.
   app.slots.experimental_appOverlay({ id: "new-menu", component: NewMenuBridge });
-  const sidebarSections = registerSidebarSection(app.slots, { id: "bots", title: "Bots", component: BotsSidebarSection });
+  const sidebarSections = typeof (app.slots as unknown as Record<string, unknown>).experimental_sidebarSection === "function";
   // The Bot sidebar (src/ui/conversations): a thread list the user picks
   // (Settings, or `bb thread-list`): one Bot's conversations and workers, and
   // its space dots. BB shows it on its home and thread pages.
@@ -460,9 +459,7 @@ export default definePluginApp((app) => {
   app.experimental_sidebarFooter.register({ kind: "action", id: REPORT_BUG_FOOTER_ID, label: "Report a bug", icon: "Bug", onActivate: () => { void openBugReport(); } });
   // The Studio list replaces BB's thread list on the Studio page, the Bots list (Bots, then every thread) everywhere else (src/ui/bot/threadListSwitch.ts).
   if (!sidebarSections) {
-  app.slots.experimental_threadList({ id: STUDIO_LIST_ID, title: "Studio (Studio)", component: StudioThreadList });
-  app.slots.experimental_threadList({ id: BOT_LIST_ID, title: "Bot (Studio)", component: BotThreadList });
-  app.slots.experimental_appOverlay({ id: "bot-list-switch", component: ThreadListSwitcher });
+    app.slots.experimental_threadList({ id: STUDIO_LIST_ID, title: "Studio (Studio)", component: StudioThreadList });
   }
   // The thread panel's Automations tab and the header's clock badge.
   registerThreadAutomations(app);

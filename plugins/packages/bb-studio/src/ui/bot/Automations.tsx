@@ -15,8 +15,8 @@ import type { BotAutomationView } from "../../contract";
 import { WEEKDAYS, type Schedule } from "../../schedule";
 import { useCall, useLive, type Method, type RpcInput } from "../live";
 import { ScheduleEditor, schedulePreview } from "./ScheduleEditor";
-import { AutomationsCalendar } from "./AutomationsCalendar";
-import { RUNS_LIMIT } from "./calendar";
+
+const RUNS_LIMIT = 50;
 
 type Kind = BotAutomationView["kind"];
 export const KIND: Record<Kind, { label: string; icon: string }> = {
@@ -24,7 +24,6 @@ export const KIND: Record<Kind, { label: string; icon: string }> = {
   reminder: { label: "Reminder", icon: "Clock" },
   watcher: { label: "Watcher", icon: "Eye" },
 };
-const STATE: Record<BotAutomationView["state"], string> = { active: "", paused: "Paused", done: "Done", ended: "Ended" };
 const at = (time: number) => new Date(time).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" });
 export const useAutomations = (botId: string) => useLive("bot_automations", { botId }, { pollMs: 20_000 });
 
@@ -86,90 +85,7 @@ export function NewAutomationMenu({ kinds, disabled, onPick }: { kinds: readonly
   );
 }
 
-export function AutomationsSection({ botId, botName, onOpen, disabled, external = false, page = false }: { botId: string; botName: string; onOpen(threadId: string): void; disabled: boolean; external?: boolean; page?: boolean }) {
-  const data = useAutomations(botId);
-  // What runs in bb (a BB Studio copy's imported rows) isn't this Bot's to schedule here: the week and list leave it out.
-  const list = (data.data?.automations ?? []).filter((each) => !each.inBb);
-  const editor = useAutomationEditor(botId, list, () => data.refresh());
-  const { busy, error, run } = editor;
-  const [open, setOpen] = useState<string | null>(null);
-  const [showDone, setShowDone] = useState(false);
-  const [view, setView] = useState<"week" | "list">("week");
-  const toolbar = (
-    <>
-      {list.length ? (
-        <div role="tablist" aria-label="Automations view" className="flex items-center rounded-md border border-border p-0.5">
-          {(["week", "list"] as const).map((each) => (
-            <button key={each} type="button" role="tab" aria-selected={view === each} onClick={() => setView(each)}
-              className="flex h-6 items-center gap-1 rounded px-2 text-xs text-muted-foreground hover:text-foreground aria-selected:bg-state-active aria-selected:text-foreground">
-              <Icon name={each === "week" ? "Calendar" : "ListView"} className="size-3.5" />{each === "week" ? "Week" : "List"}
-            </button>
-          ))}
-        </div>
-      ) : null}
-      <NewAutomationMenu kinds={newKinds(external)} disabled={disabled} onPick={editor.openNew} />
-    </>
-  );
-  return (
-    <section aria-label="Automations" data-testid="bot-automations" className={page ? "pt-8" : "px-4 pt-4"}>
-      {error ? <p role="alert" className="pb-1 text-xs text-destructive">{error}</p> : null}
-      {list.length && view === "week" ? (
-        <AutomationsCalendar wide={page} botId={botId} botName={botName} automations={list} onOpen={onOpen} busy={busy || disabled} toolbar={toolbar}
-          onPick={(id) => { setView("list"); setOpen(id); if (list.find((each) => each.id === id && (each.state === "done" || each.state === "ended"))) setShowDone(true); }}
-          onResume={(id) => void run("bot_automation_resume", { id }, false)}
-          onRunNow={(id) => void run("bot_automation_run_now", { id }, false)} />
-      ) : (
-        <div className="flex items-center gap-2">
-          <h3 className="flex-1 text-sm font-medium">{page ? "This week" : "Automations"}</h3>
-          {toolbar}
-        </div>
-      )}
-      {list.length && view === "list" ? (
-        <ul className="mt-1 flex flex-col divide-y divide-border border-y border-border">
-          {list.filter((a) => showDone || (a.state !== "done" && a.state !== "ended")).map((automation) => (
-            <AutomationRow key={automation.id} botId={botId} automation={automation} expanded={open === automation.id} busy={busy} disabled={disabled}
-              onToggle={() => setOpen(open === automation.id ? null : automation.id)} onOpen={onOpen} {...editor.actions(automation)} />
-          ))}
-        </ul>
-      ) : !list.length ? (
-        <p className="pt-1 text-xs text-muted-foreground">{data.loading ? "Loading…" : "No automations"}</p>
-      ) : null}
-      {view === "list" && list.some((a) => a.state === "done" || a.state === "ended") ? <button type="button" className={GHOST_BUTTON} onClick={() => setShowDone(!showDone)} aria-expanded={showDone}>Done</button> : null}
-      {editor.dialogs}
-    </section>
-  );
-}
-
 type DetailAction = "bot_automation_pause" | "bot_automation_resume" | "bot_automation_run_now" | "bot_maintenance_dry_run";
-
-function AutomationRow({ botId, automation, expanded, busy, disabled, onToggle, onOpen, onAction, onEdit, onDelete }: {
-  botId: string; automation: BotAutomationView; expanded: boolean; busy: boolean; disabled: boolean;
-  onToggle(): void; onOpen(threadId: string): void; onAction(method: DetailAction): void; onEdit(): void; onDelete(): void;
-}) {
-  const off = automation.state !== "active";
-  // The calendar reads the same runs (one shared request); the newest failure shows here too.
-  const runs = useLive("bot_automation_runs", { botId, id: automation.id, limit: RUNS_LIMIT }, { pollMs: 30_000 });
-  const failure = runs.data?.runs.find((run) => run.status === "failed") ?? null;
-  const latest = runs.data?.runs.find((run) => run.status !== "resumed" && run.outcome !== "Running") ?? null;
-  const when = off ? STATE[automation.state] : automation.nextRunAt ? at(automation.nextRunAt) : automation.scheduleText;
-  return (
-    <li data-automation={automation.id} data-kind={automation.kind} className="flex flex-col gap-1 py-2">
-      <button type="button" className="flex min-w-0 items-center gap-2 text-left" aria-expanded={expanded} onClick={onToggle}>
-        <Icon name={KIND[automation.kind].icon} className={`size-3.5 shrink-0 ${off ? "text-muted-foreground/60" : "text-muted-foreground"}`} aria-label={KIND[automation.kind].label} />
-        <span className={`min-w-0 flex-1 truncate text-sm font-medium ${off ? "text-muted-foreground" : ""}`}>{automation.name}</span>
-        <span className="shrink-0 text-xs text-muted-foreground" title={automation.nextRunAt ? `Next run ${new Date(automation.nextRunAt).toLocaleString()}` : undefined}>{when}</span>
-      </button>
-      <p className="truncate pl-5.5 text-xs text-muted-foreground" title={automation.lastOutcome ?? undefined}>{automation.scheduleText}{automation.kind === "watcher" && automation.target !== "main" ? ` · wakes ${automation.targetName}` : ""}{automation.lastOutcome && !/^(succeeded|skipped)$/.test(automation.lastOutcome) && !(failure && automation.lastOutcome === failure.outcome) ? <> · <span className="text-foreground/80">{automation.lastOutcome}</span></> : null}</p>
-      {failure ? (
-        <p data-testid="automation-last-failure" className={`flex min-w-0 items-center gap-1 pl-5.5 text-xs ${latest?.id === failure.id ? "text-destructive" : "text-muted-foreground"}`} title={failure.outcome}>
-          <Icon name="AlertCircle" className="size-3 shrink-0" aria-hidden />
-          <span className="truncate">{latest?.id === failure.id ? "Last run failed" : "Last failed"} {at(failure.at)}: {failure.outcome.replace(/^Failed:?\s*/i, "") || "Failed"}</span>
-        </p>
-      ) : null}
-      {expanded ? <div className="pl-5.5 pt-1"><AutomationDetail botId={botId} automation={automation} busy={busy} disabled={disabled} onOpen={onOpen} onAction={onAction} onEdit={onEdit} onDelete={onDelete} /></div> : null}
-    </li>
-  );
-}
 
 export interface AutomationActionProps {
   automation: BotAutomationView; busy: boolean; disabled: boolean;

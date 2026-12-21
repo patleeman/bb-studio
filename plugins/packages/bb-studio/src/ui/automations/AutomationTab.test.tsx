@@ -25,11 +25,9 @@ vi.mock("../../kit/ui/index", () => {
   };
 });
 vi.mock("../../kit/ui/icon", () => ({ Icon: () => null }));
-vi.mock("../bot/AutomationsCalendar", () => ({ AutomationsCalendar: (props: { automations: { id: string }[] }) => { state.calendar = props.automations; return null; } }));
 
 const { lastRunText, statusText } = await import("./automation-text");
 const { AutomationTab } = await import("./AutomationTab");
-const { AutomationsSection } = await import("../bot/Automations");
 
 const HOUR = 3_600_000;
 const row = (fields: Partial<AutomationTableRow> & Pick<AutomationTableRow, "id" | "kind" | "name">): AutomationTableRow => ({
@@ -120,11 +118,4 @@ it("words status and last run", () => {
   expect(statusText({ status: "paused", inBb: false })).toBe("Paused");
   expect(statusText({ status: "off", inBb: false })).toBe("Off");
   expect(lastRunText({ lastRunAt: null })).toBe("Never");
-});
-
-it("leaves what runs in bb out of the Bot page's week, and keeps what was made here", () => {
-  state.views = [{ ...view("aut_old", "watcher", "Morning card"), inBb: true }, { ...view("aut_new", "checkin", "Evening"), state: "active" }, view("aut_paused", "checkin", "Paused here")];
-  act(() => root.render(<AutomationsSection botId="bot_main" botName="Chief of Staff" onOpen={() => {}} disabled={false} page />));
-  expect(state.calendar?.map((each) => each.id)).toEqual(["aut_new", "aut_paused"]);
-  state.views = [];
 });

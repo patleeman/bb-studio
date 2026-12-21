@@ -35,8 +35,20 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { z } from "zod";
 import type { AutomationTable, AutomationTableKind, AutomationTableRow } from "./automation-table-contract";
-import { studioDataFromBb } from "./studio-data/journal";
 import { at12, cronValues, DAY_WORDS, describeCron, minuteOf, type Schedule } from "./schedule";
+
+function studioDataFromBb(dataDir: string): boolean {
+  const studioDir = join(dataDir, "plugins", "studio");
+  if (existsSync(join(studioDir, "from-bb.json"))) return true;
+  const journalPath = join(studioDir, "import-staged", "journal.json");
+  if (!existsSync(journalPath)) return false;
+  try {
+    const raw = JSON.parse(readFileSync(journalPath, "utf8")) as { state?: unknown };
+    return raw.state === "applied" || raw.state === "restore-requested";
+  } catch {
+    return false;
+  }
+}
 
 // ---- When, in a few words ---------------------------------------------------
 

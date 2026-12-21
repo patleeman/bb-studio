@@ -11,7 +11,6 @@ import { builtinOn, KindSettingsStore, resolveKinds, routeProviders, type KindRo
 import { STUDIO_PLUGIN_ID } from "../kit/contract";
 import { hostApproval } from "../kit/host-approval";
 import { indexItem } from "../kit/server/studio-index";
-import { MIGRATIONS } from "../migrations";
 import { registerPages } from "../pages/server";
 import { refreshProviderFamilies } from "../provider-family";
 import { discardAllModelSessions, setLocalAiSettingsGetter } from "../kit/model-ask";
@@ -21,8 +20,6 @@ import { registerSettings } from "../settings/register";
 import { STUDIO_SETTINGS } from "../settings/schema";
 import { createSkillsRegistryGate } from "../skills-registry";
 import { skillsRegistryContract } from "../skills-registry-contract";
-import { studioDataContract } from "../studio-data/contract";
-import { studioDataStatus } from "../studio-data/preview";
 import { registerTalk, type TalkSettingsHandle } from "../talk/server";
 import { registerLocalAiService } from "../local-ai/service";
 import { registerThreadExportHook } from "../thread-export-hook";
@@ -107,9 +104,6 @@ export async function setupBuiltins({
   registerLocalAiService(bb, () => settingValues);
   registerThreadExportHook(bb, () => ({ enabled: settingValues.exportDeletedThreads === true, folder: typeof settingValues.exportDeletedThreadsFolder === "string" ? settingValues.exportDeletedThreadsFolder : "" }));
   const skillsRegistry = createSkillsRegistryGate({ hooks: (bb as { experimental_hooks?: object }).experimental_hooks, kv: bb.storage.kv, approval: hostApproval(bb) });
-  bb.rpc.register(studioDataContract, {
-    "studioData.status": () => studioDataStatus(bb.server.experimental_dataDir, db, MIGRATIONS),
-  });
   bb.rpc.register(skillsRegistryContract, {
     "skillsRegistry.state": () => skillsRegistry.state(),
     "skillsRegistry.set": ({ enabled }) => skillsRegistry.set(enabled),

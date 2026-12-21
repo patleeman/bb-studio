@@ -246,7 +246,7 @@ const ALLOWED = new Set([
   "src/kit/app/nav.ts", "src/kit/app/workspace.ts", "src/kit/app/move.tsx", "src/kit/app/create-item.ts", "src/kit/app/item-header.tsx", "src/kit/app/studio-item.ts", "src/kit/app/thread-panel.tsx", "src/kit/app/index.ts", "src/kit/app/collection.tsx",
   "src/ui/create-menu.ts", "src/ui/Workspace.tsx", "src/ui/StudioPanel.tsx", "src/ui/StudioSidebar.tsx", "src/ui/ProjectLeads.tsx", "src/ui/QuickOpen.tsx", "src/launcher/ui/CommandPalette.tsx", "src/ui/ItemGestures.tsx",
   "src/ui/health/HealthViews.tsx", "src/ui/thread-header.tsx", "src/ui/thread-context.tsx", "src/ui/studio-tab/StudioTab.tsx",
-  "src/ui/bot/workspace.ts", "src/ui/bot/BotPage.tsx", "src/ui/bot/BotAttention.tsx", "src/ui/bot/BotHome.tsx", "src/ui/bot/BotTabs.tsx", "src/ui/bot/BotControls.tsx", "src/ui/bot/BotSidebar.tsx",
+  "src/ui/bot/workspace.ts", "src/ui/bot/BotAttention.tsx", "src/ui/bot/bot-controls-shared.tsx", "src/ui/bot/BotTabs.tsx", "src/ui/bot/BotControls.tsx",
   "src/ui/automations/ThreadAutomations.tsx", "src/ui/automations/AutomationsPanel.tsx", "src/settings/ui/sections.tsx", "src/settings/ui/PushSection.tsx",
   "src/design/ui/route.tsx", "src/artifacts/ui/route.tsx", "src/draw/ui/route.tsx",
   "src/tasks/ui/hooks.ts", "src/pages/ui/PagesPanel.tsx", "src/talk/ui/recordings-panel.tsx", "src/talk/ui/controller.ts",

@@ -2,7 +2,6 @@
 import React, { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { useThreadTabRequests } from "../../kit/app/thread-panel";
 import { runsOn } from "./BotControls";
 
 const state = vi.hoisted(() => ({
@@ -118,11 +117,9 @@ vi.mock("../../kit/ui/index", () => ({
   Tooltip: ({ label, children }: { label: React.ReactNode; children: React.ReactNode }) => React.createElement(React.Fragment, null, children, React.createElement("span", { hidden: true, "data-tooltip": true }, label)),
 }));
 
-const { BOT_PATH } = await import("./BotHome");
+const { BOT_PATH } = await import("./paths");
 const { BotInfoSection, BotPanel } = await import("./BotTabs");
-const { BotThreadList } = await import("./BotSidebar");
 const { forgetListMode } = await import("./threadListSwitch");
-const listProps = { activeThreadId: null, activeProjectId: null, isCompactViewport: false, onNavigate: () => {}, searchQuery: "" };
 
 let root: Root, container: HTMLDivElement;
 beforeEach(() => {
@@ -155,13 +152,12 @@ const show = async (node: React.ReactNode) => {
 const button = (label: string) => [...container.querySelectorAll("button")].find((each) => each.textContent === label)!;
 
 const click = (el: Element | null | undefined) => (el as HTMLElement).dispatchEvent(new MouseEvent("click", { bubbles: true }));
-const thread = (id: string, title: string) => ({ id, title, status: "idle", projectId: "p", updatedAt: Date.now(), relation: "started" as const, parentId: null as string | null });
 const empty = { attention: null, inProgress: [], waiting: [], scheduled: [], completed: [], latest: null };
 const CONTROLS = "/plugins/studio/studio/bot/bot_main/controls";
 const dot = { id: "bot_main", name: "Dot", avatar: "🟣", shape: "blob", color: "#5b8def", state: "active", threadId: "thr_bot", createdAt: 1, updatedAt: 1 };
+const sonnet = { model: { providerId: "claude", model: "claude-sonnet-5", modelName: "Sonnet 5" } };
 
 /** A thread view's tab-request receiver (kit/app/thread-panel.tsx), beside the sidebar. */
-function Chat({ threadId }: { threadId: string }) { useThreadTabRequests(threadId); return null; }
 
 test("with no Bot, the welcome's Create makes it with the setup and opens its chat", async () => {
   state.data = { bot_get: { bot: null, run: null } };
@@ -174,359 +170,11 @@ test("with no Bot, the welcome's Create makes it with the setup and opens its ch
   state.call.mockImplementation(async () => ({}));
 });
 
-test("the Bot's chat open marks it read, so the Bot's badge clears", async () => {
-  sdk.threads.markRead.mockClear();
-  state.data = { bot_get: { bot: dot, run: null }, bot_activity: { ...empty, attention: { reason: "1", count: 1, since: 5 } } };
-  await show(<BotThreadList {...listProps} activeThreadId="t_other" />);
-  expect(sdk.threads.markRead).not.toHaveBeenCalled();
-  await show(<BotThreadList {...listProps} activeThreadId="thr_bot" />);
-  expect(sdk.threads.markRead).toHaveBeenCalledWith({ threadId: "thr_bot" });
-  // Nothing waiting: nothing to mark.
-  sdk.threads.markRead.mockClear();
-  state.data = { ...state.data, bot_activity: empty };
-  await show(<BotThreadList {...listProps} activeThreadId="thr_bot" />);
-  expect(sdk.threads.markRead).not.toHaveBeenCalled();
-});
 
 test("the Bot page lives under the Studio panel", () => {
   expect(BOT_PATH).toBe("/plugins/studio/studio/bot");
 });
 
-test("the Bots list: the bot on top saying what waits on you, no Needs you, started threads nested under the one that started them; a row opens the thread as a BB thread", async () => {
-  state.data = {
-    bot_get: { bot: dot, run: null },
-    bot_activity: {
-      ...empty,
-      attention: { reason: "Asked you a question", count: 1, since: Date.now() },
-      inProgress: [{ ...thread("t3", "Fix flaky test"), status: "active", parentId: "t2" }, { ...thread("t1", "Approve deploy"), status: "active", waitingFor: "Waiting for approval" }],
-      completed: [thread("t2", "Research CI"), thread("t4", "Weekly digest")],
-      scheduled: [{ id: "a1", kind: "automation", name: "Inbox sweep", cron: "0 * * * *", enabled: true, nextRunAt: null }],
-    },
-    bot_automations: { automations: [{ id: "a1", kind: "checkin", name: "Inbox sweep", state: "active", schedule: { type: "interval" }, nextRunAt: null }] },
-    bot_chain: { threadIds: ["thr_old", "thr_bot"], threads: [{ id: "thr_old", title: "Relay" }, { id: "thr_bot", title: "Dot" }] },
-  };
-  await show(<BotThreadList {...listProps} />);
-  const nav = container.querySelector('nav[aria-label="Bots"]')!;
-  expect(nav.querySelector("[data-testid=bot-main]")?.textContent).toContain("Dot");
-  const face = nav.querySelector<HTMLElement>("[data-testid=bot-main] :is([data-testid=bot-presence], [data-testid=bot-face-empty])");
-  expect(face?.style.width).toBe("28px");
-  expect(nav.querySelector("[data-testid=bot-main] img")).toBeNull();
-  const groups = [...nav.querySelectorAll("section")].map((section) => section.getAttribute("aria-label"));
-  expect(groups).toEqual(["Running", "Recent", "Earlier conversations"]);
-  // The Bot's row is the one "needs you" signal: BB's needs-you glyph, and why.
-  const main = nav.querySelector("[data-testid=bot-main]")!;
-  const mark = main.querySelector("[data-testid=bot-status]")!;
-  expect(mark.getAttribute("data-state")).toBe("needs-you");
-  expect(mark.getAttribute("title")).toBe("Asked you a question");
-  expect(mark.querySelector("[data-glyph]")?.getAttribute("data-glyph")).toBe("waiting-for-input");
-  expect(main.querySelector("[data-testid=bot-attention-reason]")?.textContent).toBe("Asked you a question");
-  expect(main.getAttribute("title")).toBe("Dot: Asked you a question");
-  // Not read until its chat is the open thread; then Studio marks it read, so the badge clears.
-  expect(sdk.threads.markRead).not.toHaveBeenCalled();
-  // A thread held by an approval is under Running, by its state: the Bot's to handle.
-  const waiting = nav.querySelector('section[aria-label="Running"] [data-thread="t1"]')!;
-  expect(waiting.textContent).toContain("waiting");
-  expect(waiting.getAttribute("title")).toBe("Approve deploy · Waiting for approval");
-  // The running child pulls its parent into Running and nests under it.
-  const running = nav.querySelector('section[aria-label="Running"]')!;
-  expect(running.querySelector('li > button[data-thread="t2"] + ul button[data-thread="t3"]')).not.toBeNull();
-  expect(nav.querySelector('section[aria-label="Recent"]')?.textContent).toContain("Weekly digest");
-  // No Schedule: when jobs run is the Automations calendar's.
-  expect(nav.querySelector('section[aria-label="Schedule"]')).toBeNull();
-  expect(nav.textContent).not.toContain("Inbox sweep");
-  // Earlier conversations start closed.
-  expect(nav.textContent).not.toContain("Relay");
-  // Opened, each shows the title bot_chain read: chain threads are hidden, so BB's ThreadTitle has none.
-  act(() => click(nav.querySelector('section[aria-label="Earlier conversations"] > button')));
-  expect(nav.querySelector('section[aria-label="Earlier conversations"]')?.textContent).toContain("Relay");
-  expect(nav.textContent).not.toContain("title:thr_old");
-  act(() => click(nav.querySelector('section[aria-label="Earlier conversations"] > button')));
-  await act(async () => click(nav.querySelector('[data-thread="t4"]')));
-  expect(state.toThread).toHaveBeenCalledWith("t4");
-  // The bot's row opens its chat as a BB thread, like its other threads.
-  await act(async () => click(nav.querySelector("[data-testid=bot-main]")));
-  expect(state.toThread).toHaveBeenCalledWith("thr_bot");
-  // BB's active thread is marked.
-  await show(<BotThreadList {...listProps} activeThreadId="t4" />);
-  expect(container.querySelector('nav[aria-label="Bots"] [data-thread="t4"]')?.getAttribute("aria-current")).toBe("true");
-  const nav2 = container.querySelector('nav[aria-label="Bots"]')!;
-  // Closed groups are remembered.
-  act(() => click(nav2.querySelector('section[aria-label="Recent"] > button')));
-  expect(JSON.parse(localStorage.getItem("studio.bot.sidebar")!).closed).toContain("recent");
-  // The Bot page: Working now beside Needs you; no embedded chat or sidebar list.
-  await show(<BotPanel />);
-  expect(container.querySelector('nav[aria-label="Bots"]')).toBeNull();
-  expect(container.querySelector('section[aria-label="Needs you"]')).not.toBeNull();
-  expect(container.querySelector('section[aria-label="Working now"]')?.textContent).toContain("Approve deploy");
-  expect(container.querySelector('section[aria-label="Working now"]')?.textContent).toContain("Waiting for approval");
-});
-
-test("on the Studio panel the Bots list puts Studio's list back and shows a placeholder", async () => {
-  state.pathname = "/plugins/studio/studio";
-  state.data = { bot_get: { bot: dot, run: null } };
-  await show(<BotThreadList {...listProps} />);
-  expect(container.querySelector("nav")).toBeNull();
-  expect(state.setPref).toHaveBeenCalledWith({ key: "sidebar.threadListProvider", value: "studio/studio-items", expectedRevision: 1 });
-});
-
-test("the Bots list shows on every other page, with every thread below it as a two-line row naming its project", async () => {
-  state.pathname = "/plugins/pages/pages";
-  state.data = { bot_get: { bot: dot, run: null }, bot_activity: { ...empty }, bot_listed_threads: { threadIds: ["thr_bot_side"] } };
-  const row = (id: string, projectId: string, extra: Record<string, unknown> = {}) => ({
-    id, projectId, parentThreadId: null, isHidden: false, isArchived: false, isPinned: false, pinSortKey: null, isUnread: false,
-    hasPendingInteraction: false, indicator: "none", status: "idle", runtimeStatus: "idle", updatedAt: Date.now() - 3_600_000, latestAttentionAt: 0,
-    href: `/projects/${projectId}/threads/${id}`, ...extra,
-  });
-  state.sidebarThreads = { status: "ready", sections: [], archivedPage: null,
-    projects: [{ id: "proj_a", name: "Orbit" }, { id: "proj_b", name: "Garden" }],
-    threads: [
-      row("thr_old", "proj_a", { updatedAt: Date.now() - 86_400_000 * 2, createdAt: 300 }),
-      row("thr_new", "proj_b", { hasPendingInteraction: true, createdAt: 100 }),
-      row("thr_pin", "proj_a", { isPinned: true, pinSortKey: "a", updatedAt: 0 }),
-      row("thr_child", "proj_a", { parentThreadId: "thr_old" }),
-      row("thr_hidden", "proj_a", { isHidden: true }),
-      row("thr_bot_side", "proj_a"),
-    ] };
-  await show(<BotThreadList {...listProps} />);
-  expect(container.querySelector("nav[aria-label=Bots]")).not.toBeNull();
-  const section = container.querySelector('[data-testid="threads-section"]')!;
-  const rows = [...section.querySelectorAll("[data-sidebar-thread-id]")];
-  expect(rows.map((each) => each.getAttribute("data-sidebar-thread-id"))).toEqual(["thr_pin", "thr_new", "thr_old"]);
-  expect(rows.map((each) => each.querySelector("[data-thread-project]")?.textContent)).toEqual(["Orbit", "Garden", "Orbit"]);
-  expect(rows[1]!.textContent).toContain("Needs you");
-  expect(rows[2]!.textContent).toContain("2d");
-  act(() => click(rows[2]));
-  expect(state.toThread).toHaveBeenCalledWith("thr_old", undefined);
-  expect(section.querySelector('button[aria-label="New thread"]')).toBeNull();
-  // BB's thread menu wraps each row; its Rename edits the title in place.
-  act(() => click(section.querySelector('[data-rename="thr_old"]')));
-  const input = section.querySelector<HTMLInputElement>('input[aria-label="Thread title"]')!;
-  act(() => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(input, "Renamed");
-    input.dispatchEvent(new Event("input", { bubbles: true }));
-  });
-  act(() => { input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", bubbles: true })); });
-  expect(sdk.threads.update).toHaveBeenCalledWith({ threadId: "thr_old", title: "Renamed" });
-  // Archive on hover runs BB's own Archive for that row, without opening it.
-  state.toThread.mockClear();
-  act(() => click(section.querySelector('button[aria-label^="Archive"]')));
-  expect(state.archived).toEqual(["thr_pin"]);
-  expect(state.toThread).not.toHaveBeenCalled();
-  // Sort by creation, then group under project headings: the project leaves the rows.
-  const item = (label: string) => [...section.querySelectorAll('[role="menuitem"]')].find((each) => each.textContent?.startsWith(label))!;
-  act(() => click(item("Created")));
-  expect([...section.querySelectorAll("[data-sidebar-thread-id]")].map((each) => each.getAttribute("data-sidebar-thread-id"))).toEqual(["thr_pin", "thr_old", "thr_new"]);
-  act(() => click(item("Project")));
-  expect([...section.querySelectorAll('[role="group"]')].map((each) => each.getAttribute("aria-label"))).toEqual(["Orbit", "Garden"]);
-  expect(section.querySelector("[data-thread-project]")).toBeNull();
-  expect(JSON.parse(localStorage.getItem("studio.threads.view")!)).toEqual({ sort: "created", group: "project" });
-});
-
-test("after a Bots list open the Bots list stays on any thread", async () => {
-  state.data = { bot_get: { bot: dot, run: null }, bot_activity: { ...empty, completed: [thread("t4", "Spawned work")] } };
-  await show(<BotThreadList {...listProps} />);
-  act(() => click(container.querySelector('[data-thread="t4"]')));
-  expect(state.toThread).toHaveBeenCalledWith("t4");
-  state.pathname = "/threads/t4";
-  await show(<BotThreadList {...listProps} activeThreadId="t4" />);
-  expect(container.querySelector("nav")).not.toBeNull();
-  expect(container.querySelector('[data-thread="t4"]')?.getAttribute("aria-current")).toBe("true");
-  state.pathname = "/projects/proj_1/threads/thr_run";
-  await show(<BotThreadList {...listProps} activeThreadId="thr_run" />);
-  expect(container.querySelector("nav")).not.toBeNull();
-  expect(state.call).not.toHaveBeenCalledWith("bot_thread_owner", expect.anything());
-});
-
-test("the Bots list forgets the removed Threads tab's saved strips", async () => {
-  localStorage.setItem("studio.bot.bot_main.threads", '{"open":["t4"],"active":"t4"}');
-  state.data = { bot_get: { bot: dot, run: null }, bot_activity: { ...empty } };
-  await show(<BotThreadList {...listProps} />);
-  expect(localStorage.getItem("studio.bot.bot_main.threads")).toBeNull();
-});
-
-test("the Bot page: a status sentence, Open chat, Pause, Stop… and Controls with no ⋯ menu; Working now; the week with Paused below; rows open as BB threads", async () => {
-  state.data = {
-    bot_get: { bot: { ...dot, role: "You are my chief of staff." }, run: { enabled: true, cadence: "weekdays", time: "08:00" } },
-    bot_activity: { ...empty, inProgress: [{ ...thread("t1", "Approve deploy"), status: "active", waitingFor: "Waiting for approval" }] },
-    bot_automations: { automations: [
-      { id: "heartbeat", kind: "checkin", name: "Check-in", original: true, instruction: "Memory", schedule: { type: "times", days: [1, 2, 3, 4, 5], times: ["08:00"] }, scheduleText: "Weekdays 8:00", state: "active", nextRunAt: null, lastRunAt: null, lastOutcome: null, model: null, script: null, target: "main", targetName: "Dot", threadId: "thr_bot" },
-      { id: "aut_w", kind: "watcher", name: "Release watch", original: false, instruction: "", schedule: { type: "interval", every: 15, unit: "minutes", days: [0, 1, 2, 3, 4, 5, 6] }, scheduleText: "Every 15 min, every day", state: "paused", nextRunAt: null, lastRunAt: null, lastOutcome: null, model: null, script: { body: "echo hi", interpreter: "bash", timeoutMs: 60000, workingDirectory: null, envKeys: [] }, target: "main", targetName: "Dot", threadId: "thr_bot" },
-    ] },
-  };
-  await show(<BotPanel />);
-  expect(container.querySelector("[data-testid=bot-info-status]")?.textContent).toMatch(/^Working on 1 thing\./);
-  // The ⋯ menu is gone: its items live in Controls.
-  expect(container.querySelector('[data-testid="bot-controls"]')?.textContent).toBe("Bot settings");
-  expect(container.querySelector('[aria-label="Bot menu"]')).toBeNull();
-  expect(button("Skills…")).toBeUndefined();
-  expect(container.querySelector('input[aria-label="Bot name"]')).toBeNull();
-  // Settings moved to Controls: no profile editor, maintenance, cache or skills on the main page.
-  for (const id of ["bot-profile-section", "bot-maintenance", "bot-cache-section"]) expect(container.querySelector(`[data-testid=${id}]`)).toBeNull();
-  const { openAppPath } = await import("../../kit/app/index");
-  await act(async () => click(container.querySelector("[data-testid=bot-controls]")));
-  expect(openAppPath).toHaveBeenCalledWith(CONTROLS);
-  // The week, Paused under it (not beside), and List with the rows.
-  const calendar = container.querySelector("[data-testid=automations-calendar]")!;
-  expect(calendar).not.toBeNull();
-  expect(calendar.querySelector('[data-testid=calendar-paused] [data-paused="aut_w"]')).not.toBeNull();
-  expect(calendar.textContent).toContain("This week");
-  await act(async () => [...container.querySelectorAll("[role=tab]")].find((each) => each.textContent === "List")!.dispatchEvent(new MouseEvent("click", { bubbles: true })));
-  expect(container.querySelector("[data-automation=heartbeat]")?.textContent).toContain("Weekdays 8:00");
-  expect(container.querySelector("[data-automation=aut_w]")?.textContent).toContain("Paused");
-  await act(async () => click(container.querySelector('section[aria-label="Working now"] button')));
-  expect(state.toThread).toHaveBeenCalledWith("t1");
-  await act(async () => button("Pause").click());
-  expect(state.call).toHaveBeenCalledWith("bot_pause", { botId: "bot_main" });
-});
-
-test("quiet: one line instead of Working now and Needs you, and the last run", async () => {
-  state.data = { bot_get: { bot: dot, run: null }, bot_activity: empty };
-  await show(<BotPanel />);
-  expect(container.querySelector("[data-testid=bot-quiet]")?.textContent).toContain("Nothing running, and nothing needs you.");
-  expect(container.querySelector('section[aria-label="Working now"]')).toBeNull();
-  expect(container.querySelector("[data-testid=bot-info-status]")?.textContent).toBe("Idle.");
-});
-
-test("Needs you: a failed run with Open and Dismiss, a pending question, and maintenance's call; a later success clears the failure", async () => {
-  const { maintenanceDefaults } = await import("../../bot/maintenance");
-  const now = Date.now();
-  const security = { id: "security", kind: "checkin", name: "Security", original: false, instruction: "", schedule: { type: "times", days: [0, 1, 2, 3, 4, 5, 6], times: ["13:00"] }, scheduleText: "Every day at 1:00 PM", state: "active", nextRunAt: null, lastRunAt: null, lastOutcome: null, model: null, script: null, target: "main", targetName: "Security", threadId: "thr_sec" };
-  const failed = { runs: [{ id: "run_9", at: now - 3_600_000, status: "failed", manual: false, outcome: "Failed: couldn't sign in to Wyze", threadId: "thr_sec_run" }] };
-  sdk.threads.interactions.list = (async () => [{ id: "q1", status: "pending", createdAt: now - 12 * 60_000, payload: { kind: "user_question", questions: [{ prompt: "Which vault holds the deploy key?" }] } }]) as never;
-  state.data = {
-    bot_get: { bot: dot, run: null }, bot_activity: empty,
-    bot_automations: { automations: [security] },
-    bot_automation_runs: () => failed,
-    bot_page_state: { groupNames: {}, dismissed: [] },
-    bot_maintenance_get: { settings: maintenanceDefaults(), liveAt: null, runs: [{ at: now, dryRun: false, summary: "Archived 5", actions: [], needsCall: [{ threadId: "a", title: "A", reason: "r" }, { threadId: "b", title: "B", reason: "r" }, { threadId: "c", title: "C", reason: "r" }], suggestions: [] }] },
-  };
-  try {
-    await show(<BotPanel />);
-    const needs = container.querySelector('section[aria-label="Needs you"]')!;
-    const row = needs.querySelector('[data-need="failed:security:run_9"]')!;
-    expect(row.textContent).toContain("Security failed");
-    expect(row.textContent).toContain("Couldn't sign in to Wyze.");
-    expect(row.textContent).not.toContain("It couldn't");
-    // Open: the run itself, its thread at the message it sent.
-    const { openAppPath } = await import("../../kit/app/index");
-    state.call.mockImplementation((async (method: string) => method === "bot_run_link" ? { threadId: "thr_sec_run", seq: 41, path: null } : {}) as never);
-    await act(async () => click([...row.querySelectorAll("button")].find((each) => each.textContent === "Open")));
-    expect(state.call).toHaveBeenCalledWith("bot_run_link", { botId: "bot_main", automationId: "security", runId: "run_9" });
-    expect(openAppPath).toHaveBeenCalledWith("/threads/thr_sec_run#msg=41");
-    // A script's run: its automation's runs. No link at all: its thread.
-    state.call.mockImplementation((async (method: string) => method === "bot_run_link" ? { threadId: null, seq: null, path: "/plugins/automations/automations/proj_p/a1" } : {}) as never);
-    await act(async () => click([...row.querySelectorAll("button")].find((each) => each.textContent === "Open")));
-    expect(openAppPath).toHaveBeenCalledWith("/plugins/automations/automations/proj_p/a1");
-    state.call.mockImplementation(async () => ({}));
-    await act(async () => click([...row.querySelectorAll("button")].find((each) => each.textContent === "Open")));
-    expect(state.toThread).toHaveBeenCalledWith("thr_sec_run");
-    await act(async () => click(row.querySelector('[aria-label^="Dismiss"]')));
-    expect(state.call).toHaveBeenCalledWith("bot_run_dismiss", { botId: "bot_main", automationId: "security", runId: "run_9" });
-    expect(needs.querySelector('[data-need="question:q1"]')?.textContent).toContain("Which vault holds the deploy key?");
-    expect(needs.querySelector('[data-need="maintenance:calls"]')?.textContent).toContain("Archive 3 finished threads?");
-    await act(async () => click([...needs.querySelectorAll('[data-need="maintenance:calls"] button')].find((each) => each.textContent === "Review")));
-    expect(openAppPath).toHaveBeenCalledWith(`${CONTROLS}#maintenance`);
-    // Dismissed: gone. A later success clears it too.
-    state.data.bot_page_state = { groupNames: {}, dismissed: ["security:run_9"] };
-    await show(<BotPanel />);
-    expect(container.querySelector('[data-need="failed:security:run_9"]')).toBeNull();
-  } finally {
-    sdk.threads.interactions.list = async () => [];
-  }
-});
-
-test("Automations as a week: today first, dense jobs as a band, a failed past run outlined with its error and opening its thread, a live run, the paused list, and a due block opening its job", async () => {
-  vi.useFakeTimers({ toFake: ["Date"] });
-  vi.setSystemTime(new Date(2026, 10, 2, 12, 0));
-  const at = (hour: number, minute = 0) => new Date(2026, 10, 2, hour, minute).getTime();
-  const job = (id: string, kind: string, name: string, schedule: unknown, extra: Record<string, unknown> = {}) => ({ id, kind, name, original: false, instruction: "Do it", schedule, scheduleText: `${name} schedule`, state: "active", nextRunAt: null, lastRunAt: null, lastOutcome: null, model: null, script: null, target: "main", targetName: "Dot", threadId: null, ...extra });
-  const all = [0, 1, 2, 3, 4, 5, 6];
-  const runs: Record<string, { runs: unknown[] }> = {
-    probe: { runs: [{ id: "run_f", at: at(10, 0), status: "failed", manual: false, outcome: "Failed: exit 2: status page unreachable", threadId: null }] },
-    triage: { runs: [0, 2, 4, 6, 8, 10].map((hour) => ({ id: `run_t${hour}`, at: at(hour, 0), status: "succeeded", manual: false, outcome: "Ran", threadId: "thr_triage" })) },
-    backup: { runs: [{ id: "run_b", at: at(10, 5), status: "succeeded", manual: false, outcome: "Ran", threadId: "thr_bot" }] },
-    none: { runs: [] },
-  };
-  state.data = {
-    bot_get: { bot: dot, run: null }, bot_activity: empty,
-    bot_automations: { automations: [
-      job("triage", "checkin", "Inbox triage", { type: "interval", every: 2, unit: "hours", days: all, from: "00:00", to: "23:59" }, { threadId: "thr_triage" }),
-      job("lunch", "checkin", "Lunch check", { type: "times", days: all, times: ["13:00"] }, { threadId: "thr_bot" }),
-      job("probe", "watcher", "Status probe", { type: "times", days: all, times: ["10:00"] }, { threadId: "thr_bot" }),
-      job("remind", "reminder", "Call Dana", { type: "once", at: at(15, 30) }),
-      job("backup", "watcher", "Backup check", { type: "times", days: all, times: ["10:05"] }, { threadId: "thr_bot" }),
-      job("watch", "watcher", "Release watch", { type: "interval", every: 15, unit: "minutes", days: all }, { state: "paused" }),
-    ] },
-    bot_automation_runs: (input: { id: string }) => runs[input.id] ?? runs.none,
-  };
-  try {
-    await show(<BotPanel />);
-    const calendar = container.querySelector("[data-testid=automations-calendar]")!;
-    expect(calendar).not.toBeNull();
-    // On the Bot page the week shows whole: no scroller of its own.
-    expect(calendar.getAttribute("data-wide")).toBe("true");
-    expect(calendar.querySelector(".overflow-y-auto")).toBeNull();
-    const headers = [...calendar.querySelectorAll(".grid.border-b > span")].map((each) => each.textContent).filter(Boolean);
-    expect(headers).toHaveLength(7);
-    expect(headers[0]).toMatch(/^Today · /);
-    // Every 2 h is frequent: hidden, but listed; Show frequent draws it as a band with a tick per run.
-    expect(calendar.querySelector('[data-band="triage"]')).toBeNull();
-    expect(calendar.querySelector('[data-source="triage"]')).toBeNull();
-    expect(calendar.querySelector("[data-testid=calendar-frequent]")?.textContent).toContain("Frequent, hidden:");
-    expect(calendar.textContent).toContain("Inbox triage · every 2 hours");
-    await act(async () => click(calendar.querySelector("[data-testid=calendar-show-frequent]")));
-    expect(localStorage.getItem("studio.bot.showFrequent")).toBe("1");
-    const band = calendar.querySelector('[data-band="triage"]')!;
-    expect(band.querySelectorAll("[data-tick]").length).toBeGreaterThan(8);
-    expect(calendar.querySelector("[data-testid=calendar-frequent]")?.textContent).toContain("Frequent:");
-    // Status probe (10:00) and Backup check (10:05) start within 15 minutes: one group, red with the failure,
-    // listing each run's result and the failure with Open thread and Run again.
-    const group = calendar.querySelector('[data-group][data-status="failed"]')!;
-    expect(group.getAttribute("aria-label")).toMatch(/^10 AM checks, 2 runs, .*one failed$/);
-    expect(group.closest("[data-day]")!.querySelector('[data-source="probe"]')).toBeNull();
-    const list = group.closest("[data-day]")!.querySelector('[data-popover="calendar-group"]')!;
-    expect(list.textContent).toContain("Status probe exit 2: status page unreachable.");
-    expect(list.textContent).toContain("Backup check");
-    await act(async () => click([...list.querySelectorAll("button")].find((each) => each.textContent === "Open Status probe's thread")));
-    expect(state.toThread).toHaveBeenCalledWith("thr_bot");
-    await act(async () => click([...list.querySelectorAll("button")].find((each) => each.textContent === "Run again")));
-    expect(state.call).toHaveBeenCalledWith("bot_automation_run_now", { id: "probe", botId: "bot_main" });
-    // The one-off reminder and the paused watcher: one block; none, but listed under Paused.
-    expect(calendar.querySelectorAll('[data-source="remind"]')).toHaveLength(1);
-    expect(calendar.querySelector('[data-source="watch"]')).toBeNull();
-    const paused = calendar.querySelector('section[aria-label="Paused"]')!;
-    expect(paused.textContent).toContain("Release watch");
-    await act(async () => button("Resume").click());
-    expect(state.call).toHaveBeenCalledWith("bot_automation_resume", { id: "watch", botId: "bot_main" });
-    expect(calendar.querySelector("[data-testid=calendar-now]")).not.toBeNull();
-    // A due block has no thread yet: it opens its job in the list.
-    const due = calendar.querySelector('[data-source="lunch"][data-status="scheduled"]')!;
-    expect(due.nextElementSibling?.textContent).toContain("Due");
-    expect(due.nextElementSibling?.textContent).not.toMatch(/\d+ \d+ \* \*/);
-    await act(async () => click(due));
-    expect(container.querySelector("[data-testid=automations-calendar]")).toBeNull();
-    expect(container.querySelector('[data-automation="lunch"] > button')?.getAttribute("aria-expanded")).toBe("true");
-    // The list row shows the last failure too.
-    expect(container.querySelector('[data-automation="probe"] [data-testid=automation-last-failure]')?.textContent).toContain("Last run failed");
-    expect(container.querySelector('[data-automation="probe"] [data-testid=automation-last-failure]')?.textContent).toContain("exit 2: status page unreachable");
-    expect(container.querySelector('[data-automation="lunch"] [data-testid=automation-last-failure]')).toBeNull();
-  } finally {
-    vi.useRealTimers();
-  }
-});
-
-test("the Bot page shows its status and confirms Stop", async () => {
-  state.data = {
-    bot_get: { bot: { ...dot, name: "Chief of Staff" }, run: { enabled: true, cadence: "daily", time: "09:00" } },
-    bot_activity: { ...empty, inProgress: [thread("t2", "Research flights")] },
-  };
-  await show(<BotPanel />);
-  expect(container.querySelector("[data-testid=bot-info-status]")?.textContent).toBe("Working on 1 thing.");
-  act(() => button("Stop…").click());
-  expect(container.textContent).toContain("Its check-ins and automations turn off and the threads it started stop.");
-  await act(async () => click([...container.querySelectorAll("[role=dialog] button")].find((each) => each.textContent === "Stop")));
-  expect(state.call).toHaveBeenCalledWith("bot_stop", { botId: "bot_main" });
-});
 
 test("Controls: profile and history collapsed until asked, Memory, Skills, and profile edits saved inline", async () => {
   vi.stubGlobal("confirm", () => true);
@@ -606,15 +254,7 @@ test("Bot profile opens from its name, and Cancel and Escape close it with focus
   expect(document.activeElement).toBe(button("Edit"));
 });
 
-test("the Bot page embeds no chat; Open chat opens its main thread as a BB thread", async () => {
-  state.data = { bot_get: { bot: dot, run: null }, bot_activity: empty, bot_chain: { threadIds: ["thr_old", "thr_bot"] } };
-  await show(<BotPanel />);
-  expect(container.querySelector('section[aria-label="Chat"]')).toBeNull();
-  await act(async () => click(container.querySelector("[data-testid=bot-open-chat]")));
-  expect(state.toThread).toHaveBeenCalledWith("thr_bot");
-});
 
-const sonnet = { model: { providerId: "claude", model: "claude-sonnet-5", reasoningLevel: "medium", modelName: "Sonnet 5" } };
 test("the Bot's block at the top of BB's Info tab is BB's own rows: Bot with its controls, Status, Model, Needs you; nothing on a thread no Bot owns", async () => {
   // The Bot's Main and its default run on Opus; this conversation runs on Sonnet: Model is the conversation's.
   const opus = { providerId: "claude", model: "claude-opus-5-5", reasoningLevel: "high", modelName: "Opus 5.5" };
@@ -674,15 +314,6 @@ test("Bot settings has the Bot's state first: Resume for a stopped Bot, Pause an
   expect([...controls().querySelectorAll("button")].map((each) => each.textContent)).toEqual(["Run here"]);
 });
 
-test("the Bot page has Resume for a stopped Bot, and Run here for one in bb", async () => {
-  state.pathname = "/plugins/studio/studio/bot/bot_main";
-  state.data = { bot_get: { bot: { ...dot, state: "stopped" }, run: null }, bot_activity: empty };
-  await show(<BotPanel />);
-  expect(container.querySelector('[data-testid="bot-resume"]')?.textContent).toBe("Resume");
-  state.data = { bot_get: { bot: { ...dot, state: "stopped", inBb: true }, run: null }, bot_activity: empty };
-  await show(<BotPanel />);
-  expect(container.querySelector('[data-testid="bot-resume"]')?.textContent).toBe("Run here");
-});
 
 test("the Info tab leaves out Needs you when nothing waits on the user", async () => {
   state.data = { bot_thread_owner: { botId: "bot_main" }, bot_get: { bot: dot, run: null }, bot_attention: { attention: null } };
@@ -779,39 +410,6 @@ test("Check-ins offers presets, marks the current one, and applies one in a clic
 
 const scout = { ...dot, id: "bot_scout", name: "Scout", avatar: "🛰️", threadId: "thr_scout", primary: false };
 
-test("several Bots: the selected one (from the route) is expanded and scoped; a row opens its chat, its ⓘ its Info", async () => {
-  const { openAppPath } = await import("../../kit/app/index");
-  state.pathname = "/plugins/studio/studio/bot/bot_scout";
-  state.data = { bot_list: { bots: [{ ...dot, primary: true }, scout] }, bot_get: { bot: scout, run: null }, bot_activity: empty, bot_attention: { attention: { reason: "2", count: 2, since: 1 } } };
-  await show(<BotThreadList {...listProps} />);
-  const nav = container.querySelector('nav[aria-label="Bots"]')!;
-  expect(nav.querySelector("[data-testid=bot-main]")?.textContent).toContain("Scout");
-  // Another Bot's row still says when its chat has something for you (bot_attention).
-  expect(state.inputs).toContainEqual(["bot_attention", { botId: "bot_main" }]);
-  const dotRow = nav.querySelector('[data-testid=bot-row][data-bot="bot_main"]')!;
-  expect(dotRow.querySelector("[data-testid=bot-status]")?.getAttribute("data-state")).toBe("needs-you");
-  expect(dotRow.querySelector("[data-testid=bot-status]")?.getAttribute("title")).toBe("2");
-  expect(dotRow.getAttribute("title")).toBe("Dot: 2");
-  expect(state.inputs).toContainEqual(["bot_get", { botId: "bot_scout" }]);
-  expect(state.inputs).toContainEqual(["bot_activity", { botId: "bot_scout" }]);
-  const other = nav.querySelector('[data-testid=bot-row][data-bot="bot_main"]')!;
-  expect(other.textContent).toContain("Dot");
-  act(() => click(other));
-  expect(state.toThread).toHaveBeenCalledWith("thr_bot");
-  act(() => click(other.parentElement!.querySelector('[aria-label="Open Dot info"]')));
-  // The primary's Info by id too: the bare Bot page opens the last Bot thread.
-  expect(openAppPath).toHaveBeenCalledWith("/plugins/studio/studio/bot/bot_main");
-  act(() => click(nav.querySelector("[data-testid=bot-main]")));
-  expect(state.toThread).toHaveBeenCalledWith("thr_scout");
-  act(() => click(nav.querySelector('[aria-label="Open Scout info"]')));
-  expect(openAppPath).toHaveBeenCalledWith("/plugins/studio/studio/bot/bot_scout");
-  act(() => click(nav.querySelector("[data-testid=bot-new]")));
-  expect(openAppPath).toHaveBeenCalledWith("/plugins/studio/studio/bot/new");
-  // The page, its Info, acts on the selected Bot.
-  await show(<BotPanel />);
-  act(() => click(button("Pause")));
-  expect(state.call).toHaveBeenCalledWith("bot_pause", { botId: "bot_scout" });
-});
 
 test("New Bot: the welcome makes a second one, then opens its chat", async () => {
   state.pathname = "/plugins/studio/studio/bot/new";
@@ -847,42 +445,6 @@ test("New Bot: picking a provider/model passes it to bot_create and seeds picker
   state.call.mockImplementation(async () => ({}));
 });
 
-test("on a Bot's thread the Bots list expands the thread's owner; its ⓘ opens Bot info beside the chat", async () => {
-  state.pathname = "/threads/thr_s1";
-  state.call.mockImplementation((async (method: string) => method === "bot_thread_owner" ? { botId: "bot_scout" } : {}) as never);
-  state.data = { bot_list: { bots: [{ ...dot, primary: true }, scout] }, bot_thread_owner: { botId: "bot_scout" }, bot_get: { bot: scout, run: null }, bot_activity: empty };
-  await show(<><BotThreadList {...listProps} activeThreadId="thr_s1" /><Chat threadId="thr_s1" /></>);
-  expect(state.inputs).toContainEqual(["bot_thread_owner", { threadId: "thr_s1" }]);
-  expect(state.inputs).toContainEqual(["bot_get", { botId: "bot_scout" }]);
-  const nav = container.querySelector('nav[aria-label="Bots"]')!;
-  expect(nav.querySelector("[data-testid=bot-main]")?.textContent).toContain("Scout");
-  // Not its chat: Bot info doesn't open by itself.
-  expect(state.openThreadPanel).not.toHaveBeenCalled();
-  await act(async () => { click(nav.querySelector('[aria-label="Open Scout info"]')); await Promise.resolve(); });
-  expect(state.openThreadPanel).toHaveBeenCalledWith({ actionId: "__bb_info", title: "Info" });
-  expect(sessionStorage.getItem("studio.bot.lastSelected")).toBe("bot_scout");
-  state.call.mockImplementation(async () => ({}));
-});
-
-test("Bot info opens beside a Bot's chat once each time the chat opens, not again while it stays open", async () => {
-  state.pathname = "/threads/thr_scout";
-  state.call.mockImplementation((async (method: string) => method === "bot_thread_owner" ? { botId: "bot_scout" } : {}) as never);
-  state.data = { bot_list: { bots: [scout] }, bot_thread_owner: { botId: "bot_scout" }, bot_get: { bot: scout, run: null }, bot_activity: empty, bot_chain: { threadIds: ["thr_old", "thr_scout"] } };
-  await show(<><BotThreadList {...listProps} activeThreadId="thr_scout" /><Chat threadId="thr_scout" /></>);
-  expect(state.openThreadPanel).toHaveBeenCalledTimes(1);
-  expect(state.openThreadPanel).toHaveBeenCalledWith({ actionId: "__bb_info", title: "Info" });
-  // The user closes it; the list re-renders on the same chat: it stays closed.
-  await show(<><BotThreadList {...listProps} activeThreadId="thr_scout" searchQuery="x" /><Chat threadId="thr_scout" /></>);
-  expect(state.openThreadPanel).toHaveBeenCalledTimes(1);
-  // Another thread, then an earlier conversation of the chain: it opens again.
-  state.pathname = "/threads/thr_s1";
-  await show(<><BotThreadList {...listProps} activeThreadId="thr_s1" /><Chat threadId="thr_s1" /></>);
-  expect(state.openThreadPanel).toHaveBeenCalledTimes(1);
-  state.pathname = "/threads/thr_old";
-  await show(<><BotThreadList {...listProps} activeThreadId="thr_old" /><Chat threadId="thr_old" /></>);
-  expect(state.openThreadPanel).toHaveBeenCalledTimes(2);
-  state.call.mockImplementation(async () => ({}));
-});
 
 test("an external bot shows its provider's logo; Controls keeps Profile, Model and Check-ins", async () => {
   const herm = { ...dot, id: "bot_h", name: "Herm", primary: false, kind: "external", providerId: "hermes", model: "hermes-agent" };
@@ -890,7 +452,6 @@ test("an external bot shows its provider's logo; Controls keeps Profile, Model a
   state.data = { bot_get: { bot: herm, run: null }, bot_activity: empty };
   await show(<BotPanel />);
   expect(container.querySelector('[data-logo="hermes"]')).not.toBeNull();
-  expect(container.querySelector('section[aria-label="Runners"]')).toBeNull();
   state.pathname = "/plugins/studio/studio/bot/bot_h/controls";
   await show(<BotPanel />);
   expect([...container.querySelectorAll("[data-controls]")].map((each) => each.getAttribute("data-controls"))).toEqual(["profile", "main", "model", "checkins", "status"]);
@@ -988,9 +549,6 @@ test("the bare Bot page falls back to the Bot's chat when the last thread is gon
   await show(<BotPanel />);
   expect(state.toThread).not.toHaveBeenCalled();
   expect(container.querySelector("[data-testid=bot-info-status]")).not.toBeNull();
-  // FM: with no Main, the page says so and links to the picker (it pointed at a ⋯ menu item that doesn't exist).
-  expect(container.querySelector("[data-testid=bot-no-main]")?.textContent).toContain("has no Main conversation");
-  expect([...container.querySelectorAll("[data-testid=bot-no-main] button")].map((each) => each.textContent)).toEqual(["Pick a Main…"]);
 });
 
 test("a Bot's Info by id (its ⓘ, Bot info) isn't redirected", async () => {
@@ -1003,142 +561,6 @@ test("a Bot's Info by id (its ⓘ, Bot info) isn't redirected", async () => {
   expect(container.querySelector("[data-testid=bot-info-status]")).not.toBeNull();
 });
 
-test("a thread dragged from Threads onto a bot's row moves under that bot", async () => {
-  state.pathname = "/plugins/pages/pages";
-  state.data = { bot_list: { bots: [{ ...dot, primary: true }, scout] }, bot_get: { bot: dot, run: null }, bot_activity: empty, bot_listed_threads: { threadIds: [] } };
-  state.sidebarThreads = { status: "ready", sections: [], archivedPage: null, projects: [{ id: "proj_a", name: "Orbit" }], threads: [{
-    id: "thr_mine", projectId: "proj_a", parentThreadId: null, isHidden: false, isArchived: false, isPinned: false, pinSortKey: null, isUnread: false,
-    hasPendingInteraction: false, indicator: "none", status: "idle", runtimeStatus: "idle", updatedAt: Date.now(), latestAttentionAt: 0, href: "/projects/proj_a/threads/thr_mine",
-  }] };
-  await show(<BotThreadList {...listProps} />);
-  // jsdom has no DataTransfer: a stand-in carries the row's data from dragstart to drop.
-  const data = new Map<string, string>();
-  const dataTransfer = { setData: (type: string, value: string) => data.set(type, value), getData: (type: string) => data.get(type) ?? "", get types() { return [...data.keys()]; }, effectAllowed: "", dropEffect: "" };
-  const drag = (el: Element, type: string) => { const event = Object.assign(new Event(type, { bubbles: true, cancelable: true }), { dataTransfer }); el.dispatchEvent(event); return event; };
-  const row = container.querySelector('[data-sidebar-thread-id="thr_mine"]')!;
-  expect(row.getAttribute("draggable")).toBe("true");
-  act(() => { drag(row, "dragstart"); });
-  const target = container.querySelector('[data-testid=bot-row][data-bot="bot_scout"]')!.parentElement!;
-  let over!: Event;
-  act(() => { over = drag(target, "dragover"); });
-  expect(over.defaultPrevented).toBe(true);
-  expect(target.hasAttribute("data-drop-over")).toBe(true);
-  await act(async () => { drag(target, "drop"); });
-  expect(state.call).toHaveBeenCalledWith("bot_thread_adopt", { botId: "bot_scout", threadId: "thr_mine" });
-  expect(target.hasAttribute("data-drop-over")).toBe(false);
-});
-
-test("a thread dragged from a bot's list onto Threads comes back; a Threads row dropped there does nothing", async () => {
-  state.pathname = "/plugins/pages/pages";
-  state.data = { bot_get: { bot: dot, run: null }, bot_activity: { ...empty, completed: [thread("thr_done", "Done work")] }, bot_listed_threads: { threadIds: [] } };
-  await show(<BotThreadList {...listProps} />);
-  const data = new Map<string, string>();
-  const dataTransfer = { setData: (type: string, value: string) => data.set(type, value), getData: (type: string) => data.get(type) ?? "", get types() { return [...data.keys()]; }, effectAllowed: "", dropEffect: "" };
-  const drag = (el: Element, type: string) => { const event = Object.assign(new Event(type, { bubbles: true, cancelable: true }), { dataTransfer }); el.dispatchEvent(event); return event; };
-  const section = container.querySelector('[data-testid="threads-section"]')!;
-  // Only a Bot's thread drops here.
-  data.set("application/x-studio-thread", "thr_mine");
-  expect(drag(section, "dragover").defaultPrevented).toBe(false);
-  data.clear();
-  act(() => { drag(container.querySelector('[data-thread="thr_done"]')!, "dragstart"); });
-  let over!: Event;
-  act(() => { over = drag(section, "dragover"); });
-  expect(over.defaultPrevented).toBe(true);
-  await act(async () => { drag(section, "drop"); });
-  expect(state.call).toHaveBeenCalledWith("bot_thread_release", { threadId: "thr_done" });
-});
-
-
-test("Recent hides old idle threads and Show archived reveals them in one click", async () => {
-  const old = { ...thread("old", "Earlier job"), updatedAt: Date.now() - 8 * 86_400_000 };
-  state.data = {
-    bot_get: { bot: dot, run: null }, bot_chain: { threadIds: [dot.threadId] },
-    bot_activity: { ...empty, completed: [old, thread("new", "Fresh job")], waiting: [{ ...old, id: "waiting", title: "Waiting job", status: "pending" }] },
-    bot_maintenance_threads: { threads: [old, thread("archived", "Archived job")] },
-  };
-  await show(<BotThreadList {...listProps} />);
-  expect(container.querySelector('section[aria-label="Recent"]')?.textContent).toContain("Fresh job");
-  expect(container.textContent).not.toContain("Earlier job"); expect(container.textContent).toContain("Waiting job");
-  act(() => button("Show archived").click());
-  expect(container.textContent).toContain("Earlier job"); expect(container.textContent).toContain("Archived job");
-  act(() => button("Hide archived").click()); expect(container.textContent).not.toContain("Earlier job");
-});
-
-
-test("the sidebar has no Schedule or Runners section: jobs, BB schedules and done reminders stay in the Automations calendar", async () => {
-  const now = Date.now();
-  const automation = (id: string, kind: string, name: string, nextRunAt: number | null, status = "active") => ({ id, kind, name, nextRunAt, state: status, schedule: { type: "once" }, scheduleText: "Once" });
-  state.data = {
-    bot_get: { bot: dot, run: null },
-    bot_automations: { automations: [automation("check", "checkin", "Dot · Check-in", now + 60_000),
-      automation("remind", "reminder", "Dot · Remind me", now + 90_000), automation("done", "reminder", "Dot · Finished", null, "done"), automation("paused", "watcher", "Dot · Paused watch", null, "paused")] },
-    bot_activity: { ...empty, completed: [thread("t4", "Weekly digest")], scheduled: [{ id: "bb-inbox", kind: "automation", name: "Dot · Inbox sweep", cron: "0 * * * *", enabled: true, nextRunAt: now + 150_000 }] },
-  };
-  await show(<BotThreadList {...listProps} />);
-  const nav = container.querySelector('nav[aria-label="Bots"]')!;
-  expect([...nav.querySelectorAll("section")].map((section) => section.getAttribute("aria-label"))).toEqual(["Recent"]);
-  expect(nav.querySelector('section[aria-label="Runners"]')).toBeNull();
-  expect(nav.querySelector('section[aria-label="Schedule"]')).toBeNull();
-  expect(nav.querySelector("[data-agenda]")).toBeNull();
-  for (const text of ["Schedule", "Check-in", "Remind me", "Inbox sweep", "Paused watch", "done"]) expect(nav.textContent).not.toContain(text);
-});
-
-test("the Bot page lists no to-dos, and its old Tasks address lists none either", async () => {
-  state.settings = { loopsEnabled: true };
-  state.data = { bot_get: { bot: dot, run: null }, bot_activity: empty };
-  await show(<BotPanel />);
-  expect(container.querySelector("[role=tablist][aria-label='Bot page']")).toBeNull();
-  expect(container.querySelector('[data-need="loop:loop_a"]')).toBeNull();
-  expect(container.querySelector("[data-testid=bot-loops]")).toBeNull();
-  state.pathname = "/plugins/studio/studio/bot/bot_main/loops";
-  await show(<BotPanel />);
-  expect(container.textContent).not.toContain("Pay the property tax");
-});
-
-test("Bot rows draw BB's thread status glyph: working off its hidden chat, unread and needs you off bot_attention", async () => {
-  state.pathname = "/plugins/studio/studio/bot/bot_scout";
-  const nova = { ...dot, id: "bot_nova", name: "Nova", threadId: "thr_nova", primary: false };
-  const quiet = { ...dot, id: "bot_quiet", name: "Quiet", threadId: "thr_quiet", primary: false };
-  const rex = { ...dot, id: "bot_rex", name: "Rex", threadId: "thr_rex", primary: false };
-  const attention: Record<string, unknown> = {
-    bot_main: { attention: null },
-    bot_nova: { attention: { reason: "1", count: 1, unread: 1, since: 1 } },
-    bot_quiet: { attention: null },
-    // Stable BB leaves hidden chats out of the sidebar view: Studio says it's busy.
-    bot_rex: { attention: null, working: true },
-    bot_scout: { attention: { reason: "Asked you a question", count: 1, unread: 0, since: 1 } },
-  };
-  state.data = {
-    bot_list: { bots: [{ ...dot, primary: true }, nova, quiet, rex, scout] }, bot_get: { bot: scout, run: null },
-    bot_activity: { ...empty, attention: { reason: "Asked you a question", count: 1, unread: 0, since: 1 } },
-    bot_attention: (input: { botId: string }) => attention[input.botId],
-  };
-  const chat = (id: string, extra: Record<string, unknown>) => ({ id, projectId: "p", parentThreadId: null, lifecycleOwnerThreadId: null, isHidden: true, isArchived: false, isUnread: false, hasPendingInteraction: false, indicator: "none", status: "idle", runtimeStatus: "idle", lastReadAt: 0, ...extra });
-  state.sidebarThreads = { ...state.sidebarThreads, threads: [
-    chat("thr_bot", { status: "active", runtimeStatus: "active", indicator: "runtime" }),
-    // A [PASS] check-in leaves Quiet's chat unread in BB; bot_attention has nothing, so it stays quiet.
-    chat("thr_quiet", { isUnread: true, indicator: "unread-success" }),
-  ] };
-  await show(<BotThreadList {...listProps} />);
-  const mark = (selector: string) => container.querySelector(`${selector} [data-testid=bot-status]`);
-  expect(mark('[data-bot="bot_main"]')?.getAttribute("data-state")).toBe("working");
-  expect(mark('[data-bot="bot_main"]')?.querySelector("[data-glyph]")?.getAttribute("data-glyph")).toBe("runtime");
-  expect(mark('[data-bot="bot_nova"]')?.getAttribute("data-state")).toBe("unread");
-  expect(mark('[data-bot="bot_nova"]')?.querySelector("[data-glyph]")?.getAttribute("data-glyph")).toBe("unread-success");
-  expect(mark('[data-bot="bot_quiet"]')).toBeNull();
-  expect(mark('[data-bot="bot_rex"]')?.getAttribute("data-state")).toBe("working");
-  expect(mark("[data-testid=bot-main]")?.getAttribute("data-state")).toBe("needs-you");
-});
-
-test("the sidebar has no Todos row or Needs you list under the primary Bot: its badge says a todo needs you", async () => {
-  state.settings = { loopsEnabled: true };
-  state.data = { bot_get: { bot: dot, run: null }, bot_activity: { ...empty, attention: { reason: "1 todo needs you", count: 1, since: Date.now() } } };
-  await show(<BotThreadList {...listProps} />);
-  expect(container.querySelector("[data-testid=bot-all-loops]")).toBeNull();
-  expect(container.textContent).not.toContain("All todos");
-  expect(container.querySelector('section[aria-label="Needs you"]')).toBeNull();
-  expect(container.querySelector("[data-testid=bot-main] [data-testid=bot-status]")?.getAttribute("data-state")).toBe("needs-you");
-});
 
 test("Controls name the model a Bot runs on by its display name, never its id", () => {
   expect(runsOn({ kind: "studio", providerId: "claude-code", model: "claude-haiku-4-5-20251001", modelName: "Haiku 4.5" })).toBe("Haiku 4.5");
@@ -1239,12 +661,12 @@ test("Controls for an archived Bot show Archived status, Restore and Delete Bot,
 test("BotPage and BotInfoRows show Restore (bot_unarchive) instead of Resume on an archived Bot, and #controls-status shows inline errors", async () => {
   const archivedScout = { ...scout, state: "stopped", archivedAt: 1700000000000 };
 
-  // BotPage
+  // /bot/<id> routes to BotControls and shows Restore
   state.pathname = "/plugins/studio/studio/bot/bot_scout";
   state.data = { bot_get: { bot: archivedScout, run: null }, bot_activity: empty };
   await show(<BotPanel />);
-  expect(container.querySelector('[data-testid="bot-info-status"]')?.textContent).toBe("Archived");
-  expect(container.querySelector('[data-testid="bot-resume"]')).toBeNull();
+  expect(container.querySelector('[data-testid="bot-controls-page"]')).not.toBeNull();
+  expect(container.querySelector('[data-testid="bot-state-text"]')?.textContent).toBe("Archived");
   await act(async () => click(container.querySelector('[data-testid="bot-restore"]')));
   expect(state.call).toHaveBeenCalledWith("bot_unarchive", { botId: "bot_scout" });
 
@@ -1271,28 +693,6 @@ test("BotPage and BotInfoRows show Restore (bot_unarchive) instead of Resume on 
   state.call.mockImplementation(async () => ({}));
 });
 
-test("Sidebar hides archived Bots from the main list and exposes an Archived bots disclosure with Restore", async () => {
-  const archivedScout = { ...scout, state: "stopped", archivedAt: 1700000000000 };
-  state.data = {
-    bot_list: { bots: [{ ...dot, primary: true }, archivedScout] },
-    bot_get: { bot: { ...dot, primary: true }, run: null },
-    bot_activity: empty,
-  };
-  await show(<BotThreadList {...listProps} />);
-
-  // Main list has Dot, not Scout.
-  expect(container.querySelector('[data-bot="bot_scout"]')).toBeNull();
-  const toggle = container.querySelector('[data-testid="archived-bots-toggle"]') as HTMLButtonElement | null;
-  expect(toggle?.textContent).toContain("Archived bots (1)");
-  expect(container.querySelector('[data-testid="archived-bots-list"]')).toBeNull();
-
-  // Expanding shows Scout with a Restore button calling bot_unarchive.
-  act(() => toggle!.click());
-  const list = container.querySelector('[data-testid="archived-bots-list"]');
-  expect(list?.textContent).toContain("Scout");
-  await act(async () => click(list?.querySelector('[data-testid="archived-bot-restore"]') ?? null));
-  expect(state.call).toHaveBeenCalledWith("bot_unarchive", { botId: "bot_scout" });
-});
 
 test("Controls show Delete Bot on a secondary Bot, confirm before calling bot_remove, and navigate away", async () => {
   const { openAppPath } = await import("../../kit/app/index");
