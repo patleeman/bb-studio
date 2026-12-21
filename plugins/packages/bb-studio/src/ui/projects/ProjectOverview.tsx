@@ -260,7 +260,6 @@ export default function ProjectOverview({ projectId }: { projectId: string }) {
           <div className="flex flex-col gap-1">
             <div className="flex items-center gap-2">
               <h1 className="text-xl font-semibold tracking-tight text-foreground">
-                {project.icon ? `${project.icon} ` : ""}
                 {project.name}
               </h1>
               {project.archivedAt ? (

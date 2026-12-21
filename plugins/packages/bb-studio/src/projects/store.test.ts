@@ -75,17 +75,13 @@ describe("StudioProjectStore", () => {
     expect(ctx).toContain("Fixed all 10 KV prefix-cache breaks");
   });
 
-  it("promotes legacy tags with tagged items into Studio Projects cleanly", async () => {
+  it("deletes a Studio Project cleanly without throwing", async () => {
     const db = migratedSqlDb();
-    db.prepare("INSERT INTO tags (id, name, color, created_at) VALUES (?, ?, ?, ?)").run("tag_1", "MemeVault", "#f59e0b", 100);
-    db.prepare("INSERT INTO item_tags (plugin_id, item_id, tag_id, created_at) VALUES (?, ?, ?, ?)").run("pages", "pg_mv", "tag_1", 100);
     const store = new StudioProjectStore({ db });
-    expect(store.importableTagCount()).toBe(1);
-    const res = store.importFromTags();
-    expect(res).toEqual({ created: 1, linkedItems: 1 });
-    expect(store.importableTagCount()).toBe(0);
-    const detail = await store.detailView("memevault");
-    expect(detail?.name).toBe("MemeVault");
-    expect(detail?.items.map((i) => i.itemKey)).toEqual(["pages:pg_mv"]);
+    const created = store.create({ name: "Temporary" });
+    store.attachThread(created.id, "thr_1");
+    store.delete(created.id);
+    expect(store.getRow(created.id)).toBeNull();
+    expect(store.projectsForThread("thr_1")).toEqual([]);
   });
 });

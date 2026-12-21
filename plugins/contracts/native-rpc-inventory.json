@@ -622,12 +622,6 @@
     {
       "file": "ios/Shared/StudioProjects.swift",
       "plugin": "studio",
-      "method": "studio_projects_import_tags",
-      "coverage": "literal method checked against contract"
-    },
-    {
-      "file": "ios/Shared/StudioProjects.swift",
-      "plugin": "studio",
       "method": "studio_projects_refresh_status",
       "coverage": "literal method checked against contract"
     },

@@ -104,7 +104,6 @@ struct StudioProjectRef: Codable, Hashable, Identifiable {
 
 private struct StudioProjectsListEnvelope: Codable {
     let projects: [StudioProjectSummary]
-    let importableTagCount: Int
 }
 
 private struct StudioProjectDetailEnvelope: Codable {
@@ -123,11 +122,6 @@ private struct StudioProjectOkEnvelope: Codable {
     let ok: Bool
 }
 
-private struct StudioProjectImportTagsEnvelope: Codable {
-    let created: Int
-    let linkedItems: Int
-}
-
 private struct StudioProjectRefreshStatusEnvelope: Codable {
     let statusSummary: String
 }
@@ -137,11 +131,11 @@ private struct StudioProjectLogWorkEnvelope: Codable {
 }
 
 extension BBClient {
-    func studioProjectsList(includeArchived: Bool = false) async throws -> (projects: [StudioProjectSummary], importableTagCount: Int) {
+    func studioProjectsList(includeArchived: Bool = false) async throws -> [StudioProjectSummary] {
         let env: StudioProjectsListEnvelope = try await rpc("studio", "studio_projects_list", .object([
             "includeArchived": .bool(includeArchived),
         ]))
-        return (env.projects, env.importableTagCount)
+        return env.projects
     }
 
     func studioProjectGet(_ projectId: String) async throws -> StudioProjectDetail? {
@@ -197,11 +191,6 @@ extension BBClient {
         return env.entry
     }
 
-    func studioProjectsImportTags() async throws -> (created: Int, linkedItems: Int) {
-        let env: StudioProjectImportTagsEnvelope = try await rpc("studio", "studio_projects_import_tags", .object([:]))
-        return (env.created, env.linkedItems)
-    }
-
     func studioProjectRefreshStatus(_ projectId: String) async throws -> String {
         let env: StudioProjectRefreshStatusEnvelope = try await rpc("studio", "studio_projects_refresh_status", .object([
             "projectId": .string(projectId),
@@ -213,15 +202,12 @@ extension BBClient {
 @MainActor
 final class StudioProjectsStore: ObservableObject {
     @Published private(set) var projects: [StudioProjectSummary] = []
-    @Published private(set) var importableTagCount: Int = 0
     @Published private(set) var loaded = false
     @Published private(set) var error: String?
 
     func load(client: BBClient) async {
         do {
-            let result = try await client.studioProjectsList(includeArchived: false)
-            projects = result.projects
-            importableTagCount = result.importableTagCount
+            projects = try await client.studioProjectsList(includeArchived: false)
             error = nil
             loaded = true
         } catch {
@@ -238,15 +224,6 @@ final class StudioProjectsStore: ObservableObject {
         } catch {
             self.error = error.localizedDescription
             return nil
-        }
-    }
-
-    func importTags(client: BBClient) async {
-        do {
-            _ = try await client.studioProjectsImportTags()
-            await load(client: client)
-        } catch {
-            self.error = error.localizedDescription
         }
     }
 }

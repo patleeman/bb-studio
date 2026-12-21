@@ -13,19 +13,6 @@ struct ProjectsListView: View {
 
     var body: some View {
         List {
-            if projects.importableTagCount > 0 {
-                Section {
-                    Button {
-                        Task { await projects.importTags(client: app.client) }
-                    } label: {
-                        Label(
-                            "Import \(projects.importableTagCount) existing tag\(projects.importableTagCount == 1 ? "" : "s") as Projects",
-                            systemImage: "square.and.arrow.down"
-                        )
-                    }
-                }
-            }
-
             if projects.projects.isEmpty && projects.loaded {
                 Section {
                     ContentUnavailableView {

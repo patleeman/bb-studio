@@ -360,64 +360,6 @@ export class StudioProjectStore {
     }));
   }
 
-  /** Counts legacy Studio tags that have tagged items and haven't been promoted to a Project yet. */
-  importableTagCount(): number {
-    const rows = this.db
-      .prepare(
-        `SELECT DISTINCT t.name
-         FROM tags t
-         JOIN item_tags it ON it.tag_id = t.id`,
-      )
-      .all() as Array<{ name: string }>;
-    let count = 0;
-    for (const row of rows) {
-      const slug = slugifyProject(row.name);
-      if (!this.getRow(slug)) count++;
-    }
-    return count;
-  }
-
-  /** Promotes every legacy tag with items into a Studio Project and links its tagged items. */
-  importFromTags(): { created: number; linkedItems: number } {
-    const tagRows = this.db
-      .prepare(
-        `SELECT t.id, t.name, t.color, it.plugin_id AS pluginId, it.item_id AS itemId
-         FROM tags t
-         JOIN item_tags it ON it.tag_id = t.id
-         ORDER BY t.name COLLATE NOCASE ASC`,
-      )
-      .all() as Array<{ id: string; name: string; color: string; pluginId: string; itemId: string }>;
-    let created = 0;
-    let linkedItems = 0;
-    const byTag = new Map<string, { name: string; color: string; keys: string[] }>();
-    for (const row of tagRows) {
-      let bucket = byTag.get(row.id);
-      if (!bucket) {
-        bucket = { name: row.name, color: row.color, keys: [] };
-        byTag.set(row.id, bucket);
-      }
-      bucket.keys.push(`${row.pluginId}:${row.itemId}`);
-    }
-    const ts = this.now();
-    const insertItem = this.db.prepare(
-      "INSERT OR IGNORE INTO studio_project_items (project_id, item_key, attached_at) VALUES (?, ?, ?)",
-    );
-    for (const bucket of byTag.values()) {
-      const slug = slugifyProject(bucket.name);
-      let project = this.getRow(slug);
-      if (!project) {
-        project = this.create({ name: bucket.name, color: bucket.color });
-        created++;
-      }
-      for (const key of bucket.keys) {
-        const res = insertItem.run(project.id, key, ts);
-        if (res.changes > 0) linkedItems++;
-      }
-    }
-    if (created > 0 || linkedItems > 0) this.changed();
-    return { created, linkedItems };
-  }
-
   private async buildSummary(row: ProjectRow, threadFacts: Map<string, LiveThreadFact>): Promise<StudioProjectSummary> {
     const threadLinks = this.threadIdsForProject(row.id);
     const threads: StudioProjectThreadView[] = threadLinks
@@ -476,7 +418,7 @@ export class StudioProjectStore {
     };
   }
 
-  async listViews(includeArchived = false): Promise<{ projects: StudioProjectSummary[]; importableTagCount: number }> {
+  async listViews(includeArchived = false): Promise<{ projects: StudioProjectSummary[] }> {
     const rows = this.listRows(includeArchived);
     const allThreadIds = new Set<string>();
     for (const row of rows) {
@@ -492,7 +434,7 @@ export class StudioProjectStore {
         Number(b.runningCount > 0) - Number(a.runningCount > 0) ||
         b.updatedAt - a.updatedAt,
     );
-    return { projects, importableTagCount: this.importableTagCount() };
+    return { projects };
   }
 
   async detailView(idOrSlug: string): Promise<StudioProjectDetail | null> {

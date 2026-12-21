@@ -84,10 +84,7 @@ export function ThreadProjectsPill({ threadId }: { threadId: string }) {
           title={`Open Project "${project.name}"`}
           className="inline-flex max-w-[140px] items-center gap-1 rounded-full border border-border/70 bg-foreground/8 px-2 py-0.5 text-[11px] font-medium text-foreground/90 transition-colors hover:bg-foreground/15"
         >
-          <span className="truncate">
-            {project.icon ? `${project.icon} ` : ""}
-            {project.name}
-          </span>
+          <span className="truncate">{project.name}</span>
         </button>
       ))}
       <button
@@ -131,10 +128,7 @@ export function ThreadProjectsPill({ threadId }: { threadId: string }) {
                   >
                     {checked ? <Icon name="Check" className="size-2.5" /> : null}
                   </span>
-                  <span className="min-w-0 flex-1 truncate text-foreground">
-                    {project.icon ? `${project.icon} ` : ""}
-                    {project.name}
-                  </span>
+                  <span className="min-w-0 flex-1 truncate text-foreground">{project.name}</span>
                 </button>
               );
             })}

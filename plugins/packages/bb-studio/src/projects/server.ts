@@ -225,7 +225,6 @@ export function setupStudioProjects(deps: SetupStudioProjectsDeps) {
     }) => ({
       entry: store.logWork({ projectId, summary, threadId: threadId ?? null, botId: botId ?? null, statusSummary }),
     }),
-    studio_projects_import_tags: () => store.importFromTags(),
     studio_projects_refresh_status: async ({ projectId }: { projectId: string }) => ({
       statusSummary: await updater.refreshNow(projectId),
     }),

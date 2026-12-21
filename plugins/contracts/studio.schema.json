@@ -31547,16 +31547,10 @@
               ],
               "additionalProperties": false
             }
-          },
-          "importableTagCount": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 9007199254740991
           }
         },
         "required": [
-          "projects",
-          "importableTagCount"
+          "projects"
         ],
         "additionalProperties": false
       }
@@ -33065,34 +33059,6 @@
         },
         "required": [
           "entry"
-        ],
-        "additionalProperties": false
-      }
-    },
-    "studio_projects_import_tags": {
-      "input": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "type": "object",
-        "properties": {}
-      },
-      "output": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "type": "object",
-        "properties": {
-          "created": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 9007199254740991
-          },
-          "linkedItems": {
-            "type": "integer",
-            "minimum": 0,
-            "maximum": 9007199254740991
-          }
-        },
-        "required": [
-          "created",
-          "linkedItems"
         ],
         "additionalProperties": false
       }

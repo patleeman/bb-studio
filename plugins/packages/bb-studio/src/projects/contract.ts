@@ -88,12 +88,11 @@ export type StudioProjectRepoView = z.infer<typeof studioProjectRepoView>;
 export type StudioProjectWorklogView = z.infer<typeof studioProjectWorklogView>;
 
 export const studioProjectsSchemas = {
-  /** Lists Studio Projects (Mission Control summaries + live threads across all Bots). */
+  /** Lists Studio Projects (summaries + live threads across all Bots). */
   studio_projects_list: {
     input: z.object({ includeArchived: z.boolean().optional() }),
     output: z.object({
       projects: z.array(studioProjectSummary),
-      importableTagCount: z.number().int().min(0),
     }),
   },
   /** Full Mission Control + Context detail for one Studio Project. */
@@ -185,11 +184,6 @@ export const studioProjectsSchemas = {
       statusSummary: z.string().max(1_000).optional(),
     }),
     output: z.object({ entry: studioProjectWorklogView }),
-  },
-  /** Promotes existing Studio tags (and their tagged items) into Studio Projects. */
-  studio_projects_import_tags: {
-    input: z.object({}),
-    output: z.object({ created: z.number().int().min(0), linkedItems: z.number().int().min(0) }),
   },
   /** Triggers an immediate local llmgw refresh of a Project's Current Status summary. */
   studio_projects_refresh_status: {

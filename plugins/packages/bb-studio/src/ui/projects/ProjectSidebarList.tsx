@@ -18,27 +18,32 @@ export const PROJECTS_SUBPATH = "projects";
 export const projectPath = (projectId: string) =>
   `/plugins/studio/studio/${PROJECTS_SUBPATH}/${encodeURIComponent(projectId)}`;
 
-function ProjectStatusDot({ project }: { project: StudioProjectSummary }) {
-  if (project.needsYouCount > 0) {
-    return <span aria-label="Needs you" className="size-2 shrink-0 rounded-full bg-warning shadow-[0_0_6px_var(--warning)]" />;
+const COLLAPSED_KEY = "bb.studio.collapsedProjects";
+
+function readCollapsedProjects(): Set<string> {
+  try {
+    const raw = localStorage.getItem(COLLAPSED_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? new Set(parsed.filter((v): v is string => typeof v === "string")) : new Set();
+  } catch {
+    return new Set();
   }
-  if (project.runningCount > 0) {
-    return (
-      <span
-        aria-label="Running"
-        className="size-2 shrink-0 rounded-full bg-[var(--studio-worker,var(--success))] shadow-[0_0_6px_var(--studio-worker,var(--success))]"
-      />
-    );
+}
+
+function writeCollapsedProjects(ids: Set<string>): void {
+  try {
+    localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...ids]));
+  } catch {
+    // ignore storage errors
   }
-  if (project.failedCount > 0) {
-    return <span aria-label="Failed" className="size-2 shrink-0 rounded-full bg-destructive" />;
-  }
-  return <span aria-label="Idle" className="size-1.5 shrink-0 rounded-full bg-muted-foreground/40" />;
 }
 
 /**
- * Unified sidebar `Projects` section: each Project opens its Mission Control view,
- * has a full right-click context menu, and expands inline to show attached Groups and Threads.
+ * Unified sidebar `Projects` section:
+ * - Projects start expanded so threads are 1 click away (collapse state persisted).
+ * - Clean single-line headers (no emojis, no thread count numbers, no 2nd-line descriptions).
+ * - Live status dot only when something is running, waiting on you, or failed.
  */
 export function ProjectSidebarList({
   activeThreadId,
@@ -51,7 +56,7 @@ export function ProjectSidebarList({
   const call = useCall();
   const live = useLive("studio_projects_list", { includeArchived: false }, { pollMs: 15_000 });
   const councilsLive = useLive("councils.list", {}, { pollMs: 15_000 });
-  const [expanded, setExpanded] = useState<Set<string>>(() => new Set());
+  const [collapsed, setCollapsed] = useState<Set<string>>(readCollapsedProjects);
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState("");
   const [renamingId, setRenamingId] = useState<string | null>(null);
@@ -59,7 +64,6 @@ export function ProjectSidebarList({
   const [busy, setBusy] = useState(false);
 
   const projects = live.data?.projects ?? [];
-  const importableTagCount = live.data?.importableTagCount ?? 0;
 
   const groupsByProject = useMemo(() => {
     const byId = new Map((councilsLive.data?.councils ?? []).map((g) => [g.id, g]));
@@ -73,11 +77,12 @@ export function ProjectSidebarList({
     return map;
   }, [projects, councilsLive.data?.councils]);
 
-  const toggleExpand = useCallback((projectId: string) => {
-    setExpanded((prev) => {
+  const toggleCollapse = useCallback((projectId: string) => {
+    setCollapsed((prev) => {
       const next = new Set(prev);
       if (next.has(projectId)) next.delete(projectId);
       else next.add(projectId);
+      writeCollapsedProjects(next);
       return next;
     });
   }, []);
@@ -156,48 +161,21 @@ export function ProjectSidebarList({
     [call, live],
   );
 
-  const handleImportTags = useCallback(async () => {
-    if (busy) return;
-    setBusy(true);
-    try {
-      const res = await call("studio_projects_import_tags", {});
-      toast.success(`Imported ${res.created} project${res.created === 1 ? "" : "s"} (${res.linkedItems} docs linked).`);
-      live.refresh();
-    } catch (err) {
-      toast.error(errorMessage(err));
-    } finally {
-      setBusy(false);
-    }
-  }, [busy, call, live]);
-
   return (
     <section data-testid="projects-sidebar-section" className="mb-1 flex flex-col gap-0.5 px-1">
       <div className="flex h-7 items-center justify-between px-1.5">
         <span className="text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">
           Projects
         </span>
-        <div className="flex items-center gap-1">
-          {importableTagCount > 0 ? (
-            <button
-              type="button"
-              disabled={busy}
-              onClick={() => void handleImportTags()}
-              title="Promote existing Studio tags into Projects"
-              className="rounded-md border border-border/60 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground hover:bg-state-hover hover:text-foreground disabled:opacity-50"
-            >
-              Import ({importableTagCount})
-            </button>
-          ) : null}
-          <button
-            type="button"
-            data-studio-no-drag="all"
-            onClick={() => setCreating((v) => !v)}
-            title="New Project"
-            className="flex size-5 items-center justify-center rounded-md text-muted-foreground hover:bg-state-hover hover:text-foreground"
-          >
-            <Icon name="Plus" className="size-3.5" />
-          </button>
-        </div>
+        <button
+          type="button"
+          data-studio-no-drag="all"
+          onClick={() => setCreating((v) => !v)}
+          title="New Project"
+          className="flex size-5 items-center justify-center rounded-md text-muted-foreground hover:bg-state-hover hover:text-foreground"
+        >
+          <Icon name="Plus" className="size-3.5" />
+        </button>
       </div>
 
       {creating ? (
@@ -235,9 +213,9 @@ export function ProjectSidebarList({
       {projects.map((project) => {
         const href = projectPath(project.id);
         const isSelected = pathname === href || pathname === `/plugins/studio/studio/${PROJECTS_SUBPATH}/${project.slug}`;
-        const isOpen = expanded.has(project.id);
         const projectGroups = groupsByProject.get(project.id) ?? [];
         const hasChildren = project.threads.length > 0 || projectGroups.length > 0;
+        const isOpen = hasChildren && !collapsed.has(project.id);
         const isRenaming = renamingId === project.id;
 
         return (
@@ -248,7 +226,7 @@ export function ProjectSidebarList({
                   data-testid="project-sidebar-row"
                   data-project-id={project.id}
                   data-studio-no-drag="all"
-                  className={`group flex items-start gap-1 rounded-lg px-1.5 py-1.5 text-left transition-colors ${
+                  className={`group flex h-7 items-center gap-1 rounded-md px-1 text-left transition-colors ${
                     isSelected ? "bg-accent text-foreground" : "text-foreground/90 hover:bg-state-hover"
                   }`}
                 >
@@ -257,14 +235,13 @@ export function ProjectSidebarList({
                     aria-label={isOpen ? "Collapse project" : "Expand project"}
                     onClick={(e) => {
                       e.stopPropagation();
-                      toggleExpand(project.id);
+                      if (hasChildren) toggleCollapse(project.id);
                     }}
-                    className="mt-0.5 flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground"
+                    className={`flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground ${
+                      hasChildren ? "" : "pointer-events-none opacity-0"
+                    }`}
                   >
-                    <Icon
-                      name={isOpen ? "ChevronDown" : "ChevronRight"}
-                      className={`size-3 ${hasChildren ? "" : "opacity-25"}`}
-                    />
+                    <Icon name={isOpen ? "ChevronDown" : "ChevronRight"} className="size-3" />
                   </button>
                   {isRenaming ? (
                     <form
@@ -272,7 +249,7 @@ export function ProjectSidebarList({
                         e.preventDefault();
                         void handleRenameSubmit();
                       }}
-                      className="flex min-w-0 flex-1 items-center gap-1"
+                      className="flex min-w-0 flex-1 items-center"
                     >
                       <input
                         type="text"
@@ -290,24 +267,15 @@ export function ProjectSidebarList({
                     <button
                       type="button"
                       onClick={() => openAppPath(href)}
-                      className="flex min-w-0 flex-1 flex-col gap-0.5 text-left"
+                      className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
                     >
-                      <div className="flex items-center gap-1.5">
-                        <ProjectStatusDot project={project} />
-                        <span className="truncate text-[13px] font-medium">
-                          {project.icon ? `${project.icon} ` : ""}
-                          {project.name}
-                        </span>
-                        <span className="ml-auto shrink-0 text-[10px] tabular-nums text-muted-foreground">
-                          {project.runningCount > 0
-                            ? `${project.runningCount} live`
-                            : project.threadCount + projectGroups.length > 0
-                              ? `${project.threadCount + projectGroups.length}`
-                              : ""}
-                        </span>
-                      </div>
-                      {project.statusSummary ? (
-                        <p className="line-clamp-1 text-[11px] text-muted-foreground">{project.statusSummary}</p>
+                      <span className="truncate text-[12.5px] font-semibold">{project.name}</span>
+                      {project.needsYouCount > 0 ? (
+                        <span aria-label="Needs you" className="size-1.5 shrink-0 rounded-full bg-warning" />
+                      ) : project.runningCount > 0 ? (
+                        <span aria-label="Running" className="size-2 shrink-0 animate-spin rounded-full border-[1.5px] border-success border-r-transparent" />
+                      ) : project.failedCount > 0 ? (
+                        <span aria-label="Failed" className="size-1.5 shrink-0 rounded-full bg-destructive" />
                       ) : null}
                     </button>
                   )}
@@ -344,8 +312,8 @@ export function ProjectSidebarList({
               </ContextMenuContent>
             </ContextMenu>
 
-            {isOpen && hasChildren ? (
-              <div className="ml-4 flex flex-col gap-0.5 border-l border-border/50 pl-2 pt-0.5 pb-1">
+            {isOpen ? (
+              <div className="ml-3.5 flex flex-col gap-0.5 border-l border-border/40 pl-2 pb-1">
                 {projectGroups.map((group) => {
                   const groupHref = `/plugins/studio/studio/councils/${encodeURIComponent(group.id)}`;
                   const active = pathname === groupHref;
@@ -354,13 +322,13 @@ export function ProjectSidebarList({
                       key={group.id}
                       type="button"
                       onClick={() => openAppPath(groupHref)}
-                      className={`flex items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-[12px] transition-colors ${
-                        active ? "bg-accent/80 text-foreground" : "text-muted-foreground hover:bg-state-hover hover:text-foreground"
+                      className={`flex h-7 items-center gap-1.5 rounded-md px-1.5 text-left text-[12.5px] transition-colors ${
+                        active ? "bg-accent text-foreground" : "text-foreground/80 hover:bg-state-hover hover:text-foreground"
                       }`}
                     >
-                      <Icon name="Users" className="size-3 shrink-0 opacity-75" />
+                      <Icon name="Users" className="size-3 shrink-0 opacity-70" />
                       <span className="min-w-0 flex-1 truncate">{group.title}</span>
-                      <span className="shrink-0 rounded bg-foreground/8 px-1 text-[10px] text-muted-foreground">
+                      <span className="shrink-0 text-[10px] text-muted-foreground">
                         {group.members.map((m) => m.name.split(/\s+/u)[0]).slice(0, 2).join(", ")}
                       </span>
                     </button>
@@ -373,26 +341,27 @@ export function ProjectSidebarList({
                       key={thread.threadId}
                       type="button"
                       onClick={() => onOpenThread(thread.threadId)}
-                      className={`flex items-center gap-1.5 rounded-md px-1.5 py-1 text-left text-[12px] transition-colors ${
-                        active ? "bg-accent/80 text-foreground" : "text-muted-foreground hover:bg-state-hover hover:text-foreground"
+                      className={`flex flex-col rounded-md px-1.5 py-1 text-left transition-colors ${
+                        active ? "bg-accent text-foreground" : "text-foreground/85 hover:bg-state-hover hover:text-foreground"
                       }`}
                     >
-                      <span
-                        className={`size-1.5 shrink-0 rounded-full ${
-                          thread.status === "needs-you"
-                            ? "bg-warning"
-                            : thread.status === "running"
-                              ? "bg-[var(--studio-worker,var(--success))]"
-                              : thread.status === "failed"
-                                ? "bg-destructive"
-                                : "bg-muted-foreground/40"
-                        }`}
-                      />
-                      <span className="min-w-0 flex-1 truncate">{thread.title}</span>
-                      {thread.botName ? (
-                        <span className="shrink-0 rounded bg-foreground/8 px-1 text-[10px] text-muted-foreground">
-                          {thread.botName.split(/\s+/u)[0]}
-                        </span>
+                      <div className="flex items-center gap-1.5">
+                        {thread.status === "needs-you" ? (
+                          <span className="size-1.5 shrink-0 rounded-full bg-warning" />
+                        ) : thread.status === "running" ? (
+                          <span className="size-2 shrink-0 animate-spin rounded-full border-[1.5px] border-success border-r-transparent" />
+                        ) : thread.status === "failed" ? (
+                          <span className="size-1.5 shrink-0 rounded-full bg-destructive" />
+                        ) : null}
+                        <span className="min-w-0 flex-1 truncate text-[12.5px]">{thread.title}</span>
+                        {thread.botName ? (
+                          <span className="shrink-0 text-[10px] text-muted-foreground/80">
+                            {thread.botName.split(/\s+/u)[0]}
+                          </span>
+                        ) : null}
+                      </div>
+                      {thread.latest ? (
+                        <p className="truncate text-[11px] text-muted-foreground/75">{thread.latest}</p>
                       ) : null}
                     </button>
                   );
