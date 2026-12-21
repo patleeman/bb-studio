@@ -1,159 +1,159 @@
 import Foundation
 import SwiftUI
 
-struct StudioProjectThreadView: Codable, Hashable, Identifiable {
-    let threadId: String
-    let title: String
-    let botId: String?
-    let botName: String?
-    let status: String
-    let archived: Bool?
-    let unread: Bool
-    let updatedAt: Double
-    let latest: String?
-    let attachedAt: Double
+public struct StudioProjectThreadView: Codable, Hashable, Sendable, Identifiable {
+    public let threadId: String
+    public let title: String
+    public let botId: String?
+    public let botName: String?
+    public let status: String
+    public let archived: Bool?
+    public let unread: Bool
+    public let updatedAt: Double
+    public let latest: String?
+    public let attachedAt: Double
 
-    var id: String { threadId }
-    var isArchived: Bool { archived ?? false }
+    public var id: String { threadId }
+    public var isArchived: Bool { archived ?? false }
 }
 
-struct StudioProjectItemView: Codable, Hashable, Identifiable {
-    let itemKey: String
-    let pluginId: String
-    let itemId: String
-    let title: String
-    let kind: String
-    let updatedAt: Double?
-    let attachedAt: Double
+public struct StudioProjectItemView: Codable, Hashable, Sendable, Identifiable {
+    public let itemKey: String
+    public let pluginId: String
+    public let itemId: String
+    public let title: String
+    public let kind: String
+    public let updatedAt: Double?
+    public let attachedAt: Double
 
-    var id: String { itemKey }
+    public var id: String { itemKey }
 }
 
-struct StudioProjectRepoView: Codable, Hashable, Identifiable {
-    let bbProjectId: String
-    let repoName: String
-    let repoPath: String?
-    let attachedAt: Double
+public struct StudioProjectRepoView: Codable, Hashable, Sendable, Identifiable {
+    public let bbProjectId: String
+    public let repoName: String
+    public let repoPath: String?
+    public let attachedAt: Double
 
-    var id: String { bbProjectId }
+    public var id: String { bbProjectId }
 }
 
-struct StudioProjectWorklogView: Codable, Hashable, Identifiable {
-    let id: String
-    let projectId: String
-    let threadId: String?
-    let botId: String?
-    let botName: String?
-    let summary: String
-    let createdAt: Double
+public struct StudioProjectWorklogView: Codable, Hashable, Sendable, Identifiable {
+    public let id: String
+    public let projectId: String
+    public let threadId: String?
+    public let botId: String?
+    public let botName: String?
+    public let summary: String
+    public let createdAt: Double
 }
 
-struct StudioProjectNoteView: Codable, Hashable, Identifiable {
-    let id: String
-    let projectId: String
-    let title: String
-    let body: String
-    let isTask: Bool
-    let done: Bool
-    let pinned: Bool
-    let linkedThreadId: String?
-    let createdAt: Double
-    let updatedAt: Double
+public struct StudioProjectNoteView: Codable, Hashable, Sendable, Identifiable {
+    public let id: String
+    public let projectId: String
+    public let title: String
+    public let body: String
+    public let isTask: Bool
+    public let done: Bool
+    public let pinned: Bool
+    public let linkedThreadId: String?
+    public let createdAt: Double
+    public let updatedAt: Double
 }
 
-struct StudioProjectDigestEntry: Codable, Hashable, Identifiable {
-    let time: Double
-    let summary: String
-    let kind: String
+public struct StudioProjectDigestEntry: Codable, Hashable, Sendable, Identifiable {
+    public let time: Double
+    public let summary: String
+    public let kind: String
 
-    var id: String { "\(time)-\(summary.prefix(24))" }
+    public var id: String { "\(time)-\(summary.prefix(24))" }
 }
 
-struct StudioProjectTranscriptMessage: Codable, Hashable, Identifiable {
-    let id: String
-    let role: String
-    let author: String
-    let text: String
-    let tools: [String]
-    let createdAt: Double
+public struct StudioProjectTranscriptMessage: Codable, Hashable, Sendable, Identifiable {
+    public let id: String
+    public let role: String
+    public let author: String
+    public let text: String
+    public let tools: [String]
+    public let createdAt: Double
 }
 
-struct StudioProjectThreadPreview: Codable, Hashable {
-    let threadId: String
-    let status: String
-    let archived: Bool
-    let currentActivity: String?
-    let pendingPrompt: String?
-    let digest: [StudioProjectDigestEntry]
-    let messages: [StudioProjectTranscriptMessage]
+public struct StudioProjectThreadPreview: Codable, Hashable, Sendable {
+    public let threadId: String
+    public let status: String
+    public let archived: Bool
+    public let currentActivity: String?
+    public let pendingPrompt: String?
+    public let digest: [StudioProjectDigestEntry]
+    public let messages: [StudioProjectTranscriptMessage]
 }
 
-struct StudioProjectAutomationRow: Codable, Hashable, Identifiable {
-    let id: String
-    let kind: String
-    let name: String
-    let when: String
-    let lastRunAt: Double?
-    let lastRun: String?
-    let status: String
-    let threadId: String?
+public struct StudioProjectAutomationRow: Codable, Hashable, Sendable, Identifiable {
+    public let id: String
+    public let kind: String
+    public let name: String
+    public let when: String
+    public let lastRunAt: Double?
+    public let lastRun: String?
+    public let status: String
+    public let threadId: String?
 }
 
-struct StudioProjectSummary: Codable, Hashable, Identifiable {
-    let id: String
-    let slug: String
-    let name: String
-    let icon: String?
-    let color: String?
-    let statusSummary: String
-    let briefPageId: String?
-    let archivedAt: Double?
-    let createdAt: Double
-    let updatedAt: Double
-    let runningCount: Int
-    let needsYouCount: Int
-    let failedCount: Int
-    let unreadCount: Int
-    let threadCount: Int
-    let itemCount: Int
-    let repoCount: Int
-    let threads: [StudioProjectThreadView]
-    let groupIds: [String]
+public struct StudioProjectSummary: Codable, Hashable, Sendable, Identifiable {
+    public let id: String
+    public let slug: String
+    public let name: String
+    public let icon: String?
+    public let color: String?
+    public let statusSummary: String
+    public let briefPageId: String?
+    public let archivedAt: Double?
+    public let createdAt: Double
+    public let updatedAt: Double
+    public let runningCount: Int
+    public let needsYouCount: Int
+    public let failedCount: Int
+    public let unreadCount: Int
+    public let threadCount: Int
+    public let itemCount: Int
+    public let repoCount: Int
+    public let threads: [StudioProjectThreadView]
+    public let groupIds: [String]
 }
 
-struct StudioProjectDetail: Codable, Hashable, Identifiable {
-    let id: String
-    let slug: String
-    let name: String
-    let icon: String?
-    let color: String?
-    let statusSummary: String
-    let brief: String
-    let briefPageId: String?
-    let archivedAt: Double?
-    let createdAt: Double
-    let updatedAt: Double
-    let runningCount: Int
-    let needsYouCount: Int
-    let failedCount: Int
-    let unreadCount: Int
-    let threadCount: Int
-    let itemCount: Int
-    let repoCount: Int
-    let threads: [StudioProjectThreadView]
-    let groupIds: [String]
-    let items: [StudioProjectItemView]
-    let repos: [StudioProjectRepoView]
-    let worklog: [StudioProjectWorklogView]
-    let notes: [StudioProjectNoteView]?
+public struct StudioProjectDetail: Codable, Hashable, Sendable, Identifiable {
+    public let id: String
+    public let slug: String
+    public let name: String
+    public let icon: String?
+    public let color: String?
+    public let statusSummary: String
+    public let brief: String
+    public let briefPageId: String?
+    public let archivedAt: Double?
+    public let createdAt: Double
+    public let updatedAt: Double
+    public let runningCount: Int
+    public let needsYouCount: Int
+    public let failedCount: Int
+    public let unreadCount: Int
+    public let threadCount: Int
+    public let itemCount: Int
+    public let repoCount: Int
+    public let threads: [StudioProjectThreadView]
+    public let groupIds: [String]
+    public let items: [StudioProjectItemView]
+    public let repos: [StudioProjectRepoView]
+    public let worklog: [StudioProjectWorklogView]
+    public let notes: [StudioProjectNoteView]?
 }
 
-struct StudioProjectRef: Codable, Hashable, Identifiable {
-    let id: String
-    let slug: String
-    let name: String
-    let icon: String?
-    let color: String?
+public struct StudioProjectRef: Codable, Hashable, Sendable, Identifiable {
+    public let id: String
+    public let slug: String
+    public let name: String
+    public let icon: String?
+    public let color: String?
 }
 
 private struct StudioProjectsListEnvelope: Codable {
@@ -196,7 +196,7 @@ private struct StudioProjectAutomationTableEnvelope: Codable {
     let rows: [StudioProjectAutomationRow]
 }
 
-extension BBClient {
+public extension BBClient {
     func studioProjectsList(includeArchived: Bool = false) async throws -> [StudioProjectSummary] {
         let env: StudioProjectsListEnvelope = try await rpc("studio", "studio_projects_list", .object([
             "includeArchived": .bool(includeArchived),
@@ -348,12 +348,14 @@ extension BBClient {
 }
 
 @MainActor
-final class StudioProjectsStore: ObservableObject {
-    @Published private(set) var projects: [StudioProjectSummary] = []
-    @Published private(set) var loaded = false
-    @Published private(set) var error: String?
+public final class StudioProjectsStore: ObservableObject {
+    @Published public private(set) var projects: [StudioProjectSummary] = []
+    @Published public private(set) var loaded = false
+    @Published public private(set) var error: String?
 
-    func load(client: BBClient) async {
+    public init() {}
+
+    public func load(client: BBClient) async {
         do {
             projects = try await client.studioProjectsList(includeArchived: false)
             error = nil
@@ -364,7 +366,7 @@ final class StudioProjectsStore: ObservableObject {
         }
     }
 
-    func create(name: String, brief: String = "", client: BBClient) async -> StudioProjectDetail? {
+    public func create(name: String, brief: String = "", client: BBClient) async -> StudioProjectDetail? {
         do {
             let created = try await client.studioProjectCreate(name: name, brief: brief)
             await load(client: client)

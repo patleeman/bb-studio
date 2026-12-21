@@ -38,91 +38,118 @@ struct ConversationsView: View {
     private var multiBot: Bool { bots.count > 1 }
     private var view: BotThreadsView? { store.view(for: bot.id) }
 
+    private var unattachedBotThreads: [(bot: BotSpace, line: BotConversationLine)] {
+        let attachedThreadIds = Set(studioProjects.projects.flatMap { $0.threads.map(\.threadId) })
+        return bots.flatMap { b -> [(bot: BotSpace, line: BotConversationLine)] in
+            let sectionView = store.view(for: b.id)
+            let mainId = BotShell.mainThreadId(b, view: sectionView)
+            return BotShell.lines(sectionView)
+                .filter { $0.threadId != mainId && !removed.contains($0.threadId) && !attachedThreadIds.contains($0.threadId) }
+                .map { (bot: b, line: $0) }
+        }.sorted { $0.line.updatedAt > $1.line.updatedAt }
+    }
+
+    @ViewBuilder
+    private var botsSection: some View {
+        Section("Bots") {
+            ForEach(bots) { sectionBot in
+                botRow(sectionBot)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func botRow(_ sectionBot: BotSpace) -> some View {
+        let sectionView = store.view(for: sectionBot.id)
+        let mainConversation = sectionView?.conversations.first(where: \.isMain)
+        let mainThreadId = mainConversation?.threadId ?? sectionBot.mainThreadId
+        Button {
+            if let mainThreadId {
+                router.openConversation(mainThreadId)
+            } else {
+                router.open(.place(.memory, botId: sectionBot.id))
+            }
+        } label: {
+            HStack(spacing: 10) {
+                Text(sectionBot.avatar)
+                    .font(.body)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(sectionBot.name)
+                        .font(.subheadline.weight(.semibold))
+                        .foregroundStyle(.primary)
+                    if let latest = mainConversation?.latest, !latest.isEmpty {
+                        Text(latest)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
+                }
+                Spacer()
+                if sectionBot.needsYou {
+                    Circle().fill(Color.orange).frame(width: 7, height: 7)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var projectsSection: some View {
+        if !studioProjects.projects.isEmpty {
+            Section("Projects") {
+                ForEach(studioProjects.projects) { project in
+                    NavigationLink {
+                        ProjectDetailView(projectId: project.id, bot: bot, store: store)
+                    } label: {
+                        HStack(spacing: 8) {
+                            Circle()
+                                .fill(project.needsYouCount > 0 ? Color.orange : (project.runningCount > 0 ? Color.green : Color.secondary.opacity(0.45)))
+                                .frame(width: 7, height: 7)
+                            Text(project.name)
+                                .font(.subheadline.weight(.medium))
+                                .lineLimit(1)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var unattachedThreadsSection: some View {
+        let items = unattachedBotThreads
+        if !items.isEmpty {
+            Section("Threads") {
+                ForEach(items, id: \.line.threadId) { item in
+                    Button {
+                        router.openConversation(item.line.threadId)
+                    } label: {
+                        HStack(spacing: 8) {
+                            Circle()
+                                .fill(item.line.needsYou != nil ? Color.orange : (item.line.running ? Color.green : Color.secondary.opacity(0.4)))
+                                .frame(width: 7, height: 7)
+                            Text(item.line.title)
+                                .font(.subheadline)
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                            Spacer()
+                            Text(item.bot.name.split(separator: " ").first.map(String.init) ?? item.bot.name)
+                                .font(.caption2)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 2)
+                                .background(Color.secondary.opacity(0.15), in: Capsule())
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     var body: some View {
         List {
-            Section("Bots") {
-                ForEach(bots) { sectionBot in
-                    let sectionView = store.view(for: sectionBot.id)
-                    let mainThreadId = sectionView?.conversations.first(where: { $0.isMain })?.threadId ?? sectionBot.mainThreadId
-                    Button {
-                        if let mainThreadId {
-                            router.openConversation(mainThreadId)
-                        } else {
-                            router.path = [.place(.memory, botId: sectionBot.id)]
-                        }
-                    } label: {
-                        HStack(spacing: 10) {
-                            Text(sectionBot.avatar)
-                                .font(.body)
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text(sectionBot.name)
-                                    .font(.subheadline.weight(.semibold))
-                                    .foregroundStyle(.primary)
-                                if let main = sectionView?.conversations.first(where: { $0.isMain }), let latest = main.latest, !latest.isEmpty {
-                                    Text(latest)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
-                                }
-                            }
-                            Spacer()
-                            if sectionBot.needsYou {
-                                Circle().fill(Color.orange).frame(width: 7, height: 7)
-                            }
-                        }
-                    }
-                }
-            }
-            if !studioProjects.projects.isEmpty {
-                Section("Projects") {
-                    ForEach(studioProjects.projects) { project in
-                        NavigationLink {
-                            ProjectDetailView(projectId: project.id, bot: bot, store: store)
-                        } label: {
-                            HStack(spacing: 8) {
-                                Circle()
-                                    .fill(project.needsYouCount > 0 ? Color.orange : (project.runningCount > 0 ? Color.green : Color.secondary.opacity(0.45)))
-                                    .frame(width: 7, height: 7)
-                                Text(project.name)
-                                    .font(.subheadline.weight(.medium))
-                                    .lineLimit(1)
-                            }
-                        }
-                    }
-                }
-            }
-            let attachedThreadIds = Set(studioProjects.projects.flatMap { $0.threads.map(\.threadId) })
-            let unattachedBotThreads: [(bot: BotSpace, line: BotConversationLine)] = bots.flatMap { b in
-                BotShell.lines(store.view(for: b.id))
-                    .filter { !$0.isMain && !removed.contains($0.threadId) && !attachedThreadIds.contains($0.threadId) }
-                    .map { (b, $0) }
-            }.sorted { $0.line.updatedAt > $1.line.updatedAt }
-            if !unattachedBotThreads.isEmpty {
-                Section("Threads") {
-                    ForEach(unattachedBotThreads, id: \.line.threadId) { item in
-                        Button {
-                            router.openConversation(item.line.threadId)
-                        } label: {
-                            HStack(spacing: 8) {
-                                Circle()
-                                    .fill(item.line.needsYou != nil ? Color.orange : (item.line.running ? Color.green : Color.secondary.opacity(0.4)))
-                                    .frame(width: 7, height: 7)
-                                Text(item.line.title)
-                                    .font(.subheadline)
-                                    .foregroundStyle(.primary)
-                                    .lineLimit(1)
-                                Spacer()
-                                Text(item.bot.name.split(separator: " ").first.map(String.init) ?? item.bot.name)
-                                    .font(.caption2)
-                                    .padding(.horizontal, 6)
-                                    .padding(.vertical, 2)
-                                    .background(Color.secondary.opacity(0.15), in: Capsule())
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                }
-            }
+            botsSection
+            projectsSection
+            unattachedThreadsSection
             HomeThreadsSection(
                 store: unassigned,
                 councils: councils,
