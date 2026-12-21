@@ -1663,4 +1663,7 @@ export const MIGRATIONS: string[] = [
        created_at INTEGER NOT NULL
      );
    CREATE INDEX IF NOT EXISTS studio_project_worklog_project ON studio_project_worklog (project_id, created_at DESC);`,
+  // Drop legacy tags tables (replaced by Studio Projects).
+  `DROP TABLE IF EXISTS item_tags;
+   DROP TABLE IF EXISTS tags;`,
 ];

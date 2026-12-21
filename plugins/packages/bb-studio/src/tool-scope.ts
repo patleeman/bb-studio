@@ -36,8 +36,8 @@ const DESIGN = ["design_save_style", "design_styles", "design_rename", "design_a
 const CODE = ["code_workspace_open", "code_editor_state", "code_show", "code_edit", "code_comments", "code_comment_reply"];
 const WORKBENCH = ["workbench_list", "workbench_open", "workbench_stage", "workbench_tab", "workbench_arrange"];
 const LOOKS = ["theme", "presence"];
-/** The user's Studio items across kinds: list, tag, move, delete; and the tabs of their Studio workspace. */
-const ITEMS = ["studio_list_items", "studio_tag_items", "studio_move_items", "studio_delete_items"];
+/** The user's Studio items across kinds: list, move, delete; and the tabs of their Studio workspace. */
+const ITEMS = ["studio_list_items", "studio_move_items", "studio_delete_items"];
 const ITEM_TABS = ["studio_workspace", "studio_open_items", "studio_close_tabs"];
 /** What a worker or a runner may never do to the user's items: delete them or move them to another project. */
 const ITEM_CHANGES = ["studio_delete_items", "studio_move_items"];

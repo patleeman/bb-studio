@@ -1,18 +1,44 @@
-import { useSdk } from "@get-bb/plugin-sdk/app";
-import { useCallback, useEffect, useState } from "react";
+import {
+  experimental_NewThreadComposer as NewThreadComposer,
+  experimental_useProviders as useProviders,
+  experimental_useSidebarThreads,
+  useSdk,
+  type NewThreadRequest,
+} from "@get-bb/plugin-sdk/app";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import { Icon, openAppPath } from "../../kit/app/index";
 import { errorMessage } from "../../kit/format";
-import { newConversationPath } from "../conversations/new-conversation";
+import { BotPresence } from "../../presence/ui/BotPresence";
+import { shortAge, type LiveThread } from "../conversations/model";
+import { ProviderMark } from "../conversations/ProviderMark";
 import { useCall, useLive } from "../live";
 import { projectPath } from "./ProjectSidebarList";
 
-type TabKey = "overview" | "context";
+type TabKey = "work" | "docs" | "settings";
+type DocFilter = "all" | "doc" | "design" | "artifact";
 
 interface BbProjectSummary {
   id: string;
   name: string;
   path?: string | null;
+}
+
+const BUSY_LIVE = new Set(["starting", "active", "stopping", "provisioning", "running", "working"]);
+
+function isLiveRunning(t: LiveThread | undefined): boolean {
+  if (!t) return false;
+  if (t.status && BUSY_LIVE.has(t.status)) return true;
+  if (t.runtimeStatus && BUSY_LIVE.has(t.runtimeStatus)) return true;
+  return (t.activeBackgroundAgentCount ?? 0) > 0;
+}
+
+function stripMarkdownNoise(raw: string): string {
+  return raw
+    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+    .replace(/[#*_`>]+/g, "")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 function itemHref(pluginId: string, itemId: string, kind: string): string {
@@ -26,44 +52,47 @@ function itemHref(pluginId: string, itemId: string, kind: string): string {
   return `/plugins/studio/studio/browse`;
 }
 
-function relativeTime(ts: number): string {
-  const diff = Math.max(0, Date.now() - ts);
-  const mins = Math.floor(diff / 60_000);
-  if (mins < 1) return "just now";
-  if (mins < 60) return `${mins}m ago`;
-  const hours = Math.floor(mins / 60);
-  if (hours < 24) return `${hours}h ago`;
-  const days = Math.floor(hours / 24);
-  return `${days}d ago`;
-}
-
 export default function ProjectOverview({ projectId }: { projectId: string }) {
   const sdk = useSdk();
   const call = useCall();
+  const sidebarThreads = experimental_useSidebarThreads();
+  const providersCatalog = useProviders();
+  const providers = providersCatalog.providers;
 
   const detailLive = useLive("studio_projects_get", { projectId }, { pollMs: 12_000 });
   const spacesLive = useLive("bot_spaces", {}, { pollMs: 60_000 });
   const project = detailLive.data?.project ?? null;
   const bots = spacesLive.data?.bots ?? [];
+  const botsById = useMemo(() => new Map(bots.map((b) => [b.id, b])), [bots]);
 
-  const [tab, setTab] = useState<TabKey>("overview");
+  const liveMap = useMemo(() => {
+    const m = new Map<string, LiveThread>();
+    for (const t of sidebarThreads.threads ?? []) {
+      m.set(t.id, t as unknown as LiveThread);
+    }
+    return m;
+  }, [sidebarThreads.threads]);
+
+  const [tab, setTab] = useState<TabKey>("work");
+  const [selectedBotId, setSelectedBotId] = useState<string | null>(null);
   const [briefDraft, setBriefDraft] = useState("");
   const [briefDirty, setBriefDirty] = useState(false);
-  const [statusDraft, setStatusDraft] = useState("");
-  const [editingStatus, setEditingStatus] = useState(false);
-  const [noteDraft, setNoteDraft] = useState("");
-  const [selectedBotId, setSelectedBotId] = useState<string>("");
+  const [docSearch, setDocSearch] = useState("");
+  const [docFilter, setDocFilter] = useState<DocFilter>("all");
   const [busy, setBusy] = useState(false);
-  const [refreshing, setRefreshing] = useState(false);
   const [bbProjects, setBbProjects] = useState<BbProjectSummary[]>([]);
   const [repoPickerOpen, setRepoPickerOpen] = useState(false);
+  const now = Date.now();
 
   useEffect(() => {
     if (project && !briefDirty) setBriefDraft(project.brief);
   }, [project?.id, project?.brief, briefDirty]);
 
   useEffect(() => {
-    if (!selectedBotId && bots.length > 0) setSelectedBotId(bots[0]!.id);
+    if (selectedBotId === null && bots.length > 0) {
+      const primary = bots.find((b) => b.primary) ?? bots[0]!;
+      setSelectedBotId(primary.id);
+    }
   }, [bots, selectedBotId]);
 
   useEffect(() => {
@@ -88,6 +117,30 @@ export default function ProjectOverview({ projectId }: { projectId: string }) {
     };
   }, [repoPickerOpen, sdk]);
 
+  const handleComposeSubmit = useCallback(
+    async (request: NewThreadRequest) => {
+      if (!project) return;
+      try {
+        const res = await call("bot_conversation_start", {
+          botId: selectedBotId,
+          request: {
+            ...request,
+            projectId: request.projectId ?? project.repos[0]?.bbProjectId ?? null,
+          } as never,
+        });
+        await call("studio_projects_attach_thread", {
+          projectId: project.id,
+          threadId: res.threadId,
+        });
+        detailLive.refresh();
+        openAppPath(`/threads/${encodeURIComponent(res.threadId)}`);
+      } catch (err) {
+        toast.error(errorMessage(err));
+      }
+    },
+    [project, selectedBotId, call, detailLive],
+  );
+
   const handleSaveBrief = useCallback(async () => {
     if (!project || busy) return;
     setBusy(true);
@@ -102,61 +155,6 @@ export default function ProjectOverview({ projectId }: { projectId: string }) {
       setBusy(false);
     }
   }, [project, briefDraft, busy, call, detailLive]);
-
-  const handleSaveStatus = useCallback(async () => {
-    if (!project || busy) return;
-    setBusy(true);
-    try {
-      await call("studio_projects_update", { projectId: project.id, statusSummary: statusDraft.trim() });
-      setEditingStatus(false);
-      detailLive.refresh();
-    } catch (err) {
-      toast.error(errorMessage(err));
-    } finally {
-      setBusy(false);
-    }
-  }, [project, statusDraft, busy, call, detailLive]);
-
-  const handleRefreshStatus = useCallback(async () => {
-    if (!project || refreshing) return;
-    setRefreshing(true);
-    try {
-      await call("studio_projects_refresh_status", { projectId: project.id });
-      detailLive.refresh();
-      toast.success("Project status refreshed.");
-    } catch (err) {
-      toast.error(errorMessage(err));
-    } finally {
-      setRefreshing(false);
-    }
-  }, [project, refreshing, call, detailLive]);
-
-  const handleAddWorklog = useCallback(async () => {
-    if (!project || !noteDraft.trim() || busy) return;
-    setBusy(true);
-    try {
-      await call("studio_projects_log_work", {
-        projectId: project.id,
-        summary: noteDraft.trim(),
-      });
-      setNoteDraft("");
-      detailLive.refresh();
-    } catch (err) {
-      toast.error(errorMessage(err));
-    } finally {
-      setBusy(false);
-    }
-  }, [project, noteDraft, busy, call, detailLive]);
-
-  const handleNewThread = useCallback(async () => {
-    if (!project || busy) return;
-    const botId = selectedBotId || bots[0]?.id;
-    if (!botId) {
-      toast.error("No Bot available to start a thread.");
-      return;
-    }
-    openAppPath(newConversationPath(botId, project.repos[0]?.bbProjectId ?? null));
-  }, [project, selectedBotId, bots, busy]);
 
   const handleAttachRepo = useCallback(
     async (repo: BbProjectSummary) => {
@@ -203,6 +201,18 @@ export default function ProjectOverview({ projectId }: { projectId: string }) {
     [project, call, detailLive],
   );
 
+  const handleArchiveThread = useCallback(
+    async (threadId: string) => {
+      try {
+        await sdk.threads.archive({ threadId });
+        detailLive.refresh();
+      } catch (err) {
+        toast.error(errorMessage(err));
+      }
+    },
+    [sdk, detailLive],
+  );
+
   const handleDetachItem = useCallback(
     async (itemKey: string) => {
       if (!project) return;
@@ -216,7 +226,7 @@ export default function ProjectOverview({ projectId }: { projectId: string }) {
     [project, call, detailLive],
   );
 
-  const handleArchive = useCallback(async () => {
+  const handleArchiveProject = useCallback(async () => {
     if (!project || busy) return;
     setBusy(true);
     try {
@@ -232,6 +242,43 @@ export default function ProjectOverview({ projectId }: { projectId: string }) {
       setBusy(false);
     }
   }, [project, busy, call, detailLive]);
+
+  const enrichedThreads = useMemo(() => {
+    if (!project) return [];
+    return project.threads.map((t) => {
+      const lt = liveMap.get(t.threadId);
+      const running = t.status === "running" || isLiveRunning(lt);
+      const needsYou = t.status === "needs-you" || !!lt?.hasPendingInteraction;
+      const failed = t.status === "failed";
+      return {
+        ...t,
+        title: lt?.displayTitle?.trim() || t.title,
+        updatedAt: Math.max(t.updatedAt, lt?.updatedAt ?? 0),
+        providerId: lt?.providerId ?? null,
+        running,
+        needsYou,
+        failed,
+        bucket: needsYou ? ("needs-you" as const) : running ? ("in-progress" as const) : ("active" as const),
+      };
+    });
+  }, [project, liveMap]);
+
+  const groupedThreads = useMemo(() => {
+    const needsYou = enrichedThreads.filter((t) => t.bucket === "needs-you");
+    const inProgress = enrichedThreads.filter((t) => t.bucket === "in-progress");
+    const active = enrichedThreads.filter((t) => t.bucket === "active");
+    return { needsYou, inProgress, active };
+  }, [enrichedThreads]);
+
+  const filteredDocs = useMemo(() => {
+    if (!project) return [];
+    const q = docSearch.trim().toLowerCase();
+    return project.items.filter((item) => {
+      if (docFilter !== "all" && item.kind !== docFilter) return false;
+      if (q && !item.title.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [project, docSearch, docFilter]);
 
   if (detailLive.loading && !project) {
     return (
@@ -251,336 +298,289 @@ export default function ProjectOverview({ projectId }: { projectId: string }) {
 
   const linkedRepoIds = new Set(project.repos.map((r) => r.bbProjectId));
   const availableRepos = bbProjects.filter((r) => !linkedRepoIds.has(r.id));
+  const defaultRepoId = project.repos[0]?.bbProjectId ?? null;
+
+  const renderTaskGroup = (
+    label: string,
+    tone: "warning" | "success" | "muted",
+    rows: typeof enrichedThreads,
+  ) => {
+    if (rows.length === 0) return null;
+    return (
+      <section className="flex flex-col gap-1.5">
+        <div className="flex items-center gap-2 px-1">
+          <span
+            className={`size-1.5 rounded-full ${
+              tone === "warning" ? "bg-warning" : tone === "success" ? "bg-success" : "bg-muted-foreground/40"
+            }`}
+          />
+          <h2 className="text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">
+            {label}
+          </h2>
+        </div>
+        <div className="flex flex-col divide-y divide-border/40 overflow-hidden rounded-xl border border-border/60 bg-card/35">
+          {rows.map((t) => {
+            const botSpace = t.botId ? botsById.get(t.botId) ?? null : null;
+            return (
+              <div
+                key={t.threadId}
+                className="group flex items-center gap-2.5 px-3 py-2.5 transition-colors hover:bg-state-hover"
+              >
+                <button
+                  type="button"
+                  onClick={() => openAppPath(`/threads/${encodeURIComponent(t.threadId)}`)}
+                  className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+                >
+                  <span
+                    className={`inline-flex size-5 shrink-0 items-center justify-center rounded-full ${
+                      t.running
+                        ? "ring-[1.5px] ring-success"
+                        : t.needsYou
+                          ? "ring-[1.5px] ring-warning"
+                          : ""
+                    }`}
+                  >
+                    {botSpace ? (
+                      <BotPresence bot={botSpace} size={18} still={!t.running && !t.needsYou} />
+                    ) : (
+                      <span className="size-2 rounded-full bg-muted-foreground/40" />
+                    )}
+                  </span>
+                  <ProviderMark provider={{ providerId: t.providerId }} providers={providers} />
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-[13.5px] font-medium text-foreground">{t.title}</div>
+                    {t.latest ? (
+                      <div className="truncate text-xs text-muted-foreground">{stripMarkdownNoise(t.latest)}</div>
+                    ) : null}
+                  </div>
+                  <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
+                    {shortAge(t.updatedAt, now)}
+                  </span>
+                </button>
+                <div className="flex items-center gap-0.5 opacity-0 transition-opacity group-hover:opacity-100">
+                  <button
+                    type="button"
+                    title="Archive thread"
+                    onClick={() => void handleArchiveThread(t.threadId)}
+                    className="rounded p-1 text-muted-foreground hover:bg-background/70 hover:text-foreground"
+                  >
+                    <Icon name="Archive" className="size-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    title={`Remove from ${project.name}`}
+                    onClick={() => void handleDetachThread(t.threadId)}
+                    className="rounded p-1 text-muted-foreground hover:bg-background/70 hover:text-foreground"
+                  >
+                    <Icon name="X" className="size-3.5" />
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </section>
+    );
+  };
 
   return (
     <div data-testid="project-overview" className="studio-root flex h-full min-h-0 flex-col overflow-y-auto px-6 py-6">
-      <div className="mx-auto flex w-full max-w-4xl flex-col gap-5">
-        {/* Header */}
-        <header className="flex flex-wrap items-start justify-between gap-3 border-b border-border/60 pb-4">
-          <div className="flex flex-col gap-1">
-            <div className="flex items-center gap-2">
-              <h1 className="text-xl font-semibold tracking-tight text-foreground">
-                {project.name}
-              </h1>
-              {project.archivedAt ? (
-                <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">
-                  Archived
-                </span>
-              ) : null}
-            </div>
-            <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-              {project.runningCount > 0 ? (
-                <span className="inline-flex items-center gap-1 rounded-full bg-success/15 px-2 py-0.5 text-success">
-                  <span className="size-1.5 rounded-full bg-success" />
-                  {project.runningCount} running
-                </span>
-              ) : null}
-              {project.needsYouCount > 0 ? (
-                <span className="inline-flex items-center gap-1 rounded-full bg-warning/15 px-2 py-0.5 text-warning">
-                  <span className="size-1.5 rounded-full bg-warning" />
-                  {project.needsYouCount} needs you
-                </span>
-              ) : null}
-              <span>
-                {project.threadCount} thread{project.threadCount === 1 ? "" : "s"}
-              </span>
-              <span>·</span>
-              <span>
-                {project.itemCount} doc{project.itemCount === 1 ? "" : "s"}
-              </span>
-              <span>·</span>
-              <span>
-                {project.repoCount} repo{project.repoCount === 1 ? "" : "s"}
-              </span>
-            </div>
+      <div className="mx-auto flex w-full max-w-3xl flex-col gap-5">
+        {/* Clean Header */}
+        <header className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5">
+            <h1 className="text-xl font-semibold tracking-tight text-foreground">{project.name}</h1>
+            {project.archivedAt ? (
+              <span className="rounded-full bg-muted px-2 py-0.5 text-[11px] text-muted-foreground">Archived</span>
+            ) : null}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            {bots.length > 0 ? (
-              <div className="flex items-center overflow-hidden rounded-lg border border-border bg-background/60">
-                <select
-                  aria-label="Bot for new thread"
-                  value={selectedBotId}
-                  onChange={(e) => setSelectedBotId(e.target.value)}
-                  className="bg-transparent px-2 py-1.5 text-xs text-foreground outline-none"
-                >
-                  {bots.map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.name}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  disabled={busy}
-                  onClick={() => void handleNewThread()}
-                  className="flex items-center gap-1 border-l border-border bg-foreground/10 px-2.5 py-1.5 text-xs font-medium text-foreground hover:bg-foreground/15 disabled:opacity-50"
-                >
-                  <Icon name="Plus" className="size-3.5" />
-                  New thread
-                </button>
-              </div>
-            ) : null}
+          <div className="flex items-center gap-1 rounded-lg border border-border/70 bg-background/40 p-0.5 text-xs font-medium">
             <button
               type="button"
-              onClick={() => openAppPath(`/plugins/studio/studio/councils/new?projectId=${encodeURIComponent(project.id)}`)}
-              title="Start a Group chat with Bots for this Project"
-              className="flex items-center gap-1 rounded-lg border border-border px-2.5 py-1.5 text-xs text-muted-foreground hover:bg-state-hover hover:text-foreground"
+              onClick={() => setTab("work")}
+              className={`rounded-md px-2.5 py-1 transition-colors ${
+                tab === "work" ? "bg-accent text-foreground" : "text-muted-foreground hover:text-foreground"
+              }`}
             >
-              <Icon name="Users" className="size-3.5" />
-              New group
+              Work
             </button>
             <button
               type="button"
-              disabled={refreshing}
-              onClick={() => void handleRefreshStatus()}
-              title="Refresh Current Status with local decision model"
-              className="flex items-center gap-1 rounded-lg border border-border px-2.5 py-1.5 text-xs text-muted-foreground hover:bg-state-hover hover:text-foreground disabled:opacity-50"
+              onClick={() => setTab("docs")}
+              className={`rounded-md px-2.5 py-1 transition-colors ${
+                tab === "docs" ? "bg-accent text-foreground" : "text-muted-foreground hover:text-foreground"
+              }`}
             >
-              <Icon name="RefreshCw" className={`size-3.5 ${refreshing ? "animate-spin" : ""}`} />
-              Refresh
+              Docs ({project.items.length})
             </button>
             <button
               type="button"
-              disabled={busy}
-              onClick={() => void handleArchive()}
-              className="rounded-lg border border-border px-2.5 py-1.5 text-xs text-muted-foreground hover:bg-state-hover hover:text-foreground disabled:opacity-50"
+              onClick={() => setTab("settings")}
+              className={`rounded-md px-2.5 py-1 transition-colors ${
+                tab === "settings" ? "bg-accent text-foreground" : "text-muted-foreground hover:text-foreground"
+              }`}
             >
-              {project.archivedAt ? "Restore" : "Archive"}
+              Context
             </button>
           </div>
         </header>
 
-        {/* Segmented tabs: Overview (for Patrick) vs Context (quiet tab for Bots) */}
-        <div className="flex items-center gap-1 self-start rounded-lg border border-border/70 bg-background/40 p-0.5 text-xs font-medium">
-          <button
-            type="button"
-            onClick={() => setTab("overview")}
-            className={`rounded-md px-3 py-1 transition-colors ${
-              tab === "overview" ? "bg-accent text-foreground" : "text-muted-foreground hover:text-foreground"
-            }`}
-          >
-            Overview
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab("context")}
-            className={`rounded-md px-3 py-1 transition-colors ${
-              tab === "context" ? "bg-accent text-foreground" : "text-muted-foreground hover:text-foreground"
-            }`}
-          >
-            Context ({project.itemCount + project.repoCount})
-          </button>
-        </div>
-
-        {tab === "overview" ? (
+        {tab === "work" ? (
           <div className="flex flex-col gap-5">
-            {/* Current Status card */}
-            <section className="rounded-xl border border-border/70 bg-card/50 p-4">
-              <div className="mb-1.5 flex items-center justify-between">
-                <h2 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-                  Current Status
-                </h2>
-                {!editingStatus ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setStatusDraft(project.statusSummary);
-                      setEditingStatus(true);
-                    }}
-                    className="text-[11px] text-muted-foreground hover:text-foreground"
-                  >
-                    Edit
-                  </button>
-                ) : null}
-              </div>
-              {editingStatus ? (
-                <div className="flex flex-col gap-2">
-                  <textarea
-                    rows={2}
-                    value={statusDraft}
-                    onChange={(e) => setStatusDraft(e.target.value)}
-                    placeholder="2-line operational status…"
-                    className="w-full rounded-lg border border-border bg-background/80 p-2 text-sm text-foreground outline-none focus:border-ring"
-                  />
-                  <div className="flex justify-end gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setEditingStatus(false)}
-                      className="rounded-md px-2.5 py-1 text-xs text-muted-foreground hover:text-foreground"
-                    >
-                      Cancel
-                    </button>
-                    <button
-                      type="button"
-                      disabled={busy}
-                      onClick={() => void handleSaveStatus()}
-                      className="rounded-md bg-foreground px-2.5 py-1 text-xs font-medium text-background disabled:opacity-50"
-                    >
-                      Save
-                    </button>
-                  </div>
-                </div>
-              ) : (
-                <p className="text-sm leading-relaxed text-foreground/90">
-                  {project.statusSummary || "No status summary yet. Attach a thread or click Refresh to synthesize one."}
-                </p>
-              )}
-            </section>
-
-            {/* Live Threads across all Bots */}
+            {/* Inline Start-Work Composer */}
             <section className="flex flex-col gap-2">
-              <h2 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-                Threads ({project.threads.length})
-              </h2>
-              {project.threads.length === 0 ? (
-                <div className="rounded-xl border border-dashed border-border/60 p-4 text-xs text-muted-foreground">
-                  No threads attached yet. Click <strong>New thread</strong> above or attach any existing thread from its composer footer.
-                </div>
-              ) : (
-                <div className="flex flex-col divide-y divide-border/50 overflow-hidden rounded-xl border border-border/70 bg-card/40">
-                  {project.threads.map((t) => (
-                    <div
-                      key={t.threadId}
-                      className="group flex items-center gap-3 px-3.5 py-2.5 hover:bg-state-hover"
-                    >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1">
+                  {bots.map((b) => {
+                    const active = selectedBotId === b.id;
+                    return (
                       <button
+                        key={b.id}
                         type="button"
-                        onClick={() => openAppPath(`/threads/${encodeURIComponent(t.threadId)}`)}
-                        className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
+                        onClick={() => setSelectedBotId(b.id)}
+                        className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs transition-colors ${
+                          active
+                            ? "border-foreground/40 bg-accent text-foreground font-medium"
+                            : "border-border/60 bg-background/40 text-muted-foreground hover:text-foreground"
+                        }`}
                       >
-                        <span
-                          className={`size-2 shrink-0 rounded-full ${
-                            t.status === "needs-you"
-                              ? "bg-warning"
-                              : t.status === "running"
-                                ? "bg-success"
-                                : t.status === "failed"
-                                  ? "bg-destructive"
-                                  : "bg-muted-foreground/40"
-                          }`}
-                        />
-                        <div className="min-w-0 flex-1">
-                          <div className="flex items-center gap-2">
-                            <span className="truncate text-sm font-medium text-foreground">{t.title}</span>
-                            {t.botName ? (
-                              <span className="shrink-0 rounded bg-foreground/10 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground">
-                                {t.botName}
-                              </span>
-                            ) : null}
-                          </div>
-                          {t.latest ? (
-                            <p className="truncate text-xs text-muted-foreground">{t.latest}</p>
-                          ) : null}
-                        </div>
-                        <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground">
-                          {relativeTime(t.updatedAt)}
-                        </span>
+                        <BotPresence bot={b} size={14} still />
+                        <span>{b.name}</span>
                       </button>
-                      <button
-                        type="button"
-                        title="Detach thread from project"
-                        onClick={() => void handleDetachThread(t.threadId)}
-                        className="rounded p-1 text-muted-foreground opacity-0 hover:bg-background/80 hover:text-foreground group-hover:opacity-100"
-                      >
-                        <Icon name="X" className="size-3.5" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
-            </section>
-
-            {/* Linked Repos summary */}
-            {project.repos.length > 0 ? (
-              <section className="flex flex-col gap-2">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-                    Linked Repos
-                  </h2>
+                    );
+                  })}
                   <button
                     type="button"
-                    onClick={() => setTab("context")}
-                    className="text-[11px] text-muted-foreground hover:text-foreground"
+                    onClick={() => setSelectedBotId(null)}
+                    className={`rounded-full border px-2.5 py-0.5 text-xs transition-colors ${
+                      selectedBotId === null
+                        ? "border-foreground/40 bg-accent text-foreground font-medium"
+                        : "border-border/60 bg-background/40 text-muted-foreground hover:text-foreground"
+                    }`}
                   >
-                    Manage
+                    Neutral
                   </button>
                 </div>
-                <div className="flex flex-wrap gap-2">
-                  {project.repos.map((repo) => (
-                    <span
-                      key={repo.bbProjectId}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-border/70 bg-card/50 px-2.5 py-1 text-xs text-foreground"
-                    >
-                      <Icon name="FolderGit2" className="size-3.5 text-muted-foreground" />
-                      <span>{repo.repoName}</span>
-                    </span>
+                <button
+                  type="button"
+                  onClick={() => openAppPath(`/plugins/studio/studio/councils/new?projectId=${encodeURIComponent(project.id)}`)}
+                  className="inline-flex items-center gap-1 rounded-full border border-border/60 px-2.5 py-0.5 text-xs text-muted-foreground hover:bg-state-hover hover:text-foreground"
+                >
+                  <Icon name="Users" className="size-3" />
+                  New group
+                </button>
+              </div>
+              <NewThreadComposer
+                key={`${project.id}:${selectedBotId ?? "neutral"}:${defaultRepoId ?? ""}`}
+                className="studio-conversation-composer"
+                layout="document"
+                draftKey={`studio-project-new:${project.id}`}
+                placeholder={`Start a task in ${project.name}…`}
+                {...(defaultRepoId ? { defaultProjectId: defaultRepoId } : {})}
+                onSubmit={handleComposeSubmit}
+              />
+            </section>
+
+            {/* Orca-style Status-Grouped Tasks */}
+            {renderTaskGroup("Needs You", "warning", groupedThreads.needsYou)}
+            {renderTaskGroup("In Progress", "success", groupedThreads.inProgress)}
+            {renderTaskGroup("Active", "muted", groupedThreads.active)}
+
+            {/* Clean Activity Timeline */}
+            {project.worklog.length > 0 ? (
+              <section className="flex flex-col gap-2">
+                <h2 className="px-1 text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">
+                  Activity
+                </h2>
+                <div className="flex flex-col gap-1.5 border-l border-border/50 pl-3">
+                  {project.worklog.slice(0, 10).map((entry) => (
+                    <div key={entry.id} className="flex items-baseline gap-2 text-xs">
+                      <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground/75">
+                        {shortAge(entry.createdAt, now)}
+                      </span>
+                      {entry.botName ? (
+                        <span className="shrink-0 font-medium text-foreground/85">{entry.botName}</span>
+                      ) : null}
+                      <span className="min-w-0 flex-1 truncate text-muted-foreground">
+                        {stripMarkdownNoise(entry.summary)}
+                      </span>
+                    </div>
                   ))}
                 </div>
               </section>
             ) : null}
-
-            {/* Recent Work Log */}
-            <section className="flex flex-col gap-2">
-              <h2 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-                Recent Work Log
-              </h2>
-              <form
-                onSubmit={(e) => {
-                  e.preventDefault();
-                  void handleAddWorklog();
-                }}
-                className="flex items-center gap-2"
-              >
-                <input
-                  type="text"
-                  value={noteDraft}
-                  onChange={(e) => setNoteDraft(e.target.value)}
-                  placeholder="Log a milestone, decision, or note…"
-                  className="min-w-0 flex-1 rounded-lg border border-border/70 bg-background/60 px-3 py-1.5 text-xs text-foreground outline-none focus:border-ring"
-                />
-                <button
-                  type="submit"
-                  disabled={!noteDraft.trim() || busy}
-                  className="rounded-lg border border-border px-3 py-1.5 text-xs font-medium text-foreground hover:bg-state-hover disabled:opacity-40"
-                >
-                  Log
-                </button>
-              </form>
-              {project.worklog.length === 0 ? (
-                <p className="text-xs text-muted-foreground">
-                  Work log entries are recorded automatically when attached threads finish work, or manually above.
-                </p>
-              ) : (
-                <div className="flex flex-col gap-1.5">
-                  {project.worklog.map((entry) => (
-                    <div
-                      key={entry.id}
-                      className="flex items-start gap-2.5 rounded-lg border border-border/50 bg-card/30 px-3 py-2 text-xs"
+          </div>
+        ) : tab === "docs" ? (
+          /* Searchable Project Docs & Artifacts Browser */
+          <div className="flex flex-col gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                type="search"
+                value={docSearch}
+                onChange={(e) => setDocSearch(e.target.value)}
+                placeholder={`Search ${project.items.length} docs in ${project.name}…`}
+                className="min-w-[200px] flex-1 rounded-lg border border-border/70 bg-background/60 px-3 py-1.5 text-xs text-foreground outline-none focus:border-ring"
+              />
+              <div className="flex items-center gap-1 text-xs">
+                {(["all", "doc", "design", "artifact"] as const).map((k) => (
+                  <button
+                    key={k}
+                    type="button"
+                    onClick={() => setDocFilter(k)}
+                    className={`rounded-md px-2 py-1 capitalize transition-colors ${
+                      docFilter === k ? "bg-accent text-foreground font-medium" : "text-muted-foreground hover:text-foreground"
+                    }`}
+                  >
+                    {k === "doc" ? "Pages" : k === "all" ? "All" : `${k}s`}
+                  </button>
+                ))}
+              </div>
+            </div>
+            {filteredDocs.length === 0 ? (
+              <p className="py-8 text-center text-xs text-muted-foreground">No matching docs.</p>
+            ) : (
+              <div className="flex flex-col divide-y divide-border/40 overflow-hidden rounded-xl border border-border/60 bg-card/35">
+                {filteredDocs.map((item) => (
+                  <div
+                    key={item.itemKey}
+                    className="group flex items-center justify-between gap-2 px-3.5 py-2 text-xs hover:bg-state-hover"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => openAppPath(itemHref(item.pluginId, item.itemId, item.kind))}
+                      className="flex min-w-0 flex-1 items-center gap-2.5 text-left"
                     >
-                      <span className="mt-0.5 shrink-0 text-[11px] tabular-nums text-muted-foreground">
-                        {relativeTime(entry.createdAt)}
+                      <span className="w-14 shrink-0 text-[10px] font-medium uppercase text-muted-foreground">
+                        {item.kind === "doc" ? "Page" : item.kind}
                       </span>
-                      <p className="min-w-0 flex-1 text-foreground/90">{entry.summary}</p>
-                      {entry.botName ? (
-                        <span className="shrink-0 rounded bg-foreground/8 px-1.5 py-0.5 text-[10px] text-muted-foreground">
-                          {entry.botName}
-                        </span>
-                      ) : null}
-                    </div>
-                  ))}
-                </div>
-              )}
-            </section>
+                      <span className="truncate font-medium text-foreground">{item.title}</span>
+                    </button>
+                    {item.updatedAt ? (
+                      <span className="shrink-0 text-[11px] tabular-nums text-muted-foreground/70">
+                        {shortAge(item.updatedAt, now)}
+                      </span>
+                    ) : null}
+                    <button
+                      type="button"
+                      title="Remove from project"
+                      onClick={() => void handleDetachItem(item.itemKey)}
+                      className="rounded p-1 text-muted-foreground opacity-0 hover:bg-background/70 hover:text-foreground group-hover:opacity-100"
+                    >
+                      <Icon name="X" className="size-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         ) : (
-          /* Context Tab (quiet tab for Bots) */
+          /* Quiet Context & Settings Tab */
           <div className="flex flex-col gap-5">
-            {/* Editable Brief */}
             <section className="flex flex-col gap-2">
               <div className="flex items-center justify-between">
-                <h2 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-                  Project Brief
+                <h2 className="text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">
+                  Project Brief (shared with Bots)
                 </h2>
                 {briefDirty ? (
                   <button
@@ -589,7 +589,7 @@ export default function ProjectOverview({ projectId }: { projectId: string }) {
                     onClick={() => void handleSaveBrief()}
                     className="rounded-md bg-foreground px-2.5 py-1 text-xs font-medium text-background disabled:opacity-50"
                   >
-                    Save brief
+                    Save
                   </button>
                 ) : null}
               </div>
@@ -600,15 +600,14 @@ export default function ProjectOverview({ projectId }: { projectId: string }) {
                   setBriefDraft(e.target.value);
                   setBriefDirty(true);
                 }}
-                placeholder="Goals, architecture, key constraints, and links any Bot should know when working on this Project…"
+                placeholder="Goals, architecture, constraints, and links any Bot should know…"
                 className="w-full rounded-xl border border-border/70 bg-background/60 p-3 font-mono text-xs leading-relaxed text-foreground outline-none focus:border-ring"
               />
             </section>
 
-            {/* Linked Repos */}
             <section className="flex flex-col gap-2">
               <div className="flex items-center justify-between">
-                <h2 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
+                <h2 className="text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">
                   Linked Repos ({project.repos.length})
                 </h2>
                 <button
@@ -637,12 +636,8 @@ export default function ProjectOverview({ projectId }: { projectId: string }) {
                   )}
                 </div>
               ) : null}
-              {project.repos.length === 0 ? (
-                <p className="text-xs text-muted-foreground">
-                  No git repos linked. Projects can have 0, 1, or multiple repos.
-                </p>
-              ) : (
-                <div className="flex flex-col divide-y divide-border/50 rounded-xl border border-border/70 bg-card/40">
+              {project.repos.length > 0 ? (
+                <div className="flex flex-col divide-y divide-border/40 rounded-xl border border-border/60 bg-card/35">
                   {project.repos.map((repo) => (
                     <div key={repo.bbProjectId} className="flex items-center justify-between gap-2 px-3.5 py-2 text-xs">
                       <div className="min-w-0">
@@ -661,47 +656,21 @@ export default function ProjectOverview({ projectId }: { projectId: string }) {
                     </div>
                   ))}
                 </div>
+              ) : (
+                <p className="text-xs text-muted-foreground">No git repos linked.</p>
               )}
             </section>
 
-            {/* Attached Docs & Studio Items */}
-            <section className="flex flex-col gap-2">
-              <h2 className="text-xs font-semibold tracking-wide text-muted-foreground uppercase">
-                Attached Docs ({project.items.length})
-              </h2>
-              {project.items.length === 0 ? (
-                <p className="text-xs text-muted-foreground">
-                  Pages, Designs, Drawings, Artifacts, and Recordings created in attached threads automatically appear here.
-                </p>
-              ) : (
-                <div className="flex flex-col divide-y divide-border/50 rounded-xl border border-border/70 bg-card/40">
-                  {project.items.map((item) => (
-                    <div
-                      key={item.itemKey}
-                      className="group flex items-center justify-between gap-2 px-3.5 py-2 text-xs hover:bg-state-hover"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => openAppPath(itemHref(item.pluginId, item.itemId, item.kind))}
-                        className="flex min-w-0 flex-1 items-center gap-2 text-left"
-                      >
-                        <span className="rounded bg-foreground/10 px-1.5 py-0.5 text-[10px] uppercase text-muted-foreground">
-                          {item.kind}
-                        </span>
-                        <span className="truncate font-medium text-foreground">{item.title}</span>
-                      </button>
-                      <button
-                        type="button"
-                        title="Detach doc"
-                        onClick={() => void handleDetachItem(item.itemKey)}
-                        className="rounded p-1 text-muted-foreground opacity-0 hover:bg-background/80 hover:text-foreground group-hover:opacity-100"
-                      >
-                        <Icon name="X" className="size-3.5" />
-                      </button>
-                    </div>
-                  ))}
-                </div>
-              )}
+            <section className="flex items-center justify-between border-t border-border/50 pt-4">
+              <span className="text-xs text-muted-foreground">Archive hides this Project from the sidebar without deleting threads or docs.</span>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => void handleArchiveProject()}
+                className="rounded-lg border border-border px-3 py-1.5 text-xs text-muted-foreground hover:bg-state-hover hover:text-foreground disabled:opacity-50"
+              >
+                {project.archivedAt ? "Restore project" : "Archive project"}
+              </button>
             </section>
           </div>
         )}

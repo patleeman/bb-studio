@@ -1,17 +1,32 @@
 import { useCallback, useMemo, useState } from "react";
 import { toast } from "sonner";
+import type { BotSpace } from "../../bot/threads-contract";
 import type { CouncilSummary } from "../../councils/contract";
 import type { StudioProjectSummary } from "../../projects/contract";
-import { Icon, openAppPath } from "../../kit/app/index";
+import { Icon, openAppPath, Tooltip } from "../../kit/app/index";
 import {
   ContextMenu,
   ContextMenuContent,
   ContextMenuItem,
   ContextMenuSeparator,
+  ContextMenuSub,
+  ContextMenuSubContent,
+  ContextMenuSubTrigger,
   ContextMenuTrigger,
 } from "../../kit/ui/context-menu";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "../../kit/ui/dropdown-menu";
 import { errorMessage } from "../../kit/format";
 import { usePathname } from "../../kit/app/route";
+import { BotPresence } from "../../presence/ui/BotPresence";
+import type { ProviderCatalogEntry } from "../bot/ProviderStatusMark";
+import { shortAge, type LiveThread } from "../conversations/model";
+import { ProviderMark } from "../conversations/ProviderMark";
 import { useCall, useLive } from "../live";
 
 export const PROJECTS_SUBPATH = "projects";
@@ -19,6 +34,14 @@ export const projectPath = (projectId: string) =>
   `/plugins/studio/studio/${PROJECTS_SUBPATH}/${encodeURIComponent(projectId)}`;
 
 const COLLAPSED_KEY = "bb.studio.collapsedProjects";
+const BUSY_LIVE = new Set(["starting", "active", "stopping", "provisioning", "running", "working"]);
+
+function isLiveRunning(t: LiveThread | undefined): boolean {
+  if (!t) return false;
+  if (t.status && BUSY_LIVE.has(t.status)) return true;
+  if (t.runtimeStatus && BUSY_LIVE.has(t.runtimeStatus)) return true;
+  return (t.activeBackgroundAgentCount ?? 0) > 0;
+}
 
 function readCollapsedProjects(): Set<string> {
   try {
@@ -39,31 +62,53 @@ function writeCollapsedProjects(ids: Set<string>): void {
   }
 }
 
-/**
- * Unified sidebar `Projects` section:
- * - Projects start expanded so threads are 1 click away (collapse state persisted).
- * - Clean single-line headers (no emojis, no thread count numbers, no 2nd-line descriptions).
- * - Live status dot only when something is running, waiting on you, or failed.
- */
-export function ProjectSidebarList({
-  activeThreadId,
-  onOpenThread,
-}: {
+export interface ProjectSidebarListProps {
+  bots: readonly BotSpace[];
+  live: ReadonlyMap<string, LiveThread>;
+  providers: readonly ProviderCatalogEntry[];
+  now: number;
   activeThreadId: string | null;
   onOpenThread: (threadId: string) => void;
-}) {
+  onPrefetchThread?: (threadId: string) => void;
+  onArchiveThread?: (threadId: string) => void;
+  onDeleteThread?: (threadId: string) => void;
+  onNewThreadInProject?: (projectId: string, defaultBotId: string | null) => void;
+}
+
+/**
+ * Unified sidebar `Projects` section:
+ * - Projects start expanded so threads are 1 click away.
+ * - Hover `+` on every Project header creates a new thread right in that Project.
+ * - Each thread shows the Bot's living presence icon on the left (animated + ringed when running/needs-you),
+ *   the Provider mark, relative time, hover Archive / `···` menu, and full right-click ContextMenu.
+ */
+export function ProjectSidebarList({
+  bots,
+  live: liveThreads,
+  providers,
+  now,
+  activeThreadId,
+  onOpenThread,
+  onPrefetchThread,
+  onArchiveThread,
+  onDeleteThread,
+  onNewThreadInProject,
+}: ProjectSidebarListProps) {
   const pathname = usePathname();
   const call = useCall();
-  const live = useLive("studio_projects_list", { includeArchived: false }, { pollMs: 15_000 });
+  const projectsLive = useLive("studio_projects_list", { includeArchived: false }, { pollMs: 15_000 });
   const councilsLive = useLive("councils.list", {}, { pollMs: 15_000 });
   const [collapsed, setCollapsed] = useState<Set<string>>(readCollapsedProjects);
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState("");
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState("");
+  const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const projects = live.data?.projects ?? [];
+  const projects = projectsLive.data?.projects ?? [];
+  const botsById = useMemo(() => new Map(bots.map((b) => [b.id, b])), [bots]);
+  const primaryBotId = useMemo(() => bots.find((b) => b.primary)?.id ?? bots[0]?.id ?? null, [bots]);
 
   const groupsByProject = useMemo(() => {
     const byId = new Map((councilsLive.data?.councils ?? []).map((g) => [g.id, g]));
@@ -87,6 +132,11 @@ export function ProjectSidebarList({
     });
   }, []);
 
+  const cancelCreate = useCallback(() => {
+    setCreating(false);
+    setNewName("");
+  }, []);
+
   const handleCreate = useCallback(async () => {
     const trimmed = newName.trim();
     if (!trimmed || busy) return;
@@ -95,14 +145,14 @@ export function ProjectSidebarList({
       const res = await call("studio_projects_create", { name: trimmed });
       setNewName("");
       setCreating(false);
-      live.refresh();
+      projectsLive.refresh();
       openAppPath(projectPath(res.project.id));
     } catch (err) {
       toast.error(errorMessage(err));
     } finally {
       setBusy(false);
     }
-  }, [newName, busy, call, live]);
+  }, [newName, busy, call, projectsLive]);
 
   const handleRenameSubmit = useCallback(async () => {
     const trimmed = renameDraft.trim();
@@ -114,51 +164,63 @@ export function ProjectSidebarList({
     try {
       await call("studio_projects_update", { projectId: renamingId, name: trimmed });
       setRenamingId(null);
-      live.refresh();
+      projectsLive.refresh();
     } catch (err) {
       toast.error(errorMessage(err));
     } finally {
       setBusy(false);
     }
-  }, [renamingId, renameDraft, busy, call, live]);
+  }, [renamingId, renameDraft, busy, call, projectsLive]);
 
-  const handleRefreshStatus = useCallback(
-    async (projectId: string) => {
-      try {
-        await call("studio_projects_refresh_status", { projectId });
-        live.refresh();
-        toast.success("Status refreshed.");
-      } catch (err) {
-        toast.error(errorMessage(err));
-      }
-    },
-    [call, live],
-  );
-
-  const handleArchive = useCallback(
+  const handleArchiveProject = useCallback(
     async (project: StudioProjectSummary) => {
       try {
         await call("studio_projects_archive", { projectId: project.id, archived: true });
-        live.refresh();
+        projectsLive.refresh();
         toast.success(`Archived "${project.name}".`);
       } catch (err) {
         toast.error(errorMessage(err));
       }
     },
-    [call, live],
+    [call, projectsLive],
   );
 
-  const handleDelete = useCallback(
+  const handleDeleteProject = useCallback(
     async (project: StudioProjectSummary) => {
       try {
         await call("studio_projects_delete", { projectId: project.id });
-        live.refresh();
+        projectsLive.refresh();
         toast.success(`Deleted "${project.name}".`);
       } catch (err) {
         toast.error(errorMessage(err));
       }
     },
-    [call, live],
+    [call, projectsLive],
+  );
+
+  const handleDetachThread = useCallback(
+    async (projectId: string, threadId: string) => {
+      try {
+        await call("studio_projects_detach_thread", { projectId, threadId });
+        projectsLive.refresh();
+      } catch (err) {
+        toast.error(errorMessage(err));
+      }
+    },
+    [call, projectsLive],
+  );
+
+  const handleMoveThread = useCallback(
+    async (fromProjectId: string, toProjectId: string, threadId: string) => {
+      try {
+        await call("studio_projects_attach_thread", { projectId: toProjectId, threadId });
+        await call("studio_projects_detach_thread", { projectId: fromProjectId, threadId });
+        projectsLive.refresh();
+      } catch (err) {
+        toast.error(errorMessage(err));
+      }
+    },
+    [call, projectsLive],
   );
 
   return (
@@ -167,15 +229,17 @@ export function ProjectSidebarList({
         <span className="text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">
           Projects
         </span>
-        <button
-          type="button"
-          data-studio-no-drag="all"
-          onClick={() => setCreating((v) => !v)}
-          title="New Project"
-          className="flex size-5 items-center justify-center rounded-md text-muted-foreground hover:bg-state-hover hover:text-foreground"
-        >
-          <Icon name="Plus" className="size-3.5" />
-        </button>
+        <Tooltip label="New Project" side="top">
+          <button
+            type="button"
+            data-studio-no-drag="all"
+            onClick={() => (creating ? cancelCreate() : setCreating(true))}
+            aria-label="New Project"
+            className="flex size-5 items-center justify-center rounded-md text-muted-foreground hover:bg-state-hover hover:text-foreground"
+          >
+            <Icon name={creating ? "X" : "Plus"} className="size-3.5" />
+          </button>
+        </Tooltip>
       </div>
 
       {creating ? (
@@ -184,6 +248,7 @@ export function ProjectSidebarList({
             e.preventDefault();
             void handleCreate();
           }}
+          data-vim-passthrough=""
           className="mx-1 mb-1 flex items-center gap-1 rounded-lg border border-border bg-background/80 px-2 py-1"
         >
           <input
@@ -191,10 +256,11 @@ export function ProjectSidebarList({
             autoFocus
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
-            onKeyDown={(e) => {
+            onKeyDownCapture={(e) => {
               if (e.key === "Escape") {
-                setCreating(false);
-                setNewName("");
+                e.preventDefault();
+                e.stopPropagation();
+                cancelCreate();
               }
             }}
             placeholder="Project name…"
@@ -207,6 +273,14 @@ export function ProjectSidebarList({
           >
             Add
           </button>
+          <button
+            type="button"
+            aria-label="Cancel creating project"
+            onClick={cancelCreate}
+            className="flex size-5 items-center justify-center rounded text-muted-foreground hover:bg-state-hover hover:text-foreground"
+          >
+            <Icon name="X" className="size-3" />
+          </button>
         </form>
       ) : null}
 
@@ -218,6 +292,9 @@ export function ProjectSidebarList({
         const isOpen = hasChildren && !collapsed.has(project.id);
         const isRenaming = renamingId === project.id;
 
+        const anyRunning = project.runningCount > 0 || project.threads.some((t) => isLiveRunning(liveThreads.get(t.threadId)));
+        const anyNeedsYou = project.needsYouCount > 0 || project.threads.some((t) => liveThreads.get(t.threadId)?.hasPendingInteraction);
+
         return (
           <div key={project.id} className="flex flex-col">
             <ContextMenu>
@@ -226,7 +303,7 @@ export function ProjectSidebarList({
                   data-testid="project-sidebar-row"
                   data-project-id={project.id}
                   data-studio-no-drag="all"
-                  className={`group flex h-7 items-center gap-1 rounded-md px-1 text-left transition-colors ${
+                  className={`group/proj flex h-7 items-center gap-1 rounded-md px-1 text-left transition-colors ${
                     isSelected ? "bg-accent text-foreground" : "text-foreground/90 hover:bg-state-hover"
                   }`}
                 >
@@ -249,7 +326,8 @@ export function ProjectSidebarList({
                         e.preventDefault();
                         void handleRenameSubmit();
                       }}
-                      className="flex min-w-0 flex-1 items-center"
+                      data-vim-passthrough=""
+                      className="flex min-w-0 flex-1 items-center gap-1"
                     >
                       <input
                         type="text"
@@ -257,32 +335,58 @@ export function ProjectSidebarList({
                         value={renameDraft}
                         onChange={(e) => setRenameDraft(e.target.value)}
                         onBlur={() => void handleRenameSubmit()}
-                        onKeyDown={(e) => {
-                          if (e.key === "Escape") setRenamingId(null);
+                        onKeyDownCapture={(e) => {
+                          if (e.key === "Escape") {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            setRenamingId(null);
+                          }
                         }}
                         className="min-w-0 flex-1 rounded border border-ring bg-background px-1.5 py-0.5 text-xs text-foreground outline-none"
                       />
                     </form>
                   ) : (
-                    <button
-                      type="button"
-                      onClick={() => openAppPath(href)}
-                      className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
-                    >
-                      <span className="truncate text-[12.5px] font-semibold">{project.name}</span>
-                      {project.needsYouCount > 0 ? (
-                        <span aria-label="Needs you" className="size-1.5 shrink-0 rounded-full bg-warning" />
-                      ) : project.runningCount > 0 ? (
-                        <span aria-label="Running" className="size-2 shrink-0 animate-spin rounded-full border-[1.5px] border-success border-r-transparent" />
-                      ) : project.failedCount > 0 ? (
-                        <span aria-label="Failed" className="size-1.5 shrink-0 rounded-full bg-destructive" />
-                      ) : null}
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => openAppPath(href)}
+                        className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+                      >
+                        <span className="truncate text-[12.5px] font-semibold">{project.name}</span>
+                        {!isOpen && anyNeedsYou ? (
+                          <span aria-label="Needs you" className="size-1.5 shrink-0 rounded-full bg-warning" />
+                        ) : !isOpen && anyRunning ? (
+                          <span aria-label="Running" className="size-2 shrink-0 animate-spin rounded-full border-[1.5px] border-success border-r-transparent" />
+                        ) : null}
+                      </button>
+                      <Tooltip label={`New thread in ${project.name}`} side="top">
+                        <button
+                          type="button"
+                          aria-label={`New thread in ${project.name}`}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            if (onNewThreadInProject) onNewThreadInProject(project.id, primaryBotId);
+                            else openAppPath(href);
+                          }}
+                          className="flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground opacity-0 hover:bg-background/60 hover:text-foreground group-hover/proj:opacity-100 focus-visible:opacity-100"
+                        >
+                          <Icon name="Plus" className="size-3.5" />
+                        </button>
+                      </Tooltip>
+                    </>
                   )}
                 </div>
               </ContextMenuTrigger>
               <ContextMenuContent>
-                <ContextMenuItem onSelect={() => openAppPath(href)}>Open overview</ContextMenuItem>
+                <ContextMenuItem onSelect={() => openAppPath(href)}>Open project</ContextMenuItem>
+                <ContextMenuItem
+                  onSelect={() => {
+                    if (onNewThreadInProject) onNewThreadInProject(project.id, primaryBotId);
+                    else openAppPath(href);
+                  }}
+                >
+                  New thread in project
+                </ContextMenuItem>
                 <ContextMenuItem
                   onSelect={() => openAppPath(`/plugins/studio/studio/councils/new?projectId=${encodeURIComponent(project.id)}`)}
                 >
@@ -296,15 +400,10 @@ export function ProjectSidebarList({
                 >
                   Rename…
                 </ContextMenuItem>
-                <ContextMenuItem onSelect={() => void handleRefreshStatus(project.id)}>
-                  Refresh status
-                </ContextMenuItem>
                 <ContextMenuSeparator />
-                <ContextMenuItem onSelect={() => void handleArchive(project)}>
-                  Archive
-                </ContextMenuItem>
+                <ContextMenuItem onSelect={() => void handleArchiveProject(project)}>Archive</ContextMenuItem>
                 <ContextMenuItem
-                  onSelect={() => void handleDelete(project)}
+                  onSelect={() => void handleDeleteProject(project)}
                   className="text-destructive focus:bg-destructive/15 focus:text-destructive"
                 >
                   Delete
@@ -313,7 +412,7 @@ export function ProjectSidebarList({
             </ContextMenu>
 
             {isOpen ? (
-              <div className="ml-3.5 flex flex-col gap-0.5 border-l border-border/40 pl-2 pb-1">
+              <div className="ml-3.5 flex flex-col gap-0.5 border-l border-border/40 pl-1.5 pb-1">
                 {projectGroups.map((group) => {
                   const groupHref = `/plugins/studio/studio/councils/${encodeURIComponent(group.id)}`;
                   const active = pathname === groupHref;
@@ -323,47 +422,204 @@ export function ProjectSidebarList({
                       type="button"
                       onClick={() => openAppPath(groupHref)}
                       className={`flex h-7 items-center gap-1.5 rounded-md px-1.5 text-left text-[12.5px] transition-colors ${
-                        active ? "bg-accent text-foreground" : "text-foreground/80 hover:bg-state-hover hover:text-foreground"
-                      }`}
-                    >
-                      <Icon name="Users" className="size-3 shrink-0 opacity-70" />
-                      <span className="min-w-0 flex-1 truncate">{group.title}</span>
-                      <span className="shrink-0 text-[10px] text-muted-foreground">
-                        {group.members.map((m) => m.name.split(/\s+/u)[0]).slice(0, 2).join(", ")}
-                      </span>
-                    </button>
-                  );
-                })}
-                {project.threads.slice(0, 8).map((thread) => {
-                  const active = thread.threadId === activeThreadId;
-                  return (
-                    <button
-                      key={thread.threadId}
-                      type="button"
-                      onClick={() => onOpenThread(thread.threadId)}
-                      className={`flex flex-col rounded-md px-1.5 py-1 text-left transition-colors ${
                         active ? "bg-accent text-foreground" : "text-foreground/85 hover:bg-state-hover hover:text-foreground"
                       }`}
                     >
-                      <div className="flex items-center gap-1.5">
-                        {thread.status === "needs-you" ? (
-                          <span className="size-1.5 shrink-0 rounded-full bg-warning" />
-                        ) : thread.status === "running" ? (
-                          <span className="size-2 shrink-0 animate-spin rounded-full border-[1.5px] border-success border-r-transparent" />
-                        ) : thread.status === "failed" ? (
-                          <span className="size-1.5 shrink-0 rounded-full bg-destructive" />
-                        ) : null}
-                        <span className="min-w-0 flex-1 truncate text-[12.5px]">{thread.title}</span>
-                        {thread.botName ? (
-                          <span className="shrink-0 text-[10px] text-muted-foreground/80">
-                            {thread.botName.split(/\s+/u)[0]}
-                          </span>
-                        ) : null}
-                      </div>
-                      {thread.latest ? (
-                        <p className="truncate text-[11px] text-muted-foreground/75">{thread.latest}</p>
-                      ) : null}
+                      {group.runningCount > 0 ? (
+                        <span className="size-2.5 shrink-0 animate-spin rounded-full border-[1.5px] border-success border-r-transparent" />
+                      ) : group.needsInputCount > 0 ? (
+                        <span className="size-2 shrink-0 rounded-full bg-warning" />
+                      ) : (
+                        <Icon name="Users" className="size-3.5 shrink-0 opacity-70" />
+                      )}
+                      <span className="min-w-0 flex-1 truncate">{group.title}</span>
                     </button>
+                  );
+                })}
+                {project.threads.slice(0, 10).map((thread) => {
+                  const lt = liveThreads.get(thread.threadId);
+                  const active = thread.threadId === activeThreadId;
+                  const running = thread.status === "running" || isLiveRunning(lt);
+                  const needsYou = thread.status === "needs-you" || !!lt?.hasPendingInteraction;
+                  const failed = thread.status === "failed";
+                  const unread = thread.unread || !!lt?.isUnread;
+                  const title = lt?.displayTitle?.trim() || thread.title;
+                  const updatedAt = Math.max(thread.updatedAt, lt?.updatedAt ?? 0);
+                  const botSpace = thread.botId ? botsById.get(thread.botId) ?? null : null;
+                  const menuKey = `${project.id}:${thread.threadId}`;
+                  const menuOpen = openMenuId === menuKey;
+                  const otherProjects = projects.filter((p) => p.id !== project.id);
+
+                  return (
+                    <ContextMenu key={thread.threadId}>
+                      <ContextMenuTrigger asChild>
+                        <div className="group/trow relative flex items-center">
+                          <button
+                            type="button"
+                            data-sidebar-nav-item=""
+                            data-thread-id={thread.threadId}
+                            aria-current={active ? "page" : undefined}
+                            onMouseEnter={() => onPrefetchThread?.(thread.threadId)}
+                            onClick={() => onOpenThread(thread.threadId)}
+                            className={`flex w-full min-w-0 flex-col rounded-md px-1.5 py-1 text-left outline-none transition-colors hover:bg-state-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-[current=page]:bg-state-active ${
+                              needsYou ? "bg-warning/10 shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--warning)_45%,transparent)]" : ""
+                            } ${menuOpen ? "bg-state-hover pr-11" : "group-hover/trow:pr-11 group-focus-within/trow:pr-11"}`}
+                          >
+                            <div className="flex min-w-0 items-center gap-1.5">
+                              {/* Bot icon on the left acts as both Bot identity AND running/needs-you indicator */}
+                              <span
+                                title={
+                                  botSpace
+                                    ? `${botSpace.name}${running ? " · working" : needsYou ? " · needs you" : ""}`
+                                    : running
+                                      ? "Working"
+                                      : needsYou
+                                        ? "Needs you"
+                                        : undefined
+                                }
+                                className={`relative inline-flex size-4 shrink-0 items-center justify-center rounded-full ${
+                                  running
+                                    ? "ring-[1.5px] ring-success shadow-[0_0_6px_color-mix(in_oklab,var(--success)_70%,transparent)]"
+                                    : needsYou
+                                      ? "ring-[1.5px] ring-warning shadow-[0_0_6px_color-mix(in_oklab,var(--warning)_70%,transparent)]"
+                                      : failed
+                                        ? "ring-[1.5px] ring-destructive"
+                                        : ""
+                                }`}
+                              >
+                                {botSpace ? (
+                                  <BotPresence bot={botSpace} size={15} still={!running && !needsYou} />
+                                ) : running ? (
+                                  <span className="size-2.5 animate-spin rounded-full border-[1.5px] border-success border-r-transparent" />
+                                ) : needsYou ? (
+                                  <span className="size-2 rounded-full bg-warning" />
+                                ) : (
+                                  <span className="size-1.5 rounded-full bg-muted-foreground/40" />
+                                )}
+                              </span>
+                              <ProviderMark provider={{ providerId: lt?.providerId ?? null }} providers={providers} />
+                              {unread && !needsYou ? (
+                                <span aria-label="Unread" className="size-1.5 shrink-0 rounded-full bg-primary" />
+                              ) : null}
+                              <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium leading-[17px] text-foreground">
+                                {title}
+                              </span>
+                              <span className="shrink-0 text-[10.5px] tabular-nums text-muted-foreground/70 group-hover/trow:hidden">
+                                {shortAge(updatedAt, now)}
+                              </span>
+                            </div>
+                            {running ? (
+                              <span className="truncate pl-[22px] text-[11px] leading-[15px] text-success">
+                                Working…
+                              </span>
+                            ) : needsYou ? (
+                              <span className="truncate pl-[22px] text-[11px] leading-[15px] text-warning">
+                                Needs you
+                              </span>
+                            ) : thread.latest ? (
+                              <span className="truncate pl-[22px] text-[11px] leading-[15px] text-muted-foreground/70">
+                                {thread.latest}
+                              </span>
+                            ) : null}
+                          </button>
+
+                          {/* Hover quick actions: Archive + ··· menu */}
+                          <span
+                            data-studio-no-drag="all"
+                            className={`absolute top-1 right-1 flex items-center gap-0.5 ${
+                              menuOpen ? "opacity-100" : "opacity-0 group-hover/trow:opacity-100 group-focus-within/trow:opacity-100"
+                            }`}
+                          >
+                            {onArchiveThread ? (
+                              <Tooltip label="Archive thread" side="top">
+                                <button
+                                  type="button"
+                                  aria-label={`Archive ${title}`}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    onArchiveThread(thread.threadId);
+                                  }}
+                                  className="flex size-5 items-center justify-center rounded text-muted-foreground hover:bg-background/70 hover:text-foreground"
+                                >
+                                  <Icon name="Archive" className="size-3" />
+                                </button>
+                              </Tooltip>
+                            ) : null}
+                            <DropdownMenu open={menuOpen} onOpenChange={(o) => setOpenMenuId(o ? menuKey : null)}>
+                              <Tooltip label="More actions" side="top">
+                                <DropdownMenuTrigger asChild>
+                                  <button
+                                    type="button"
+                                    aria-label={`More actions for ${title}`}
+                                    onClick={(e) => e.stopPropagation()}
+                                    className="flex size-5 items-center justify-center rounded text-muted-foreground hover:bg-background/70 hover:text-foreground"
+                                  >
+                                    <Icon name="MoreHorizontal" className="size-3.5" />
+                                  </button>
+                                </DropdownMenuTrigger>
+                              </Tooltip>
+                              <DropdownMenuContent align="end">
+                                <DropdownMenuItem onSelect={() => void handleDetachThread(project.id, thread.threadId)}>
+                                  Remove from {project.name}
+                                </DropdownMenuItem>
+                                {onArchiveThread ? (
+                                  <DropdownMenuItem onSelect={() => onArchiveThread(thread.threadId)}>
+                                    Archive thread
+                                  </DropdownMenuItem>
+                                ) : null}
+                                {onDeleteThread ? (
+                                  <>
+                                    <DropdownMenuSeparator />
+                                    <DropdownMenuItem
+                                      variant="destructive"
+                                      onSelect={() => onDeleteThread(thread.threadId)}
+                                    >
+                                      Delete thread
+                                    </DropdownMenuItem>
+                                  </>
+                                ) : null}
+                              </DropdownMenuContent>
+                            </DropdownMenu>
+                          </span>
+                        </div>
+                      </ContextMenuTrigger>
+                      <ContextMenuContent>
+                        <ContextMenuItem onSelect={() => onOpenThread(thread.threadId)}>Open</ContextMenuItem>
+                        {otherProjects.length > 0 ? (
+                          <ContextMenuSub>
+                            <ContextMenuSubTrigger>
+                              Move to Project
+                              <span aria-hidden className="ml-auto pl-3 text-muted-foreground">›</span>
+                            </ContextMenuSubTrigger>
+                            <ContextMenuSubContent>
+                              {otherProjects.map((target) => (
+                                <ContextMenuItem
+                                  key={target.id}
+                                  onSelect={() => void handleMoveThread(project.id, target.id, thread.threadId)}
+                                >
+                                  {target.name}
+                                </ContextMenuItem>
+                              ))}
+                            </ContextMenuSubContent>
+                          </ContextMenuSub>
+                        ) : null}
+                        <ContextMenuItem onSelect={() => void handleDetachThread(project.id, thread.threadId)}>
+                          Remove from {project.name}
+                        </ContextMenuItem>
+                        <ContextMenuSeparator />
+                        {onArchiveThread ? (
+                          <ContextMenuItem onSelect={() => onArchiveThread(thread.threadId)}>Archive</ContextMenuItem>
+                        ) : null}
+                        {onDeleteThread ? (
+                          <ContextMenuItem
+                            onSelect={() => onDeleteThread(thread.threadId)}
+                            className="text-destructive focus:bg-destructive/15 focus:text-destructive"
+                          >
+                            Delete
+                          </ContextMenuItem>
+                        ) : null}
+                      </ContextMenuContent>
+                    </ContextMenu>
                   );
                 })}
               </div>

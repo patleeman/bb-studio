@@ -1283,10 +1283,20 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
         {editingInSidebar ? null : (
           <div data-testid="bot-groups" className="flex flex-col pb-2">
             <ProjectSidebarList
+              bots={bots}
+              live={live}
+              providers={providers}
+              now={now}
               activeThreadId={activeThreadId}
               onOpenThread={(threadId) => {
                 openThread(threadId, null);
                 onNavigate();
+              }}
+              onPrefetchThread={prefetchThread}
+              onArchiveThread={handleArchiveThread}
+              onDeleteThread={handleDeleteThread}
+              onNewThreadInProject={(projectId) => {
+                toPanel(`projects/${encodeURIComponent(projectId)}`);
               }}
             />
             <div className="mt-1 flex h-7 items-center justify-between px-2">
