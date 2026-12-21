@@ -1,7 +1,7 @@
 // The Studio sidebar: Studio's thread list provider ("Studio (Studio)"), which
 // replaces BB's thread list while the Studio panel shows (bot/threadListSwitch.ts).
-// New (Studio's New menu), then Starred, the kinds with their counts, tags,
-// pinned items and recent ones (studio-sidebar-model.ts). A kind, view or tag
+// New (Studio's New menu), then Starred, the kinds with their counts,
+// pinned items and recent ones (studio-sidebar-model.ts). A kind or view
 // filters the library on the new tab page; an item opens as a Studio tab.
 import {
   DropdownMenu,
@@ -11,7 +11,6 @@ import {
   DropdownMenuTrigger,
   Icon,
   openAppPath,
-  TagDot,
   usePathname,
   useProjects,
   type CollectionItem,
@@ -19,7 +18,7 @@ import {
 import { STUDIO_REALTIME_CHANNEL } from "../kit/contract";
 import { useBbContext, useRealtime, useRpc, useSdk, type PluginThreadListProps } from "@get-bb/plugin-sdk/app";
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { ProviderView, rpcContract, TabView, TagView } from "../contract";
+import type { ProviderView, rpcContract, TabView } from "../contract";
 import { TABS_CHANNEL } from "../ids";
 import { canonicalPath } from "../builtins";
 import { appliedKinds } from "./kinds-snapshot";
@@ -31,7 +30,7 @@ import { studioSidebarModel, type SidebarItem } from "./studio-sidebar-model";
 import { STARRED_QUERY } from "./starred";
 import { runCreateEntry, startsGroup, useCreateEntries } from "./create-menu";
 
-type Overview = { providers: ProviderView[]; items: CollectionItem[]; tags: TagView[] };
+type Overview = { providers: ProviderView[]; items: CollectionItem[] };
 const CLOSED_KEY = "studio.sidebar.closed";
 const NO_PROVIDERS: readonly ProviderView[] = [];
 const ROW = "flex h-7 w-full min-w-0 items-center gap-2 rounded-md px-2 text-left text-sm hover:bg-state-hover focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring";
@@ -177,17 +176,6 @@ function StudioItemsList({ onNavigate }: { onNavigate(): void }) {
               </button>
             ))}
           </div>
-          {model.tags.length ? (
-            <Section id="tags" label="Tags" closed={closed} onToggle={toggle}>
-              {model.tags.map((tag) => (
-                <button key={tag.id} type="button" data-testid="studio-sidebar-tag" aria-current={filterSelected(tag.query) ? "page" : undefined} onClick={() => filter(tag.query)} className={`${ROW} ${filterSelected(tag.query) ? ACTIVE : ""}`}>
-                  <span className="flex w-3.5 shrink-0 justify-center"><TagDot color={tag.color} /></span>
-                  <span className="min-w-0 flex-1 truncate">{tag.name}</span>
-                  <span className="shrink-0 text-xs tabular-nums text-muted-foreground">{tag.count}</span>
-                </button>
-              ))}
-            </Section>
-          ) : null}
           {model.pinned.length ? <Section id="pinned" label="Pinned" closed={closed} onToggle={toggle}>{model.pinned.map(itemRow)}</Section> : null}
           {model.recent.length ? <Section id="recent" label="Recent" closed={closed} onToggle={toggle}>{model.recent.map(itemRow)}</Section> : null}
         </>

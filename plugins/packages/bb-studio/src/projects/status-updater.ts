@@ -101,7 +101,7 @@ export class ProjectStatusUpdater {
     );
     const cleaned = (res.text ?? "").trim().replace(/\s+/g, " ").slice(0, 400);
     if (cleaned) {
-      this.deps.store.update(detail.id, { statusSummary: cleaned });
+      this.deps.store.updateStatusSummary(detail.id, cleaned);
     }
     return cleaned || detail.statusSummary;
   }

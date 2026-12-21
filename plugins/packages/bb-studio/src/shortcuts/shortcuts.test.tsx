@@ -1007,3 +1007,83 @@ it("Vim mode applies to full-screen Studio Pages (Insert, Normal, Visual, o/O, E
     main.remove();
   }
 });
+
+it("Vim mode hops across Project Overview panes with Ctrl+Arrow and steps rows with j/k", () => {
+  const sidebar = document.createElement("aside");
+  sidebar.setAttribute("data-sidebar", "sidebar");
+  const root = document.createElement("div");
+  root.setAttribute("data-testid", "project-overview");
+
+  const threadsPane = document.createElement("div");
+  threadsPane.setAttribute("data-vim-project-pane", "threads");
+  threadsPane.tabIndex = -1;
+  const row1 = document.createElement("div");
+  row1.setAttribute("data-vim-row", "");
+  row1.setAttribute("aria-selected", "true");
+  row1.tabIndex = 0;
+  const row2 = document.createElement("div");
+  row2.setAttribute("data-vim-row", "");
+  row2.tabIndex = 0;
+  let clickedRow2 = false;
+  row2.addEventListener("click", () => {
+    clickedRow2 = true;
+  });
+  threadsPane.append(row1, row2);
+
+  const chatPane = document.createElement("div");
+  chatPane.setAttribute("data-vim-project-pane", "chat");
+  chatPane.tabIndex = -1;
+
+  const notesPane = document.createElement("div");
+  notesPane.setAttribute("data-vim-project-pane", "notes");
+  notesPane.tabIndex = -1;
+
+  const autosPane = document.createElement("div");
+  autosPane.setAttribute("data-vim-project-pane", "automations");
+  autosPane.tabIndex = -1;
+
+  root.append(threadsPane, chatPane, notesPane, autosPane);
+  document.body.append(sidebar, root);
+
+  const dispose = installVimMode();
+  try {
+    // Start in chat -> Ctrl+ArrowLeft -> project-threads -> Ctrl+ArrowLeft -> sidebar -> Ctrl+ArrowRight -> project-threads
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", ctrlKey: true, bubbles: true, cancelable: true }));
+    expect(getVimState().pane).toBe("project-threads");
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", ctrlKey: true, bubbles: true, cancelable: true }));
+    expect(getVimState().pane).toBe("sidebar");
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", ctrlKey: true, bubbles: true, cancelable: true }));
+    expect(getVimState().pane).toBe("project-threads");
+
+    // j steps to row2 and clicks it
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "j", bubbles: true, cancelable: true }));
+    expect(document.activeElement).toBe(row2);
+    expect(clickedRow2).toBe(true);
+
+    // Ctrl+ArrowRight -> chat
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", ctrlKey: true, bubbles: true, cancelable: true }));
+    expect(getVimState().pane).toBe("chat");
+
+    // Ctrl+ArrowDown -> project-notes (no composer mounted)
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", ctrlKey: true, bubbles: true, cancelable: true }));
+    expect(getVimState().pane).toBe("project-notes");
+
+    // Ctrl+ArrowRight -> project-automations
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", ctrlKey: true, bubbles: true, cancelable: true }));
+    expect(getVimState().pane).toBe("project-automations");
+
+    // Ctrl+ArrowUp -> chat
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowUp", ctrlKey: true, bubbles: true, cancelable: true }));
+    expect(getVimState().pane).toBe("chat");
+
+    // Ctrl+ArrowLeft -> project-threads -> Ctrl+ArrowLeft -> sidebar
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", ctrlKey: true, bubbles: true, cancelable: true }));
+    expect(getVimState().pane).toBe("project-threads");
+    window.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowLeft", ctrlKey: true, bubbles: true, cancelable: true }));
+    expect(getVimState().pane).toBe("sidebar");
+  } finally {
+    dispose();
+    sidebar.remove();
+    root.remove();
+  }
+});

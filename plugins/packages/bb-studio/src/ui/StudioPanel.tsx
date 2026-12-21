@@ -32,7 +32,6 @@ import {
   type CollectionHandlers,
   type CollectionItem,
   type CollectionKind,
-  type CollectionTag,
   type CreateMenuItem,
 } from "../kit/app/index";
 import { mentionPrompt } from "../kit/contract";
@@ -209,8 +208,8 @@ export function StudioLibrary({ thread }: { thread?: LibraryThreadHost } = {}) {
     );
   }, [query, setQuery]);
   const vocabulary = useMemo<QueryVocabulary>(
-    () => ({ kinds, projects: projects.map((project) => ({ id: project.id, name: project.name })), tags: data?.tags ?? [] }),
-    [kinds, projects, data?.tags],
+    () => ({ kinds, projects: projects.map((project) => ({ id: project.id, name: project.name })), tags: [] }),
+    [kinds, projects],
   );
   // Words being typed after the last filter search; a field still waiting for its value doesn't.
   const searchText = useMemo(() => parseQuery(query.text).text.trim(), [query.text]);
@@ -308,39 +307,6 @@ export function StudioLibrary({ thread }: { thread?: LibraryThreadHost } = {}) {
       onSearch: async (query) => {
         const { keys, snippets } = await rpc.call("search", { query });
         return new Map(keys.map((key) => [key, snippets[key] ?? null]));
-      },
-      onTag: async (items, add, remove) => {
-        // Show the change now; the refetch confirms it.
-        const keys = new Set(items.map((item) => `${item.pluginId}:${item.id}`));
-        setData((previous) =>
-          previous && {
-            ...previous,
-            items: previous.items.map((item) =>
-              keys.has(`${item.pluginId}:${item.id}`)
-                ? { ...item, tags: [...new Set([...(item.tags ?? []), ...add])].filter((id) => !remove.includes(id)) }
-                : item,
-            ),
-          },
-        );
-        try {
-          await rpc.call("tagItems", { items: items.map((item) => ({ pluginId: item.pluginId, id: item.id })), add, remove });
-        } finally {
-          refetch();
-        }
-      },
-      onCreateTag: async (name): Promise<CollectionTag> => {
-        const { tag } = await rpc.call("createTag", { name });
-        setData((previous) => previous && { ...previous, tags: previous.tags.some((each) => each.id === tag.id) ? previous.tags : [...previous.tags, tag] });
-        return tag;
-      },
-      onRenameTag: async (tag, name) => {
-        await rpc.call("renameTag", { id: tag.id, name });
-        refetch();
-      },
-      onDeleteTag: async (tag) => {
-        await rpc.call("deleteTag", { id: tag.id });
-        toast.success(`Deleted the tag ${tag.name}`);
-        refetch();
       },
     }),
     [navigate, refetch, rpc, setData, thread],
@@ -442,7 +408,6 @@ export function StudioLibrary({ thread }: { thread?: LibraryThreadHost } = {}) {
         defaultProjectId={onlyProject ? onlyProject.id : thread ? thread.projectId : (context.projectId ?? null)}
         storageKey="studio:collection"
         defaultGroupBy="thread"
-        tags={data?.tags ?? []}
         createItems={thread ? thread.createItems : createItems}
         kind={onlyKind?.id ?? "all"}
         onKindChange={setKind}
@@ -462,7 +427,7 @@ export function StudioLibrary({ thread }: { thread?: LibraryThreadHost } = {}) {
             <button type="button" aria-pressed={starredOnly} data-testid="library-starred" className={PILL} onClick={toggleStarred}>
               <Icon name="Star" className={starredOnly ? "size-3.5 fill-current text-amber-500" : "size-3.5"} /> Starred <span className="tabular-nums">{starredCount}</span>
             </button>
-            <FilterToolbar query={query} vocabulary={vocabulary} counts={counts} onChange={setQueryTransition} tags={data?.tags ?? []} />
+            <FilterToolbar query={query} vocabulary={vocabulary} counts={counts} onChange={setQueryTransition} />
           </>,
           text: searchText,
           snippets,

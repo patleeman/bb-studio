@@ -65,6 +65,11 @@ async function studio(threadList: string = "__automatic__", options: { refuseIdl
         return {};
       }) as never,
       delete: (async ({ threadId }: { threadId: string }) => { deleted.push(threadId); threads.delete(threadId); return {}; }) as never,
+      update: (async ({ threadId, ...patch }: { threadId: string; title?: string; pluginMetadata?: Record<string, unknown> }) => {
+        const cur = threads.get(threadId);
+        if (cur) threads.set(threadId, { ...cur, ...patch } as Thread);
+        return threads.get(threadId) ?? {};
+      }) as never,
       archive: (async ({ threadId }: { threadId: string }) => { archived.push(threadId); return {}; }) as never,
       get: (async ({ threadId }: { threadId: string }) => { const thread = threads.get(threadId); if (!thread) throw Object.assign(new Error("Not found"), { status: 404 }); return thread; }) as never,
       list: (async () => [...threads.values()]) as never,

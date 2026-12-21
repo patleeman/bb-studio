@@ -75,7 +75,7 @@ const STATIC_COMMANDS: readonly { cmd: string; detail: string; keywords?: string
   { cmd: "w", detail: "Send composer message", keywords: "write send submit" },
   { cmd: "wq", detail: "Send composer message", keywords: "write quit send submit" },
   { cmd: "q", detail: "Close active Workbench tab (or archive thread)", keywords: "quit close tab" },
-  { cmd: "new", detail: "New thread or Council", keywords: "create conversation council" },
+  { cmd: "new", detail: "New thread or Group", keywords: "create conversation group council" },
   { cmd: "new-bot", detail: "Create a new Bot", keywords: "bot create agent" },
   { cmd: "memory", detail: "Open Memory", keywords: "skills rules profile" },
   { cmd: "library", detail: "Open Library", keywords: "pages files docs artifacts" },
@@ -293,7 +293,7 @@ export function runExtendedVimCommand(cmd: string, ctx: ExtendedCommandContext):
   }
 
   // Pages & navigation
-  if (v === "new" || v === "n" || v === "council") {
+  if (v === "new" || v === "n" || v === "group" || v === "council") {
     getSidebarShortcutActions()?.openPage("new");
     return true;
   }

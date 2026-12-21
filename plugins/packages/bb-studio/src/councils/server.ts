@@ -121,8 +121,8 @@ function buildCrossCheckPrompt(
     return `### ${peer.name}\n${clipped || "(no response yet)"}`;
   });
   const lines = [
-    `[Council cross-check for ${member.name}]`,
-    "Here are the other council members' latest responses:",
+    `[Group cross-check for ${member.name}]`,
+    "Here are the other group members' latest responses:",
     "",
     ...sections,
     "",
@@ -346,7 +346,7 @@ export function setupCouncils({ bb, db, resolveBotMember, onCouncilCreated, proj
     };
     const threadId = spawned.thread?.id ?? spawned.id;
     if (!threadId) {
-      throw new Error(`Failed to spawn thread for council member ${args.member.name}`);
+      throw new Error(`Failed to spawn thread for group member ${args.member.name}`);
     }
     store.setMemberThread(args.member.id, threadId);
     return threadId;
@@ -375,8 +375,8 @@ export function setupCouncils({ bb, db, resolveBotMember, onCouncilCreated, proj
       if (!preset) {
         throw new Error(
           requestedPreset
-            ? `Council preset "${requestedPreset}" not found.`
-            : "No council presets exist; save one first.",
+            ? `Group preset "${requestedPreset}" not found.`
+            : "No group presets exist; save one first.",
         );
       }
       resolvedPresetId = preset.id;
@@ -464,12 +464,12 @@ export function setupCouncils({ bb, db, resolveBotMember, onCouncilCreated, proj
     mode?: "auto" | "queue-if-active" | "steer";
   }): Promise<CouncilDetail> => {
     const council = store.getCouncil(input.councilId);
-    if (!council) throw new Error(`Council "${input.councilId}" not found.`);
+    if (!council) throw new Error(`Group "${input.councilId}" not found.`);
     const members = store.listMembers(council.id);
     const targetIds = new Set(parseMentionTargets(input.text, members, input.targets));
     const targeted = members.filter((m) => targetIds.has(m.id));
     if (targeted.length === 0) {
-      throw new Error("No council members matched the target.");
+      throw new Error("No group members matched the target.");
     }
 
     await Promise.all(
@@ -500,7 +500,7 @@ export function setupCouncils({ bb, db, resolveBotMember, onCouncilCreated, proj
 
   const stopCouncil = async (councilId: string): Promise<CouncilDetail> => {
     const council = store.getCouncil(councilId);
-    if (!council) throw new Error(`Council "${councilId}" not found.`);
+    if (!council) throw new Error(`Group "${councilId}" not found.`);
     const members = store.listMembers(council.id);
     await Promise.all(
       members
@@ -517,10 +517,10 @@ export function setupCouncils({ bb, db, resolveBotMember, onCouncilCreated, proj
 
   const runCrossCheck = async (input: { councilId: string; prompt?: string }): Promise<CouncilDetail> => {
     const council = store.getCouncil(input.councilId);
-    if (!council) throw new Error(`Council "${input.councilId}" not found.`);
+    if (!council) throw new Error(`Group "${input.councilId}" not found.`);
     const members = store.listMembers(council.id);
     if (members.length < 2) {
-      throw new Error("Cross-check requires at least 2 council members.");
+      throw new Error("Cross-check requires at least 2 group members.");
     }
 
     const states = await Promise.all(members.map((member) => readMemberLiveState(bb, member)));
@@ -564,7 +564,7 @@ export function setupCouncils({ bb, db, resolveBotMember, onCouncilCreated, proj
     catchUpPrompt?: string;
   }): Promise<CouncilDetail> => {
     const council = store.getCouncil(input.councilId);
-    if (!council) throw new Error(`Council "${input.councilId}" not found.`);
+    if (!council) throw new Error(`Group "${input.councilId}" not found.`);
     const existing = store.listMembers(council.id);
     const existingStates = await Promise.all(existing.map((m) => readMemberLiveState(bb, m)));
     const added = store.addMember(council.id, input.member, null);
@@ -582,8 +582,8 @@ export function setupCouncils({ bb, db, resolveBotMember, onCouncilCreated, proj
       council.title,
       added,
       [
-        input.catchUpPrompt?.trim() || "You are joining this council discussion in progress. Share your independent perspective.",
-        peerSummary ? `\nContext from current council members:\n\n${peerSummary}` : "",
+        input.catchUpPrompt?.trim() || "You are joining this group discussion in progress. Share your independent perspective.",
+        peerSummary ? `\nContext from current group members:\n\n${peerSummary}` : "",
       ]
         .filter(Boolean)
         .join("\n"),
@@ -610,7 +610,7 @@ export function setupCouncils({ bb, db, resolveBotMember, onCouncilCreated, proj
 
   const removeMember = async (input: { councilId: string; memberId: string }): Promise<CouncilDetail> => {
     const council = store.getCouncil(input.councilId);
-    if (!council) throw new Error(`Council "${input.councilId}" not found.`);
+    if (!council) throw new Error(`Group "${input.councilId}" not found.`);
     const removed = store.removeMember(council.id, input.memberId);
     if (removed?.thread_id) {
       await bb.sdk.threads.archive({ threadId: removed.thread_id }).catch(() => {});
@@ -621,7 +621,7 @@ export function setupCouncils({ bb, db, resolveBotMember, onCouncilCreated, proj
 
   const synthesizeCouncil = async (councilId: string, force = false): Promise<CouncilDetail> => {
     const council = store.getCouncil(councilId);
-    if (!council) throw new Error(`Council "${councilId}" not found.`);
+    if (!council) throw new Error(`Group "${councilId}" not found.`);
     const members = store.listMembers(council.id);
     const states = await Promise.all(members.map((m) => readMemberLiveState(bb, m)));
     const replied = states.filter((s) => s.latestText && s.latestText.trim().length > 0);
@@ -652,12 +652,12 @@ export function setupCouncils({ bb, db, resolveBotMember, onCouncilCreated, proj
     });
 
     const synthPrompt = [
-      `Synthesize this council discussion on: "${council.title}"`,
+      `Synthesize this group discussion on: "${council.title}"`,
       "",
       ...sections,
       "",
       "Write a tight, scannable synthesis in Markdown using ONLY these 3 bullet points (total under 120 words, direct and concrete, no preamble or filler):",
-      "- **Consensus:** Where the council agrees (1–2 sentences).",
+      "- **Consensus:** Where the group agrees (1–2 sentences).",
       "- **Key tension:** Where they disagree or highlight distinct risks (1–2 sentences).",
       "- **Recommendation:** The sharpest bottom-line call (1–2 sentences).",
     ].join("\n");
@@ -845,14 +845,14 @@ export function setupCouncils({ bb, db, resolveBotMember, onCouncilCreated, proj
 
   bb.agents.registerTool({
     name: "council_presets",
-    description: "List, create/update, or delete saved council presets (named groups of models/experts).",
+    description: "List, create/update, or delete saved group presets (named groups of models/experts).",
     parameters: z.object({
       op: z.enum(["list", "save", "delete"]).default("list"),
       id: z.string().optional().describe("Preset ID (for updating or deleting an existing preset)."),
       name: z.string().optional().describe("Preset name (required for op=save)."),
       description: z.string().optional(),
       isDefault: z.boolean().optional(),
-      members: z.array(councilMemberSpec).optional().describe("List of council members (required for op=save)."),
+      members: z.array(councilMemberSpec).optional().describe("List of group members (required for op=save)."),
     }),
     async execute(args) {
       if (args.op === "list") {
@@ -861,7 +861,7 @@ export function setupCouncils({ bb, db, resolveBotMember, onCouncilCreated, proj
           const members = p.members.map((m) => `${m.name} (${m.providerId}${m.model ? `/${m.model}` : ""})`).join(", ");
           return `- ${p.name} [${p.id}]${p.isDefault ? " (default)" : ""}: ${members}`;
         });
-        return toolText(lines.join("\n") || "No council presets saved.");
+        return toolText(lines.join("\n") || "No group presets saved.");
       }
       if (args.op === "delete") {
         if (!args.id) return toolText("Specify `id` to delete a preset.");
@@ -889,11 +889,11 @@ export function setupCouncils({ bb, db, resolveBotMember, onCouncilCreated, proj
   bb.agents.registerTool({
     name: "council_convene",
     description:
-      "Convene a multi-model council on a question or decision. Spawns parallel BB threads for each member so they can independently investigate, use tools, and respond. Returns the council ID and URL; use council_read to read their replies once ready.",
+      "Convene a multi-model group chat on a question or decision. Spawns parallel BB threads for each member so they can independently investigate, use tools, and respond. Returns the group ID and URL; use council_read to read their replies once ready.",
     parameters: z.object({
-      prompt: z.string().trim().min(1).describe("The question, decision, or problem to pose to the council."),
-      title: z.string().optional().describe("Optional short title for the council."),
-      preset: z.string().optional().describe("Optional preset ID or name. Defaults to the default council preset."),
+      prompt: z.string().trim().min(1).describe("The question, decision, or problem to pose to the group."),
+      title: z.string().optional().describe("Optional short title for the group."),
+      preset: z.string().optional().describe("Optional preset ID or name. Defaults to the default group preset."),
       members: z.array(councilMemberSpec).optional().describe("Optional explicit list of members overriding preset."),
       projectId: z.string().optional().describe("Optional BB project ID to share across members."),
     }),
@@ -910,7 +910,7 @@ export function setupCouncils({ bb, db, resolveBotMember, onCouncilCreated, proj
       );
       return toolText(
         [
-          `Convened council "${detail.title}" (${detail.id})`,
+          `Convened group "${detail.title}" (${detail.id})`,
           `Link: /plugins/studio/studio/councils/${detail.id}`,
           "Members:",
           ...memberLines,
@@ -924,7 +924,7 @@ export function setupCouncils({ bb, db, resolveBotMember, onCouncilCreated, proj
   bb.agents.registerTool({
     name: "council_message",
     description:
-      "Send a follow-up message to all members of a council, or to specific members via `targets` or `@Name` mentions in `text`.",
+      "Send a follow-up message to all members of a group, or to specific members via `targets` or `@Name` mentions in `text`.",
     parameters: z.object({
       councilId: z.string().trim().min(1),
       text: z.string().trim().min(1),
@@ -933,7 +933,7 @@ export function setupCouncils({ bb, db, resolveBotMember, onCouncilCreated, proj
     async execute(args) {
       const detail = await sendMessage(args);
       return toolText(
-        `Sent message to council "${detail.title}" (${detail.id}). Members running: ${detail.members.filter((m) => m.status === "running").length}/${detail.members.length}.`,
+        `Sent message to group "${detail.title}" (${detail.id}). Members running: ${detail.members.filter((m) => m.status === "running").length}/${detail.members.length}.`,
       );
     },
   });
@@ -941,30 +941,30 @@ export function setupCouncils({ bb, db, resolveBotMember, onCouncilCreated, proj
   bb.agents.registerTool({
     name: "council_cross_check",
     description:
-      "Share every council member's latest reply with the other members and ask them to critique, find blind spots, or update their positions.",
+      "Share every group member's latest reply with the other members and ask them to critique, find blind spots, or update their positions.",
     parameters: z.object({
       councilId: z.string().trim().min(1),
       prompt: z.string().optional().describe("Optional focus question for the cross-check round."),
     }),
     async execute(args) {
       const detail = await runCrossCheck(args);
-      return toolText(`Started cross-check round for council "${detail.title}" (${detail.id}) across ${detail.members.length} members.`);
+      return toolText(`Started cross-check round for group "${detail.title}" (${detail.id}) across ${detail.members.length} members.`);
     },
   });
 
   bb.agents.registerTool({
     name: "council_read",
     description:
-      "Read the current status, pending questions/interactions, and latest reply from every member of a council.",
+      "Read the current status, pending questions/interactions, and latest reply from every member of a group.",
     parameters: z.object({
       councilId: z.string().trim().min(1),
     }),
     async execute(args) {
       const row = store.getCouncil(args.councilId);
-      if (!row) return toolText(`Council "${args.councilId}" not found.`);
+      if (!row) return toolText(`Group "${args.councilId}" not found.`);
       const detail = await buildDetail(row);
       const header = [
-        `Council: ${detail.title} (${detail.id})`,
+        `Group: ${detail.title} (${detail.id})`,
         `Link: /plugins/studio/studio/councils/${detail.id}`,
         `Running: ${detail.members.filter((m) => m.status === "running").length}/${detail.members.length}`,
       ];

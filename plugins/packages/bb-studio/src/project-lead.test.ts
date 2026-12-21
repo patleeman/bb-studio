@@ -7,9 +7,6 @@ import { CHIEF_HEARTBEAT, HEARTBEAT, PERSONAL_PROJECT_ID, ProjectLeads } from ".
 import { localZone } from "./schedule";
 import { nextRun } from "./triggers/next-run";
 
-/** The migration that moves Spaces' leads to projects. */
-const MOVE = MIGRATIONS.findIndex((statement) => statement.includes("CREATE TABLE space_lead_moves"));
-
 const dispose: (() => Promise<void>)[] = [];
 afterEach(async () => { for (const fn of dispose.splice(0)) await fn(); });
 
@@ -110,11 +107,11 @@ it("wakes the lead with the heartbeat prompt behind the automation marker, and c
 it("needs a lead for a heartbeat, and the personal project's lead is the Chief of Staff", async () => {
   const x = await setup();
   await expect(x.leads.setRun("p", { enabled: true, cadence: "daily" })).rejects.toThrow(/lead/);
-  await expect(x.leads.setChiefRun({ enabled: true, cadence: "daily" })).rejects.toThrow(/Make your Bot/);
+  await expect(x.leads.setRun(PERSONAL_PROJECT_ID, { enabled: true, cadence: "daily" })).rejects.toThrow(/Make your Bot/);
   const chief = await x.spawn({ projectId: "p" });
-  expect(await x.leads.setChief(chief.id)).toEqual({ threadId: chief.id, run: null });
+  expect(await x.leads.setLead(PERSONAL_PROJECT_ID, chief.id)).toEqual({ projectId: PERSONAL_PROJECT_ID, leadThreadId: chief.id, run: null });
   expect(await x.leads.get(PERSONAL_PROJECT_ID)).toMatchObject({ leadThreadId: chief.id });
-  await x.leads.setChiefRun({ enabled: true, cadence: "hourly" });
+  await x.leads.setRun(PERSONAL_PROJECT_ID, { enabled: true, cadence: "hourly" });
   await x.fire(PERSONAL_PROJECT_ID);
   expect(x.send.mock.calls[0]![0]).toMatchObject({ threadId: chief.id, input: [{ text: `[bb automation due:trg_heartbeat_${PERSONAL_PROJECT_ID}]\n\n${CHIEF_HEARTBEAT}` }] });
 });
@@ -151,109 +148,6 @@ it("keeps a lead's successor the lead after a handoff", async () => {
 });
 
 
-/** A Studio from before the move, with Spaces, their leads and heartbeats. */
-async function legacy() {
-  const x = await setup(MIGRATIONS.slice(0, MOVE));
-  const space = (id: string, isDefault: number, defaultProject: string | null) =>
-    x.db.prepare("INSERT INTO spaces (id, name, color, default_project_id, is_default, created_at, updated_at) VALUES (?, ?, 'blue', ?, ?, 1, 1)").run(id, id, defaultProject, isDefault);
-  const project = (spaceId: string, projectId: string, at: number) => x.db.prepare("INSERT INTO space_projects (project_id, space_id, created_at) VALUES (?, ?, ?)").run(projectId, spaceId, at);
-  const catchAll = (spaceId: string, projectId: string) => x.db.prepare("INSERT INTO space_folders (space_id, name, path, project_id) VALUES (?, ?, ?, ?)").run(spaceId, spaceId, `/Spaces/${spaceId}`, projectId);
-  const lead = (spaceId: string, threadId: string, at = 1) => x.db.prepare("INSERT INTO space_leads (space_id, lead_thread_id, created_at, updated_at) VALUES (?, ?, 1, ?)").run(spaceId, threadId, at);
-  const run = (spaceId: string, enabled: number, automationId: string | null) =>
-    x.db.prepare("INSERT INTO space_runs (space_id, enabled, cadence, time, cron, automation_id, automation_project_id) VALUES (?, ?, 'weekdays', '08:30', NULL, ?, 'p')").run(spaceId, enabled, automationId);
-  return { ...x, space, project, catchAll, lead, run, finish: async () => {
-    x.bb.storage.migrate(x.db, MIGRATIONS);
-    await x.leads.finishMoves();
-    await x.leads.runs.repair((projectId) => x.leads.storedLead(projectId));
-  } };
-}
-
-it("moves the default Space's lead (the Chief of Staff) to the personal project, wherever its thread is", async () => {
-  const x = await legacy();
-  const chief = await x.spawn({ projectId: "p", id: "thr_chief" });
-  x.automations.push({ id: "old", name: "Studio space heartbeat spc_personal" });
-  x.space("spc_personal", 1, PERSONAL_PROJECT_ID);
-  x.project("spc_personal", PERSONAL_PROJECT_ID, 1);
-  x.lead("spc_personal", chief.id);
-  x.run("spc_personal", 1, "old");
-  await x.finish();
-  expect(await x.leads.chief()).toEqual({ threadId: chief.id, run: { enabled: true, cadence: "weekdays", time: "08:30" } });
-  // The Space heartbeat's BB automation is retired and a project heartbeat scheduled, aimed at the same thread.
-  expect(x.automations).toEqual([]);
-  expect(x.callRpc.mock.calls.some(([arg]) => arg.method === "automations_delete" && (arg.input as { automationId: string }).automationId === "old")).toBe(true);
-  await x.fire(PERSONAL_PROJECT_ID);
-  expect(x.send.mock.calls[0]![0]).toMatchObject({ threadId: chief.id, input: [{ text: `[bb automation due:trg_heartbeat_${PERSONAL_PROJECT_ID}]\n\n${CHIEF_HEARTBEAT}` }] });
-  expect(x.db.prepare("SELECT COUNT(*) AS n FROM space_lead_moves").get()).toEqual({ n: 0 });
-  expect(x.db.prepare("SELECT COUNT(*) AS n FROM spaces").get()).toEqual({ n: 1 });
-});
-
-it("moves a Space's lead to its thread's project, or else to the Space's first project that isn't its ~/Spaces catch-all", async () => {
-  const x = await legacy();
-  const gardener = await x.spawn({ projectId: "q", id: "thr_garden" });
-  x.space("spc_garden", 0, "catch_garden");
-  x.catchAll("spc_garden", "catch_garden");
-  x.project("spc_garden", "catch_garden", 1);
-  x.project("spc_garden", "p", 2);
-  x.lead("spc_garden", gardener.id);
-  x.run("spc_garden", 0, null);
-  // No lead: the heartbeat settings go to the first non-catch-all project.
-  x.space("spc_kitchen", 0, "catch_kitchen");
-  x.catchAll("spc_kitchen", "catch_kitchen");
-  x.project("spc_kitchen", "catch_kitchen", 1);
-  x.project("spc_kitchen", "r2", 3);
-  x.project("spc_kitchen", "r1", 2);
-  x.run("spc_kitchen", 0, null);
-  // A default project the user picked (not a catch-all) is the main one.
-  x.space("spc_shed", 0, "shed");
-  x.project("spc_shed", "other", 1);
-  x.project("spc_shed", "shed", 2);
-  x.run("spc_shed", 0, null);
-  // Only a catch-all: it gets them.
-  x.space("spc_attic", 0, "catch_attic");
-  x.catchAll("spc_attic", "catch_attic");
-  x.run("spc_attic", 0, null);
-  await x.finish();
-  expect(x.leads.list()).toEqual([
-    { projectId: "catch_attic", leadThreadId: null, run: { enabled: false, cadence: "weekdays", time: "08:30" } },
-    { projectId: "q", leadThreadId: gardener.id, run: { enabled: false, cadence: "weekdays", time: "08:30" } },
-    { projectId: "r1", leadThreadId: null, run: { enabled: false, cadence: "weekdays", time: "08:30" } },
-    { projectId: "shed", leadThreadId: null, run: { enabled: false, cadence: "weekdays", time: "08:30" } },
-  ]);
-});
-
-it("drops a deleted lead, turns its heartbeat off, and lets the newer lead win a shared project", async () => {
-  const x = await legacy();
-  const older = await x.spawn({ projectId: "p", id: "thr_older" });
-  const newer = await x.spawn({ projectId: "p", id: "thr_newer" });
-  x.space("spc_a", 0, "pa");
-  x.lead("spc_a", older.id, 1);
-  x.space("spc_b", 0, "pb");
-  x.lead("spc_b", newer.id, 2);
-  x.space("spc_gone", 0, "pg");
-  x.lead("spc_gone", "thr_deleted");
-  x.run("spc_gone", 1, "old");
-  await x.finish();
-  expect(x.leads.list()).toEqual([
-    { projectId: "p", leadThreadId: newer.id, run: null },
-    { projectId: "pg", leadThreadId: null, run: { enabled: false, cadence: "weekdays", time: "08:30" } },
-  ]);
-  expect(x.automations).toEqual([]);
-});
-
-it("retries the move at the next startup when BB can't say where a lead is", async () => {
-  const x = await legacy();
-  const gardener = await x.spawn({ projectId: "q", id: "thr_garden" });
-  x.space("spc_garden", 0, "p");
-  x.lead("spc_garden", gardener.id);
-  x.bb.storage.migrate(x.db, MIGRATIONS);
-  x.failGets(true);
-  await expect(x.leads.finishMoves()).rejects.toThrow(/unavailable/);
-  expect(x.leads.list()).toEqual([]);
-  x.failGets(false);
-  await x.leads.finishMoves();
-  expect(x.leads.list()).toEqual([{ projectId: "q", leadThreadId: gardener.id, run: null }]);
-});
-
 it("completes simultaneous lead transfers and later reads", async () => {
   const x = await setup();
   const a = await x.spawn({ projectId: "a" }), b = await x.spawn({ projectId: "b" });
@@ -265,21 +159,20 @@ it("completes simultaneous lead transfers and later reads", async () => {
 }, 1000);
 
 it("still turns migrated heartbeats on when the automations plugin can't delete the retired one", async () => {
-  const x = await legacy();
+  const x = await setup();
   const chief = await x.spawn({ projectId: "p", id: "thr_chief" });
-  x.space("spc_personal", 1, PERSONAL_PROJECT_ID);
-  x.project("spc_personal", PERSONAL_PROJECT_ID, 1);
-  x.lead("spc_personal", chief.id);
-  x.run("spc_personal", 1, "old");
+  x.db.prepare("INSERT INTO project_leads (project_id, lead_thread_id, created_at, updated_at) VALUES (?, ?, 1, 1)").run(PERSONAL_PROJECT_ID, chief.id);
+  x.db.prepare("INSERT INTO project_runs (project_id, enabled, cadence, time, cron, automation_id, automation_project_id) VALUES (?, 1, 'weekdays', '08:30', NULL, NULL, NULL)").run(PERSONAL_PROJECT_ID);
+  x.db.prepare("INSERT INTO space_retired_automations (automation_id, automation_project_id) VALUES ('old', 'p')").run();
   x.callRpc.mockRejectedValue(new Error("Plugin automations is disabled"));
-  await x.finish();
+  await x.leads.runs.repair((projectId) => x.leads.storedLead(projectId));
   expect(x.engine.get("heartbeat", PERSONAL_PROJECT_ID)).toMatchObject({ state: "on" });
   // The retired automation stays listed for the next startup, which deletes it once the plugin answers.
   expect(x.db.prepare("SELECT COUNT(*) AS n FROM space_retired_automations").get()).toEqual({ n: 1 });
   x.callRpc.mockReset();
   x.callRpc.mockResolvedValue({});
   await x.leads.runs.repair((projectId) => x.leads.storedLead(projectId));
-  expect(x.callRpc.mock.calls.map(([arg]) => [arg.method, arg.input.automationId])).toEqual([["automations_delete", "old"]]);
+  expect(x.callRpc.mock.calls.map(([arg]) => [arg.method, (arg.input as { automationId: string }).automationId])).toEqual([["automations_delete", "old"]]);
   expect(x.db.prepare("SELECT COUNT(*) AS n FROM space_retired_automations").get()).toEqual({ n: 0 });
 });
 

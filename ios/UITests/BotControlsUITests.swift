@@ -21,20 +21,18 @@ final class BotControlsUITests: ServerIsolatedUITestCase {
     func testPauseFromTheListAndResumeFromTheConversation() {
         launch()
         app.goToConversations()
-        let controls = app.buttons["botControls"]
-        XCTAssertTrue(controls.waitForExistence(timeout: 10), "the Bot's controls in the list's header")
-        controls.tap()
-        XCTAssertTrue(app.buttons["botMainPicker"].waitForExistence(timeout: 5), "the Main picker")
-        XCTAssertTrue(app.buttons["botNewMain"].exists)
-        XCTAssertTrue(app.buttons["botStop"].exists)
+        let botRow = app.buttons["botRow-bot_juniper"]
+        XCTAssertTrue(botRow.waitForExistence(timeout: 10), "Juniper row in Bots section")
+        botRow.press(forDuration: 1.0)
+        let pause = app.buttons["botPause"].firstMatch
+        XCTAssertTrue(pause.waitForExistence(timeout: 5), "Pause action in Bot context menu")
         shot("1-controls")
-        app.buttons["botPause"].tap()
-        let status = any("homeBotStatus")
+        pause.tap()
         let until = Date().addingTimeInterval(20)
-        while !(status.exists && status.label.contains("Paused")), Date() < until { sleep(1) }
-        XCTAssertTrue(status.label.contains("Paused"), "the header says Paused: \(status.exists ? status.label : "no status line")")
+        while !(botRow.exists && botRow.label.contains("Paused")), Date() < until { sleep(1) }
+        XCTAssertTrue(botRow.label.contains("Paused"), "the Bot row says Paused: \(botRow.exists ? botRow.label : "missing")")
         shot("2-paused-list")
-        app.goToConversations()
+        botRow.tap()
         XCTAssertTrue(app.waitForRoom(timeout: 10), "the conversation opens")
         // Round 5: a lasting state is a chip in the composer's top row, not a banner.
         let chip = app.buttons["chip-paused"]

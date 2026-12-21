@@ -82,23 +82,22 @@ public struct BotSchedule: Codable, Hashable, Sendable {
     }
 }
 
-/// One of a bot's automations (`bot_automations`): a check-in, reminder, watcher or runner.
+/// One of a bot's automations (`bot_automations`): a check-in, reminder, or watcher.
 public struct BotAutomation: Decodable, Identifiable, Hashable, Sendable {
     public enum Kind: String, Decodable, CaseIterable, Identifiable, Sendable {
-        case checkin, reminder, watcher, runner
+        case checkin, reminder, watcher
         public var id: String { rawValue }
         public var title: String {
-            switch self { case .checkin: "Check-in"; case .reminder: "Reminder"; case .watcher: "Watcher"; case .runner: "Runner" }
+            switch self { case .checkin: "Check-in"; case .reminder: "Reminder"; case .watcher: "Watcher" }
         }
         public var symbol: String {
-            switch self { case .checkin: "bubble.left"; case .reminder: "alarm"; case .watcher: "eye"; case .runner: "repeat" }
+            switch self { case .checkin: "bubble.left"; case .reminder: "alarm"; case .watcher: "eye" }
         }
         public var blurb: String {
             switch self {
             case .checkin: "Wakes the bot in its chat with a short instruction, on a schedule."
             case .reminder: "One message to the bot at a time you pick."
             case .watcher: "A script on a schedule. It wakes the bot only when it prints something."
-            case .runner: "A recurring job in its own thread that reports only what matters."
             }
         }
     }
@@ -128,6 +127,7 @@ public struct BotAutomation: Decodable, Identifiable, Hashable, Sendable {
     public var target: String
     public var targetName: String
     public var threadId: String?
+    public var studioProjectId: String?
 
     public var active: Bool { state == "active" }
 }
@@ -179,8 +179,6 @@ public struct BotAutomationDraft: Hashable, Sendable {
         case .watcher:
             fields["script"] = .object(["body": .string(script), "interpreter": .string(interpreter), "timeoutMs": .number(Double(max(1, min(900, timeoutSeconds)) * 1000))])
             fields["target"] = .string(target)
-        case .runner:
-            break
         }
         return fields
     }

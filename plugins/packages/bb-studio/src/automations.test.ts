@@ -4,7 +4,7 @@ import { migratedPluginDb } from "./test/migrated-db";
 import { fromHeartbeat, localZone, type Weekday } from "./schedule";
 import { nextRun } from "./triggers/next-run";
 import { testScheduler } from "./test/scheduler-fixture";
-import { Automations, watcherRemadeLine, checkinPrompt, plainReason, retryDelay, WATCHER_GONE, watcherFinding, watcherMessage, type AutomationDeps, type AutomationRunner } from "./automations";
+import { Automations, watcherRemadeLine, checkinPrompt, plainReason, retryDelay, WATCHER_GONE, watcherFinding, watcherMessage, type AutomationDeps } from "./automations";
 import { AutomationTasks, parentIdOf, readSources } from "./tasks/automations";
 import { TaskStore } from "./tasks/store";
 import type { HeartbeatRun } from "./contract";
@@ -58,8 +58,6 @@ async function setup(off: Off | null = null, extra: Partial<AutomationDeps> = {}
   const bot = { id: "bot_main", name: "Dot", threadId: "bot1" as string | null, state: "active", primary: true, kind: "studio" };
   let heartbeat: HeartbeatRun | null = { enabled: true, cadence: "weekdays", time: "08:00" };
   const setHeartbeat = vi.fn(async (_botId: string, run: HeartbeatRun) => { heartbeat = run; });
-  const runnerList: AutomationRunner[] = [];
-  const listRunners = vi.fn(async () => runnerList);
   const clock = { now: Date.now() };
   const { engine, scheduler } = testScheduler(db, bb.sdk, clock);
   // The original check-in is a heartbeat on Studio's scheduler (src/project-lead.ts keeps it).
@@ -68,13 +66,10 @@ async function setup(off: Off | null = null, extra: Partial<AutomationDeps> = {}
   const auto = new Automations({
     db, sdk: bb.sdk, scheduler, changed: () => {}, bot: () => bot, copiedReminder: (id) => copiedReminders.has(id),
     heartbeat: { get: () => heartbeat, set: setHeartbeat, automation: () => ({ id: HB, projectId: "proj_personal" }) },
-    runners: {
-      list: listRunners, get: vi.fn() as never, create: vi.fn() as never, update: vi.fn() as never, setState: vi.fn() as never, runNow: vi.fn() as never, delete: vi.fn() as never, automation: () => null,
-    },
     ...(off ? { importedAt: () => off.importedAt ?? null, ...(off.runScript ? { runScript: off.runScript } : {}), ...(off.bbFile ? { bbFile: off.bbFile } : {}) } : {}),
     ...extra,
   });
-  return { clock, engine, scheduler, auto, automations, runs, requests, calls, callRpc, send, bot, threads, listRunners, setHeartbeat, db, heartbeat: () => heartbeat };
+  return { clock, engine, scheduler, auto, automations, runs, requests, calls, callRpc, send, bot, threads, setHeartbeat, db, heartbeat: () => heartbeat };
 }
 
 const HB = "trg_heartbeat_proj_personal";
@@ -232,8 +227,8 @@ it("reads watcher output the way the contract says", () => {
   expect(watcherFinding({ status: "succeeded", output: "checked\n{\"wakeAgent\": false}", exitCode: 0 })).toBeNull();
   expect(watcherFinding({ status: "failed", output: "changed", exitCode: 2 })).toBeNull();
   expect(watcherFinding({ status: "succeeded", output: "changed\n", exitCode: 0 })).toBe("changed");
-  expect(watcherMessage("W", "x".repeat(3000), "", false).text.length).toBeLessThan(1600);
-  expect(watcherMessage("W", "x", "", true).note).toContain("runner_report");
+  expect(watcherMessage("W", "x".repeat(3000), "").text.length).toBeLessThan(1600);
+  expect(watcherMessage("W", "x", "").note).toContain("[PASS]");
 });
 
 it("Stop pauses them and Resume restores exactly those; they follow a handoff", async () => {
@@ -276,7 +271,6 @@ it("lists the skill curator, pauses it and runs it now, but won't edit or delete
   const auto = new Automations({
     db: x.db, sdk: (x.auto as unknown as { deps: { sdk: never } }).deps.sdk, scheduler: x.scheduler, changed: () => {}, bot: () => x.bot,
     heartbeat: { get: () => null, set: vi.fn(), automation: () => null },
-    runners: { list: async () => [], get: vi.fn() as never, create: vi.fn() as never, update: vi.fn() as never, setState: vi.fn() as never, runNow: vi.fn() as never, delete: vi.fn() as never, automation: () => null },
     maintenance: {
       get: () => state,
       setPaused: async (_botId, paused) => { state.paused = paused; },
@@ -437,26 +431,14 @@ it("retains each BB resource's project during a failed move and deletes with tho
   expect(x.calls.filter((c) => c.method === "automations_delete").map((c) => c.input.projectId)).toEqual(["proj_personal", "proj_old"]);
 });
 
-it("rejects reserved and runner names consistently and refuses ambiguous legacy names", async () => {
+it("rejects reserved names consistently and refuses ambiguous legacy names", async () => {
   const x = await setup();
   const input = { kind: "checkin" as const, instruction: "x", schedule: { type: "cron" as const, cron: "0 8 * * *" } };
   for (const name of ["heartbeat", "Maintenance", "Check-in"]) await expect(x.auto.create({ ...input, name })).rejects.toThrow(/already|reserved/);
   const made = await x.auto.create({ ...input, name: "Brief" });
   await expect(x.auto.update({ id: made.id, name: "heartbeat" })).rejects.toThrow(/already|reserved/);
-  x.db.prepare("INSERT INTO bot_runners (id, bot_id, name, job, project_id, state, cadence, time, created_at, updated_at) VALUES ('run_old', 'bot_main', 'Brief', 'x', 'proj_personal', 'active', 'daily', '09:00', 1, 1)").run();
-  await expect(x.auto.delete("Brief")).rejects.toThrow(/ambiguous/);
   await expect(x.auto.create({ ...input, name: "Brief" })).rejects.toThrow(/already/);
   await x.auto.delete(made.id);
-  expect(x.db.prepare("SELECT id FROM bot_runners WHERE id = 'run_old'").get()).toBeTruthy();
-});
-
-
-it("returns the changed automation without reading unrelated runners", async () => {
-  const x = await setup();
-  x.listRunners.mockRejectedValue(new Error("unrelated runner unavailable"));
-  const a = await x.auto.create({ kind: "checkin", name: "Brief", instruction: "x", schedule: { type: "cron", cron: "0 8 * * *" } });
-  expect(await x.auto.update({ id: a.id, instruction: "new" })).toMatchObject({ instruction: "new" });
-  expect(x.listRunners).not.toHaveBeenCalled();
 });
 
 it("completes reminders during reconciliation while reads stay pure", async () => {
@@ -515,14 +497,6 @@ it("lists, runs and changes check-ins and reminders with the automations plugin 
   expect(x.engine.list("automation")).toEqual([]);
 });
 
-
-it("includes runner machine metadata in automation responses for Schedule", async () => {
-  const x = await setup();
-  x.listRunners.mockResolvedValue([{ id: "remote", name: "Security", job: "Check dependencies", threadId: "thr_remote", state: "active",
-    schedule: { cadence: "hourly", time: "09:00" }, nextRunAt: null, lastRunAt: null, lastReport: null, lastLevel: null, lastReportAt: null,
-    machineName: "homelab", machineOffline: true }]);
-  expect((await x.auto.list()).find(item => item.id === "remote")).toMatchObject({ machineName: "homelab", machineOffline: true });
-});
 
 it("links a watcher's run to the message it sent, else to its automation's runs", async () => {
   const x = await setup();
@@ -616,26 +590,16 @@ it("refuses every change to what the import paused, and leaves it as it was", as
   expect(x.db.prepare("SELECT state, instruction FROM bot_automations WHERE id = 'aut_old'").get()).toEqual({ state: "paused", instruction: "Look" });
 });
 
-const oldRunner = (x: X, id: string, state: "active" | "paused") => x.db.prepare("INSERT INTO bot_runners (id, bot_id, name, job, project_id, state, cadence, time, created_at, updated_at) VALUES (?, 'bot_main', ?, 'x', 'proj_personal', ?, 'daily', '09:00', ?, ?)").run(id, `Runner ${id}`, state, IMPORTED - 1000, IMPORTED - 1000);
-
-it("refuses a change to a runner the import paused while the copy mirrors bb", async () => {
-  const x = await setup({ importedAt: IMPORTED });
-  oldRunner(x, "run_old", "paused");
-  expect(() => x.auto.guardRunner("run_old")).toThrow("It runs in bb");
-});
-
 it("after the cutover, Studio owns what the import paused: resume, run now, pause and delete all go through", async () => {
   const x = await setup({ importedAt: null });
   imported(x, "aut_old", "checkin", ["trg_automation_aut_old"]);
   imported(x, "aut_fixed", "checkin", ["trg_automation_aut_fixed"]);
   x.db.prepare("UPDATE bot_automations SET state = 'active', provision_pending = 1 WHERE id = 'aut_fixed'").run();
-  oldRunner(x, "run_old", "paused");
   expect((await x.auto.list()).filter((row) => row.inBb)).toEqual([]);
   expect(await x.auto.setState("aut_old", "active")).toMatchObject({ state: "active", inBb: false });
   await x.auto.runNow("aut_old");
   expect(await x.auto.setState("aut_fixed", "paused")).toMatchObject({ state: "paused", inBb: false });
   await expect(x.auto.delete("aut_fixed")).resolves.toEqual({ deleted: true });
-  expect(() => x.auto.guardRunner("run_old")).not.toThrow();
   expect(x.calls.filter((call) => call.method !== "automations_list")).toEqual([]);
 });
 

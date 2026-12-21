@@ -1,12 +1,14 @@
 import {
   experimental_useProviders as useProviders,
   experimental_useSidebarThreads,
+  ThreadChat,
   useSdk,
 } from "@get-bb/plugin-sdk/app";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import type { StudioProjectNoteView } from "../../projects/contract";
 import { Icon, openAppPath, Tooltip } from "../../kit/app/index";
+import { useNow } from "../../kit/app/visible-poll";
 import {
   ContextMenu,
   ContextMenuContent,
@@ -26,6 +28,7 @@ import { BotPresence } from "../../presence/ui/BotPresence";
 import { shortAge, type LiveThread } from "../conversations/model";
 import { ProviderMark } from "../conversations/ProviderMark";
 import { useCall, useLive } from "../live";
+import { cleanText, isLiveRunning } from "./helpers";
 
 type ThreadScope = "active" | "archived";
 type NoteFilter = "all" | "tasks";
@@ -37,21 +40,30 @@ interface BbProjectSummary {
   path?: string | null;
 }
 
-const BUSY_LIVE = new Set(["starting", "active", "stopping", "provisioning", "running", "working"]);
+const SPLIT_KEYS = {
+  rosterWidth: "bb.studio.projectSplit.rosterWidth",
+  topRatio: "bb.studio.projectSplit.topRatio",
+  notesRatio: "bb.studio.projectSplit.notesRatio",
+} as const;
 
-function isLiveRunning(t: LiveThread | undefined): boolean {
-  if (!t) return false;
-  if (t.status && BUSY_LIVE.has(t.status)) return true;
-  if (t.runtimeStatus && BUSY_LIVE.has(t.runtimeStatus)) return true;
-  return (t.activeBackgroundAgentCount ?? 0) > 0;
+function readStoredNumber(key: string, fallback: number, min: number, max: number): number {
+  try {
+    const raw = window.localStorage.getItem(key);
+    if (!raw) return fallback;
+    const n = Number(raw);
+    if (!Number.isFinite(n)) return fallback;
+    return Math.min(max, Math.max(min, n));
+  } catch {
+    return fallback;
+  }
 }
 
-function cleanText(raw: string): string {
-  return raw
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
-    .replace(/[#*_`>]+/g, "")
-    .replace(/\s+/g, " ")
-    .trim();
+function writeStoredNumber(key: string, value: number): void {
+  try {
+    window.localStorage.setItem(key, String(Math.round(value * 100) / 100));
+  } catch {
+    // ignore storage failures
+  }
 }
 
 function itemHref(pluginId: string, itemId: string, kind: string): string {
@@ -65,14 +77,33 @@ function itemHref(pluginId: string, itemId: string, kind: string): string {
   return `/plugins/studio/studio/browse`;
 }
 
+/** Splits human schedule strings like "Daily 4:30 AM" or "Weekdays 9:00 AM" into a time primary + cadence subline for the timeline rail. */
+function splitScheduleLabel(when: string): { primary: string; cadence: string | null } {
+  const trimmed = when.trim();
+  const timeMatch = trimmed.match(/(\d{1,2}:\d{2}\s*(?:AM|PM)(?:[–-]\d{1,2}:\d{2}\s*(?:AM|PM))?)$/i);
+  if (timeMatch && timeMatch.index !== undefined && timeMatch.index > 0) {
+    const cadence = trimmed.slice(0, timeMatch.index).replace(/,\s*$/, "").trim();
+    const primary = timeMatch[1]!.trim();
+    return { primary, cadence: cadence || null };
+  }
+  const commaIdx = trimmed.indexOf(",");
+  if (commaIdx > 0) {
+    return {
+      primary: trimmed.slice(0, commaIdx).trim(),
+      cadence: trimmed.slice(commaIdx + 1).trim() || null,
+    };
+  }
+  return { primary: trimmed || "Scheduled", cadence: null };
+}
+
 export default function ProjectOverview({ projectId }: { projectId: string }) {
   const sdk = useSdk();
   const call = useCall();
   const sidebarThreads = experimental_useSidebarThreads();
   const providers = useProviders().providers;
+  const now = useNow(60_000);
 
   const detailLive = useLive("studio_projects_get", { projectId }, { pollMs: 12_000 });
-  const allProjectsLive = useLive("studio_projects_list", { includeArchived: false }, { pollMs: 30_000 });
   const spacesLive = useLive("bot_spaces", {}, { pollMs: 60_000 });
   const project = detailLive.data?.project ?? null;
   const automationsLive = useLive(
@@ -94,13 +125,12 @@ export default function ProjectOverview({ projectId }: { projectId: string }) {
 
   const [threadScope, setThreadScope] = useState<ThreadScope>("active");
   const [selectedThreadId, setSelectedThreadId] = useState<string | null>(null);
+  const [chatFocusReq, setChatFocusReq] = useState(0);
   const [digestCollapsed, setDigestCollapsed] = useState(false);
   const [newThreadOpen, setNewThreadOpen] = useState(false);
   const [newThreadBotId, setNewThreadBotId] = useState<string | null | undefined>(undefined);
   const [newThreadPrompt, setNewThreadPrompt] = useState("");
   const [creatingThread, setCreatingThread] = useState(false);
-  const [replyDraft, setReplyDraft] = useState("");
-  const [sendingReply, setSendingReply] = useState(false);
 
   // Unified Notes (Tasks = Notes with a status)
   const [noteFilter, setNoteFilter] = useState<NoteFilter>("all");
@@ -122,17 +152,71 @@ export default function ProjectOverview({ projectId }: { projectId: string }) {
   const [projectNameDraft, setProjectNameDraft] = useState("");
   const [showAllAutos, setShowAllAutos] = useState(false);
 
-  const chatScrollRef = useRef<HTMLDivElement | null>(null);
-  const now = Date.now();
+  // Resizable pane dimensions (persisted to localStorage)
+  const [rosterWidth, setRosterWidth] = useState(() => readStoredNumber(SPLIT_KEYS.rosterWidth, 280, 190, 500));
+  const [topRatio, setTopRatio] = useState(() => readStoredNumber(SPLIT_KEYS.topRatio, 0.65, 0.3, 0.84));
+  const [notesRatio, setNotesRatio] = useState(() => readStoredNumber(SPLIT_KEYS.notesRatio, 0.6, 0.25, 0.82));
+  const [draggingSplit, setDraggingSplit] = useState<"roster" | "tiers" | "bottom" | null>(null);
 
+  const workbenchRef = useRef<HTMLDivElement | null>(null);
+  const bottomTierRef = useRef<HTMLDivElement | null>(null);
+  const quickNoteInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Reset transient local state when switching projects
   useEffect(() => {
-    if (project?.defaultBotId) {
+    setThreadScope("active");
+    setNewThreadOpen(false);
+    setNewThreadPrompt("");
+    setEditingNoteId(null);
+    setRenamingProject(false);
+    setRefsOpen(false);
+    setRepoPickerOpen(false);
+    setShowAllAutos(false);
+  }, [projectId]);
+
+  // Reset new-thread Bot selection cleanly when switching projects
+  useEffect(() => {
+    if (!project) return;
+    if (project.defaultBotId) {
       setNewThreadBotId(project.defaultBotId);
-    } else if (newThreadBotId === undefined && bots.length > 0) {
+    } else if (bots.length > 0) {
       const primary = bots.find((b) => b.primary) ?? bots[0]!;
       setNewThreadBotId(primary.id);
+    } else {
+      setNewThreadBotId(null);
     }
   }, [project?.id, project?.defaultBotId, bots]);
+
+  // Escape closes Repos & Docs drawer
+  useEffect(() => {
+    if (!refsOpen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        setRefsOpen(false);
+      }
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [refsOpen]);
+
+  // Listen for Vim pane actions dispatched by src/shortcuts/vim.ts
+  useEffect(() => {
+    const onVimAction = (e: Event) => {
+      const detail = (e as CustomEvent<{ action: string }>).detail;
+      if (!detail) return;
+      if (detail.action === "new-thread") {
+        setNewThreadOpen(true);
+      } else if (detail.action === "focus-note-input") {
+        quickNoteInputRef.current?.focus();
+      } else if (detail.action === "focus-chat-composer") {
+        setChatFocusReq((n) => n + 1);
+      }
+    };
+    window.addEventListener("studio:project-vim-action", onVimAction);
+    return () => window.removeEventListener("studio:project-vim-action", onVimAction);
+  }, []);
 
   useEffect(() => {
     if (!refsOpen && !repoPickerOpen) return;
@@ -206,17 +290,29 @@ export default function ProjectOverview({ projectId }: { projectId: string }) {
     [enrichedThreads, visibleThreads, selectedThreadId],
   );
 
+  // Preview is fetched ONLY for the Activity Digest summary above ThreadChat
   const previewLive = useLive(
     "studio_projects_thread_preview",
-    { projectId, threadId: selectedThread?.threadId ?? "" },
-    { enabled: Boolean(selectedThread?.threadId), pollMs: selectedThread?.running ? 4_000 : 12_000 },
+    { projectId, threadId: selectedThread?.threadId ?? "", includeMessages: false },
+    { enabled: Boolean(selectedThread?.threadId), pollMs: selectedThread?.running ? 5_000 : 15_000 },
   );
   const preview = previewLive.data?.preview ?? null;
 
-  useEffect(() => {
-    const el = chatScrollRef.current;
-    if (el) el.scrollTop = el.scrollHeight;
-  }, [selectedThread?.threadId, preview?.messages.length]);
+  const threadsById = useMemo(
+    () => new Map(enrichedThreads.map((t) => [t.threadId, t])),
+    [enrichedThreads],
+  );
+
+  // Only poll allProjectsLive when an automation references a threadId not already known locally
+  const hasForeignAutomationThread = useMemo(
+    () => allAutomations.some((a) => a.threadId && !threadsById.has(a.threadId) && !liveMap.has(a.threadId)),
+    [allAutomations, threadsById, liveMap],
+  );
+  const allProjectsLive = useLive(
+    "studio_projects_list",
+    { includeArchived: false },
+    { enabled: hasForeignAutomationThread, pollMs: 45_000 },
+  );
 
   const allThreadTitles = useMemo(() => {
     const m = new Map<string, string>();
@@ -234,11 +330,6 @@ export default function ProjectOverview({ projectId }: { projectId: string }) {
     }
     return m;
   }, [allProjectsLive.data?.projects, enrichedThreads, liveMap]);
-
-  const threadsById = useMemo(
-    () => new Map(enrichedThreads.map((t) => [t.threadId, t])),
-    [enrichedThreads],
-  );
 
   const projectAutomations = useMemo(() => {
     const threadIds = new Set(enrichedThreads.map((t) => t.threadId));
@@ -262,6 +353,79 @@ export default function ProjectOverview({ projectId }: { projectId: string }) {
       return true;
     });
   }, [project, docSearch, docFilter]);
+
+  /* ── Drag Resizers ── */
+  const startRosterResize = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      const startX = e.clientX;
+      const startW = rosterWidth;
+      setDraggingSplit("roster");
+      const onMove = (ev: PointerEvent) => {
+        const next = Math.min(500, Math.max(190, startW + (ev.clientX - startX)));
+        setRosterWidth(next);
+        writeStoredNumber(SPLIT_KEYS.rosterWidth, next);
+      };
+      const onUp = () => {
+        setDraggingSplit(null);
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onUp);
+      };
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onUp);
+    },
+    [rosterWidth],
+  );
+
+  const startTiersResize = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      const rect = workbenchRef.current?.getBoundingClientRect();
+      if (!rect || rect.height <= 0) return;
+      setDraggingSplit("tiers");
+      const onMove = (ev: PointerEvent) => {
+        const next = Math.min(0.84, Math.max(0.3, (ev.clientY - rect.top) / rect.height));
+        setTopRatio(next);
+        writeStoredNumber(SPLIT_KEYS.topRatio, next);
+      };
+      const onUp = () => {
+        setDraggingSplit(null);
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onUp);
+      };
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onUp);
+    },
+    [],
+  );
+
+  const startBottomResize = useCallback(
+    (e: React.PointerEvent<HTMLDivElement>) => {
+      e.preventDefault();
+      const rect = bottomTierRef.current?.getBoundingClientRect();
+      if (!rect || rect.width <= 0) return;
+      setDraggingSplit("bottom");
+      const onMove = (ev: PointerEvent) => {
+        const next = Math.min(0.82, Math.max(0.25, (ev.clientX - rect.left) / rect.width));
+        setNotesRatio(next);
+        writeStoredNumber(SPLIT_KEYS.notesRatio, next);
+      };
+      const onUp = () => {
+        setDraggingSplit(null);
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onUp);
+      };
+      window.addEventListener("pointermove", onMove);
+      window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onUp);
+    },
+    [],
+  );
 
   /* ── Thread Actions ── */
   const handleCreateThread = useCallback(
@@ -293,22 +457,6 @@ export default function ProjectOverview({ projectId }: { projectId: string }) {
     },
     [project, creatingThread, newThreadPrompt, newThreadBotId, call, detailLive],
   );
-
-  const handleSendReply = useCallback(async () => {
-    const text = replyDraft.trim();
-    if (!selectedThread || !text || sendingReply) return;
-    setSendingReply(true);
-    try {
-      await call("studio_projects_reply_thread", { threadId: selectedThread.threadId, text });
-      setReplyDraft("");
-      previewLive.refresh();
-      detailLive.refresh();
-    } catch (err) {
-      toast.error(errorMessage(err));
-    } finally {
-      setSendingReply(false);
-    }
-  }, [replyDraft, selectedThread, sendingReply, call, previewLive, detailLive]);
 
   const handleStopThread = useCallback(
     async (threadId: string) => {
@@ -388,7 +536,10 @@ export default function ProjectOverview({ projectId }: { projectId: string }) {
   }, [project, quickNoteText, quickIsTask, call, detailLive]);
 
   const handleUpdateNote = useCallback(
-    async (noteId: string, patch: { title?: string; body?: string; isTask?: boolean; done?: boolean; pinned?: boolean; linkedThreadId?: string | null }) => {
+    async (
+      noteId: string,
+      patch: { title?: string; body?: string; isTask?: boolean; done?: boolean; pinned?: boolean; linkedThreadId?: string | null },
+    ) => {
       try {
         await call("studio_projects_note_update", { noteId, ...patch });
         detailLive.refresh();
@@ -521,10 +672,80 @@ export default function ProjectOverview({ projectId }: { projectId: string }) {
     (selectedThread?.latest ? cleanText(selectedThread.latest) : null) ||
     "No recent activity.";
 
+  const effectiveQuickIsTask = quickIsTask || /^\[\s?\]\s*/.test(quickNoteText);
+
+  const renderThreadMenuItems = (t: (typeof enrichedThreads)[number], mode: "dropdown" | "context") => {
+    const Item = mode === "dropdown" ? DropdownMenuItem : ContextMenuItem;
+    const Sep = mode === "dropdown" ? DropdownMenuSeparator : ContextMenuSeparator;
+    return (
+      <>
+        <Item onSelect={() => openAppPath(`/threads/${encodeURIComponent(t.threadId)}`)}>Open full thread ↗</Item>
+        {t.running ? <Item onSelect={() => void handleStopThread(t.threadId)}>Stop running</Item> : null}
+        <Item onSelect={() => void handleArchiveThread(t.threadId, !t.archived)}>
+          {t.archived ? "Unarchive thread" : "Archive thread"}
+        </Item>
+        <Item onSelect={() => void handleDetachThread(t.threadId)}>Remove from {project.name}</Item>
+        <Sep />
+        <Item
+          onSelect={() => void handleDeleteThread(t.threadId)}
+          className="text-destructive focus:bg-destructive/15 focus:text-destructive"
+        >
+          Delete thread
+        </Item>
+      </>
+    );
+  };
+
+  const renderNoteMenuItems = (note: StudioProjectNoteView, mode: "dropdown" | "context") => {
+    const Item = mode === "dropdown" ? DropdownMenuItem : ContextMenuItem;
+    const Sep = mode === "dropdown" ? DropdownMenuSeparator : ContextMenuSeparator;
+    return (
+      <>
+        <Item onSelect={() => startEditingNote(note)}>Edit note…</Item>
+        <Item onSelect={() => void handleUpdateNote(note.id, { isTask: !note.isTask })}>
+          {note.isTask ? "Remove task status" : "Turn into task"}
+        </Item>
+        {note.isTask ? (
+          <Item onSelect={() => void handleUpdateNote(note.id, { done: !note.done })}>
+            {note.done ? "Mark open" : "Mark done"}
+          </Item>
+        ) : null}
+        <Item onSelect={() => void handleUpdateNote(note.id, { pinned: !note.pinned })}>
+          {note.pinned ? "Unpin" : "Pin to top"}
+        </Item>
+        <Sep />
+        <Item onSelect={() => void handleCreateThread(note.body ? `${note.title}\n\n${note.body}` : note.title)}>
+          Start thread from note →
+        </Item>
+        {selectedThread ? (
+          <Item
+            onSelect={() =>
+              void handleUpdateNote(note.id, {
+                linkedThreadId: note.linkedThreadId === selectedThread.threadId ? null : selectedThread.threadId,
+              })
+            }
+          >
+            {note.linkedThreadId === selectedThread.threadId ? "Unlink thread" : `Link to ${selectedThread.title}`}
+          </Item>
+        ) : null}
+        <Sep />
+        <Item
+          onSelect={() => void handleDeleteNote(note.id)}
+          className="text-destructive focus:bg-destructive/15 focus:text-destructive"
+        >
+          Delete
+        </Item>
+      </>
+    );
+  };
+
   return (
-    <div data-testid="project-overview" className="studio-root relative flex h-full min-h-0 flex-col bg-background/60">
-      {/* Compact Hairline Top Bar (zero count badges) */}
-      <header className="flex h-11 shrink-0 items-center justify-between gap-3 border-b border-border/70 px-4">
+    <div
+      data-testid="project-overview"
+      className={`studio-root relative flex h-full min-h-0 flex-col bg-background/60 ${draggingSplit ? "select-none" : ""}`}
+    >
+      {/* Compact Hairline Top Bar (icons over text, zero count badges) */}
+      <header className="flex h-10 shrink-0 items-center justify-between gap-3 border-b border-border/70 px-3.5">
         <div className="flex min-w-0 items-center gap-2">
           <span className="text-xs text-muted-foreground">Projects /</span>
           {renamingProject ? (
@@ -533,11 +754,11 @@ export default function ProjectOverview({ projectId }: { projectId: string }) {
                 e.preventDefault();
                 void handleRenameProject();
               }}
-              data-vim-passthrough=""
             >
               <input
                 type="text"
                 autoFocus
+                aria-label="Project name"
                 value={projectNameDraft}
                 onChange={(e) => setProjectNameDraft(e.target.value)}
                 onBlur={() => void handleRenameProject()}
@@ -552,14 +773,15 @@ export default function ProjectOverview({ projectId }: { projectId: string }) {
           )}
         </div>
 
-        <div className="flex items-center gap-1.5">
-          {/* Assigned Bot picker for this Project */}
+        <div className="flex items-center gap-1">
+          {/* Assigned Bot picker */}
           {bots.length > 0 ? (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
                 <button
                   type="button"
                   title="Assigned Bot for this project"
+                  aria-label="Assigned Bot for this project"
                   className="inline-flex h-6 items-center gap-1.5 rounded border border-border/70 px-2 text-[11.5px] text-muted-foreground hover:bg-state-hover hover:text-foreground"
                 >
                   {project.defaultBotId && botsById.get(project.defaultBotId) ? (
@@ -570,7 +792,10 @@ export default function ProjectOverview({ projectId }: { projectId: string }) {
                       </span>
                     </>
                   ) : (
-                    <span>Assign Bot</span>
+                    <>
+                      <Icon name="Bot" className="size-3.5" />
+                      <span>Assign</span>
+                    </>
                   )}
                 </button>
               </DropdownMenuTrigger>
@@ -610,31 +835,30 @@ export default function ProjectOverview({ projectId }: { projectId: string }) {
               </DropdownMenuContent>
             </DropdownMenu>
           ) : null}
-          <button
-            type="button"
-            onClick={() => setRefsOpen(true)}
-            className="h-6 rounded px-2 font-mono text-[11px] text-muted-foreground hover:bg-state-hover hover:text-foreground"
-          >
-            Repos &amp; Docs
-          </button>
-          <button
-            type="button"
-            onClick={() => openAppPath(`/plugins/studio/studio/councils/new?projectId=${encodeURIComponent(project.id)}`)}
-            className="inline-flex h-6 items-center gap-1 rounded border border-border/70 px-2 text-[11.5px] text-muted-foreground hover:bg-state-hover hover:text-foreground"
-          >
-            <Icon name="Users" className="size-3" />
-            New group
-          </button>
+
+          <Tooltip label="Repos & Studio Docs" side="bottom">
+            <button
+              type="button"
+              aria-label="Repos and Studio Docs"
+              onClick={() => setRefsOpen(true)}
+              className="flex size-6 items-center justify-center rounded text-muted-foreground hover:bg-state-hover hover:text-foreground"
+            >
+              <Icon name="FolderGit2" className="size-3.5" />
+            </button>
+          </Tooltip>
+
           <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <button
-                type="button"
-                aria-label="Project actions"
-                className="flex size-6 items-center justify-center rounded text-muted-foreground hover:bg-state-hover hover:text-foreground"
-              >
-                <Icon name="MoreHorizontal" className="size-3.5" />
-              </button>
-            </DropdownMenuTrigger>
+            <Tooltip label="Project actions" side="bottom">
+              <DropdownMenuTrigger asChild>
+                <button
+                  type="button"
+                  aria-label="Project actions"
+                  className="flex size-6 items-center justify-center rounded text-muted-foreground hover:bg-state-hover hover:text-foreground"
+                >
+                  <Icon name="MoreHorizontal" className="size-3.5" />
+                </button>
+              </DropdownMenuTrigger>
+            </Tooltip>
             <DropdownMenuContent align="end">
               <DropdownMenuItem
                 onSelect={() => {
@@ -670,47 +894,62 @@ export default function ProjectOverview({ projectId }: { projectId: string }) {
         </div>
       </header>
 
-      {/* Two-Tier Hairline Workbench: Top = Master-Detail Thread Monitor, Bottom = Unified Notes + Upcoming Automations */}
-      <div className="grid min-h-0 flex-1 grid-rows-[minmax(0,1.32fr)_minmax(210px,0.78fr)]">
-        {/* TOP TIER: Project Threads Roster | Condensed Digest + Live Transcript */}
-        <section className="grid min-h-0 grid-cols-1 border-b border-border/70 md:grid-cols-[310px_minmax(0,1fr)]">
-          {/* Left: Project Threads Roster */}
-          <div className="flex min-h-0 flex-col border-b border-border/70 md:border-r md:border-b-0">
-            <div className="flex h-8.5 shrink-0 items-center justify-between border-b border-border/60 bg-foreground/[0.015] px-3">
+      {/* Two-Tier Resizable Workbench */}
+      <div ref={workbenchRef} className="flex min-h-0 flex-1 flex-col">
+        {/* TOP TIER: Project Threads Roster | Real BB ThreadChat */}
+        <section
+          style={{ flexBasis: `${topRatio * 100}%` }}
+          className="flex min-h-[160px] shrink-0 flex-col md:flex-row"
+        >
+          {/* Left Pane: Project Threads Roster */}
+          <div
+            data-vim-project-pane="threads"
+            tabIndex={-1}
+            style={{ width: `${rosterWidth}px` }}
+            className="flex min-h-0 shrink-0 flex-col outline-none md:max-w-[45%] max-md:!w-full"
+          >
+            <div className="flex h-8.5 shrink-0 items-center justify-between border-b border-border/60 bg-foreground/[0.02] px-3">
               <span className="text-[10.5px] font-semibold tracking-wider text-muted-foreground uppercase">
-                Project Threads
+                {threadScope === "archived" ? "Archived Threads" : "Project Threads"}
               </span>
-              <div className="flex items-center gap-1">
-                <div className="flex items-center gap-0.5">
+              <div className="flex items-center gap-0.5">
+                <Tooltip label={threadScope === "archived" ? "Show active threads" : "Show archived threads"} side="top">
                   <button
                     type="button"
-                    onClick={() => setThreadScope("active")}
-                    className={`h-5.5 rounded px-2 text-[11px] transition-colors ${
-                      threadScope === "active"
-                        ? "bg-state-active font-medium text-foreground"
-                        : "text-muted-foreground hover:text-foreground"
-                    }`}
-                  >
-                    Active
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setThreadScope("archived")}
-                    className={`h-5.5 rounded px-2 text-[11px] transition-colors ${
+                    aria-label={threadScope === "archived" ? "Show active threads" : "Show archived threads"}
+                    aria-pressed={threadScope === "archived"}
+                    onClick={() => setThreadScope((s) => (s === "archived" ? "active" : "archived"))}
+                    className={`flex size-6 items-center justify-center rounded transition-colors ${
                       threadScope === "archived"
-                        ? "bg-state-active font-medium text-foreground"
-                        : "text-muted-foreground hover:text-foreground"
+                        ? "bg-state-active text-foreground"
+                        : "text-muted-foreground hover:bg-state-hover hover:text-foreground"
                     }`}
                   >
-                    Archived
+                    <Icon name="Archive" className="size-3.5" />
                   </button>
-                </div>
-                <Tooltip label="New thread in project" side="top">
+                </Tooltip>
+                <Tooltip label="New group in project" side="top">
+                  <button
+                    type="button"
+                    aria-label="New group in project"
+                    onClick={() =>
+                      openAppPath(`/plugins/studio/studio/councils/new?projectId=${encodeURIComponent(project.id)}`)
+                    }
+                    className="flex size-6 items-center justify-center rounded text-muted-foreground hover:bg-state-hover hover:text-foreground"
+                  >
+                    <Icon name="Users" className="size-3.5" />
+                  </button>
+                </Tooltip>
+                <Tooltip label={newThreadOpen ? "Cancel new thread" : "New thread in project"} side="top">
                   <button
                     type="button"
                     aria-label="New thread in project"
                     onClick={() => setNewThreadOpen((v) => !v)}
-                    className="flex size-5.5 items-center justify-center rounded text-muted-foreground hover:bg-state-hover hover:text-foreground"
+                    className={`flex size-6 items-center justify-center rounded transition-colors ${
+                      newThreadOpen
+                        ? "bg-state-active text-foreground"
+                        : "text-muted-foreground hover:bg-state-hover hover:text-foreground"
+                    }`}
                   >
                     <Icon name={newThreadOpen ? "X" : "Plus"} className="size-3.5" />
                   </button>
@@ -725,8 +964,7 @@ export default function ProjectOverview({ projectId }: { projectId: string }) {
                   e.preventDefault();
                   void handleCreateThread();
                 }}
-                data-vim-passthrough=""
-                className="flex flex-col gap-1.5 border-b border-border/60 bg-foreground/[0.025] p-2.5"
+                className="flex flex-col gap-1.5 border-b border-border/60 bg-foreground/[0.03] p-2.5"
               >
                 <div className="flex flex-wrap items-center gap-1">
                   {bots.map((b) => (
@@ -765,16 +1003,19 @@ export default function ProjectOverview({ projectId }: { projectId: string }) {
                     onKeyDown={(e) => {
                       if (e.key === "Escape") setNewThreadOpen(false);
                     }}
-                    placeholder="Start a thread or ideate…"
+                    placeholder="Start a thread…"
                     className="h-7 min-w-0 flex-1 rounded border border-border bg-background px-2 text-xs text-foreground outline-none focus:border-ring"
                   />
-                  <button
-                    type="submit"
-                    disabled={!newThreadPrompt.trim() || creatingThread}
-                    className="h-7 rounded border border-border/80 bg-foreground/10 px-2.5 text-[11px] font-medium text-foreground hover:bg-foreground/15 disabled:opacity-40"
-                  >
-                    {creatingThread ? "…" : "Start"}
-                  </button>
+                  <Tooltip label="Start thread" side="top">
+                    <button
+                      type="submit"
+                      aria-label="Start thread"
+                      disabled={!newThreadPrompt.trim() || creatingThread}
+                      className="flex size-7 items-center justify-center rounded border border-border/80 bg-foreground/10 text-foreground hover:bg-foreground/15 disabled:opacity-40"
+                    >
+                      <Icon name="ArrowUp" className="size-3.5" />
+                    </button>
+                  </Tooltip>
                 </div>
               </form>
             ) : null}
@@ -788,9 +1029,10 @@ export default function ProjectOverview({ projectId }: { projectId: string }) {
                     <button
                       type="button"
                       onClick={() => setNewThreadOpen(true)}
-                      className="rounded border border-border/80 px-2 py-1 text-[11px] font-medium text-foreground hover:bg-state-hover"
+                      className="inline-flex items-center gap-1 rounded border border-border/80 px-2 py-1 text-[11px] font-medium text-foreground hover:bg-state-hover"
                     >
-                      + Start a thread
+                      <Icon name="Plus" className="size-3" />
+                      <span>Start a thread</span>
                     </button>
                   ) : null}
                 </div>
@@ -830,6 +1072,9 @@ export default function ProjectOverview({ projectId }: { projectId: string }) {
                         <div
                           role="button"
                           tabIndex={0}
+                          data-vim-row=""
+                          data-thread-id={t.threadId}
+                          aria-selected={isSelected}
                           onClick={() => setSelectedThreadId(t.threadId)}
                           onKeyDown={(e) => {
                             if (e.key === "Enter" || e.key === " ") {
@@ -837,7 +1082,7 @@ export default function ProjectOverview({ projectId }: { projectId: string }) {
                               setSelectedThreadId(t.threadId);
                             }
                           }}
-                          className={`group/row relative border-b border-border/50 border-l-2 px-3 py-2.5 text-left transition-colors ${borderAccent} ${
+                          className={`group/row relative border-b border-border/50 border-l-2 px-3 py-2.5 text-left outline-none transition-colors focus-visible:ring-1 focus-visible:ring-ring/60 ${borderAccent} ${
                             isSelected
                               ? t.needsYou
                                 ? "bg-warning/10"
@@ -871,27 +1116,7 @@ export default function ProjectOverview({ projectId }: { projectId: string }) {
                                 </button>
                               </DropdownMenuTrigger>
                               <DropdownMenuContent align="end">
-                                <DropdownMenuItem onSelect={() => openAppPath(`/threads/${encodeURIComponent(t.threadId)}`)}>
-                                  Open full thread ↗
-                                </DropdownMenuItem>
-                                {t.running ? (
-                                  <DropdownMenuItem onSelect={() => void handleStopThread(t.threadId)}>
-                                    Stop running
-                                  </DropdownMenuItem>
-                                ) : null}
-                                <DropdownMenuItem onSelect={() => void handleArchiveThread(t.threadId, !t.archived)}>
-                                  {t.archived ? "Unarchive thread" : "Archive thread"}
-                                </DropdownMenuItem>
-                                <DropdownMenuItem onSelect={() => void handleDetachThread(t.threadId)}>
-                                  Remove from {project.name}
-                                </DropdownMenuItem>
-                                <DropdownMenuSeparator />
-                                <DropdownMenuItem
-                                  variant="destructive"
-                                  onSelect={() => void handleDeleteThread(t.threadId)}
-                                >
-                                  Delete thread
-                                </DropdownMenuItem>
+                                {renderThreadMenuItems(t, "dropdown")}
                               </DropdownMenuContent>
                             </DropdownMenu>
                           </div>
@@ -907,29 +1132,7 @@ export default function ProjectOverview({ projectId }: { projectId: string }) {
                           ) : null}
                         </div>
                       </ContextMenuTrigger>
-                      <ContextMenuContent>
-                        <ContextMenuItem onSelect={() => openAppPath(`/threads/${encodeURIComponent(t.threadId)}`)}>
-                          Open full thread ↗
-                        </ContextMenuItem>
-                        {t.running ? (
-                          <ContextMenuItem onSelect={() => void handleStopThread(t.threadId)}>
-                            Stop running
-                          </ContextMenuItem>
-                        ) : null}
-                        <ContextMenuItem onSelect={() => void handleArchiveThread(t.threadId, !t.archived)}>
-                          {t.archived ? "Unarchive thread" : "Archive thread"}
-                        </ContextMenuItem>
-                        <ContextMenuItem onSelect={() => void handleDetachThread(t.threadId)}>
-                          Remove from {project.name}
-                        </ContextMenuItem>
-                        <ContextMenuSeparator />
-                        <ContextMenuItem
-                          onSelect={() => void handleDeleteThread(t.threadId)}
-                          className="text-destructive focus:bg-destructive/15 focus:text-destructive"
-                        >
-                          Delete thread
-                        </ContextMenuItem>
-                      </ContextMenuContent>
+                      <ContextMenuContent>{renderThreadMenuItems(t, "context")}</ContextMenuContent>
                     </ContextMenu>
                   );
                 })
@@ -937,173 +1140,154 @@ export default function ProjectOverview({ projectId }: { projectId: string }) {
             </div>
           </div>
 
-          {/* Right: Condensed Thread Center (Collapsible Activity Digest + Live Chat Transcript + Reply) */}
-          <div className="flex min-h-0 flex-col bg-background/40">
+          {/* Horizontal Resizer: Roster ↔ ThreadChat */}
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize threads list"
+            onPointerDown={startRosterResize}
+            onDoubleClick={() => {
+              setRosterWidth(280);
+              writeStoredNumber(SPLIT_KEYS.rosterWidth, 280);
+            }}
+            className={`hidden w-1 shrink-0 cursor-col-resize bg-border/60 transition-colors hover:bg-ring/60 md:block ${
+              draggingSplit === "roster" ? "bg-ring" : ""
+            }`}
+          />
+
+          {/* Right Pane: Real BB ThreadChat + Distinct Collapsible Activity Digest */}
+          <div
+            data-vim-project-pane="chat"
+            tabIndex={-1}
+            className="flex min-h-0 min-w-0 flex-1 flex-col bg-background/35 outline-none"
+          >
             {selectedThread ? (
               <>
-                <div className="flex h-8.5 shrink-0 items-center justify-between gap-2 border-b border-border/60 bg-foreground/[0.015] px-4">
+                <div className="flex h-8.5 shrink-0 items-center justify-between gap-2 border-b border-border/60 bg-foreground/[0.02] px-3.5">
                   <div className="flex min-w-0 items-center gap-1.5">
-                    <span className="truncate text-[11.5px] font-semibold text-foreground">{selectedThread.title}</span>
+                    <span className="truncate text-[12px] font-semibold text-foreground">{selectedThread.title}</span>
                     {selectedBot ? (
                       <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground">· {selectedBot.name}</span>
                     ) : null}
                   </div>
-                  <div className="flex shrink-0 items-center gap-1">
+                  <div className="flex shrink-0 items-center gap-0.5">
                     {selectedThread.running ? (
+                      <Tooltip label="Stop thread" side="bottom">
+                        <button
+                          type="button"
+                          aria-label="Stop thread"
+                          onClick={() => void handleStopThread(selectedThread.threadId)}
+                          className="flex size-6 items-center justify-center rounded text-muted-foreground hover:bg-state-hover hover:text-destructive"
+                        >
+                          <Icon name="Square" className="size-3" />
+                        </button>
+                      </Tooltip>
+                    ) : null}
+                    <Tooltip label={selectedThread.archived ? "Unarchive thread" : "Archive thread"} side="bottom">
                       <button
                         type="button"
-                        onClick={() => void handleStopThread(selectedThread.threadId)}
-                        className="h-5.5 rounded border border-border/70 px-2 text-[11px] text-muted-foreground hover:bg-state-hover hover:text-foreground"
+                        aria-label={selectedThread.archived ? "Unarchive thread" : "Archive thread"}
+                        onClick={() => void handleArchiveThread(selectedThread.threadId, !selectedThread.archived)}
+                        className="flex size-6 items-center justify-center rounded text-muted-foreground hover:bg-state-hover hover:text-foreground"
                       >
-                        Stop
+                        <Icon name={selectedThread.archived ? "ArchiveRestore" : "Archive"} className="size-3.5" />
                       </button>
-                    ) : null}
-                    <button
-                      type="button"
-                      onClick={() => void handleArchiveThread(selectedThread.threadId, !selectedThread.archived)}
-                      className="h-5.5 rounded border border-border/70 px-2 text-[11px] text-muted-foreground hover:bg-state-hover hover:text-foreground"
-                    >
-                      {selectedThread.archived ? "Unarchive" : "Archive"}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => openAppPath(`/threads/${encodeURIComponent(selectedThread.threadId)}`)}
-                      className="h-5.5 rounded border border-border/80 bg-foreground/10 px-2 text-[11px] font-medium text-foreground hover:bg-foreground/15"
-                    >
-                      Open ↗
-                    </button>
+                    </Tooltip>
+                    <Tooltip label="Open full thread" side="bottom">
+                      <button
+                        type="button"
+                        aria-label="Open full thread"
+                        onClick={() => openAppPath(`/threads/${encodeURIComponent(selectedThread.threadId)}`)}
+                        className="flex size-6 items-center justify-center rounded text-muted-foreground hover:bg-state-hover hover:text-foreground"
+                      >
+                        <Icon name="ExternalLink" className="size-3.5" />
+                      </button>
+                    </Tooltip>
                   </div>
                 </div>
 
-                {/* Collapsible Activity Digest Band (Current Status folded directly into top) */}
-                <div
-                  className={`shrink-0 border-b ${
-                    currentStatusLabel === "Needs you"
-                      ? "border-warning/30 bg-warning/[0.06]"
-                      : "border-border/60 bg-foreground/[0.015]"
-                  }`}
-                >
-                  <button
-                    type="button"
-                    onClick={() => setDigestCollapsed((v) => !v)}
-                    className="flex w-full items-center justify-between gap-3 px-4 py-2 text-left"
+                {/* Visually Separated Collapsible Activity Digest Card */}
+                <div className="shrink-0 border-b border-border/70 bg-foreground/[0.03] px-3 py-2">
+                  <div
+                    className={`rounded-md border shadow-xs ${
+                      currentStatusLabel === "Needs you"
+                        ? "border-warning/40 bg-warning/[0.08]"
+                        : "border-border/80 bg-card/85"
+                    }`}
                   >
-                    <div className="flex min-w-0 flex-1 items-center gap-2">
-                      <span
-                        className={`shrink-0 font-mono text-[10px] font-semibold tracking-wider uppercase ${
-                          currentStatusLabel === "Needs you"
-                            ? "text-warning"
-                            : currentStatusLabel === "Running"
-                              ? "text-success"
-                              : currentStatusLabel === "Failed"
-                                ? "text-destructive"
-                                : "text-muted-foreground"
-                        }`}
-                      >
-                        {currentStatusLabel}
-                      </span>
-                      <span className="text-muted-foreground/40">·</span>
-                      <span className="truncate text-xs text-foreground/95">{currentActivityLine}</span>
-                    </div>
-                    <span className="shrink-0 font-mono text-[10.5px] text-muted-foreground hover:text-foreground">
-                      {digestCollapsed ? "Show digest ▾" : "Hide digest ▴"}
-                    </span>
-                  </button>
-
-                  {!digestCollapsed && (preview?.digest.length ?? 0) > 0 ? (
-                    <div className="px-4 pb-2.5">
-                      <div className="flex flex-col gap-1 border-l border-border/80 pl-3">
-                        {preview!.digest.slice(0, 4).map((entry, idx) => (
-                          <div
-                            key={`${entry.time}-${idx}`}
-                            className="grid grid-cols-[34px_minmax(0,1fr)] gap-2 text-[11.5px] leading-snug text-muted-foreground"
-                          >
-                            <span className="font-mono text-[10.5px] text-muted-foreground/70">
-                              {shortAge(entry.time, now)}
-                            </span>
-                            <span className="line-clamp-2 text-foreground/85">{entry.summary}</span>
-                          </div>
-                        ))}
-                      </div>
-                    </div>
-                  ) : null}
-                </div>
-
-                {/* Live Thread Transcript */}
-                <div ref={chatScrollRef} className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
-                  {previewLive.loading && !preview ? (
-                    <p className="text-xs text-muted-foreground">Loading thread transcript…</p>
-                  ) : !preview || preview.messages.length === 0 ? (
-                    <p className="text-xs text-muted-foreground">No messages in this thread yet.</p>
-                  ) : (
-                    <div className="flex max-w-3xl flex-col gap-3">
-                      {preview.messages.map((m) => (
-                        <div key={m.id} className="flex flex-col gap-1">
-                          <div className="flex items-center gap-1.5 font-mono text-[10.5px] text-muted-foreground">
-                            <span className={m.role === "user" ? "font-semibold text-foreground" : "font-medium text-foreground/80"}>
-                              {m.author}
-                            </span>
-                            <span>·</span>
-                            <span>{shortAge(m.createdAt, now)}</span>
-                          </div>
-                          {m.tools.length > 0 ? (
-                            <div className="flex flex-wrap gap-1 pl-2.5">
-                              {m.tools.map((tool) => (
-                                <span
-                                  key={tool}
-                                  className="rounded border border-border/60 bg-foreground/[0.03] px-1.5 py-0.5 font-mono text-[10px] text-muted-foreground"
-                                >
-                                  {tool}
-                                </span>
-                              ))}
-                            </div>
-                          ) : null}
-                          {m.text ? (
-                            <div
-                              className={`border-l pl-2.5 text-xs leading-relaxed whitespace-pre-wrap ${
-                                m.role === "user"
-                                  ? "border-border text-foreground"
-                                  : "border-border/50 text-foreground/80"
-                              }`}
-                            >
-                              {m.text}
-                            </div>
-                          ) : null}
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                {/* Inline Reply / Steer Bar */}
-                {!selectedThread.archived ? (
-                  <form
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      void handleSendReply();
-                    }}
-                    data-vim-passthrough=""
-                    className="flex h-10 shrink-0 items-center gap-2 border-t border-border/60 bg-background/60 px-4"
-                  >
-                    <span className="shrink-0 font-mono text-[11px] text-muted-foreground">
-                      @{selectedBot?.name ?? "Thread"}
-                    </span>
-                    <input
-                      type="text"
-                      value={replyDraft}
-                      onChange={(e) => setReplyDraft(e.target.value)}
-                      placeholder={selectedThread.running ? "Steer or queue follow-up…" : "Reply in thread…"}
-                      className="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground/70"
-                    />
                     <button
-                      type="submit"
-                      disabled={!replyDraft.trim() || sendingReply}
-                      className="h-6 rounded border border-border/80 bg-foreground/10 px-2.5 text-[11px] font-medium text-foreground hover:bg-foreground/15 disabled:opacity-40"
+                      type="button"
+                      onClick={() => setDigestCollapsed((v) => !v)}
+                      aria-expanded={!digestCollapsed}
+                      className="flex w-full items-center justify-between gap-3 px-3 py-1.5 text-left"
                     >
-                      {sendingReply ? "…" : "Send"}
+                      <div className="flex min-w-0 flex-1 items-center gap-2">
+                        <span
+                          className={`inline-flex shrink-0 items-center gap-1 font-mono text-[10px] font-semibold tracking-wider uppercase ${
+                            currentStatusLabel === "Needs you"
+                              ? "text-warning"
+                              : currentStatusLabel === "Running"
+                                ? "text-success"
+                                : currentStatusLabel === "Failed"
+                                  ? "text-destructive"
+                                  : "text-muted-foreground"
+                          }`}
+                        >
+                          <span
+                            className={`size-1.5 rounded-full ${
+                              currentStatusLabel === "Needs you"
+                                ? "bg-warning"
+                                : currentStatusLabel === "Running"
+                                  ? "bg-success"
+                                  : currentStatusLabel === "Failed"
+                                    ? "bg-destructive"
+                                    : "bg-muted-foreground/60"
+                            }`}
+                          />
+                          {currentStatusLabel}
+                        </span>
+                        <span className="text-muted-foreground/40">·</span>
+                        <span className="truncate text-xs text-foreground/95">{currentActivityLine}</span>
+                      </div>
+                      <Tooltip label={digestCollapsed ? "Expand activity digest" : "Collapse activity digest"} side="left">
+                        <span className="flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground">
+                          <Icon name={digestCollapsed ? "ChevronDown" : "ChevronUp"} className="size-3.5" />
+                        </span>
+                      </Tooltip>
                     </button>
-                  </form>
-                ) : null}
+
+                    {!digestCollapsed && (preview?.digest.length ?? 0) > 0 ? (
+                      <div className="border-t border-border/50 px-3 py-2">
+                        <div className="flex flex-col gap-1 border-l border-border/80 pl-2.5">
+                          {preview!.digest.slice(0, 4).map((entry, idx) => (
+                            <div
+                              key={`${entry.time}-${idx}`}
+                              className="grid grid-cols-[34px_minmax(0,1fr)] gap-2 text-[11.5px] leading-snug text-muted-foreground"
+                            >
+                              <span className="font-mono text-[10.5px] text-muted-foreground/70">
+                                {shortAge(entry.time, now)}
+                              </span>
+                              <span className="line-clamp-2 text-foreground/85">{entry.summary}</span>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    ) : null}
+                  </div>
+                </div>
+
+                {/* Real BB Host ThreadChat (Markdown, Tool Cards, Streaming, Composer, Vim) */}
+                <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+                  <ThreadChat
+                    key={selectedThread.threadId}
+                    threadId={selectedThread.threadId}
+                    variant={selectedThread.archived ? "timeline" : "full"}
+                    layout="contained"
+                    permissionPolicy="editable"
+                    focusRequest={chatFocusReq}
+                    className="min-h-0 flex-1"
+                  />
+                </div>
               </>
             ) : (
               <div className="flex h-full items-center justify-center text-xs text-muted-foreground">
@@ -1113,69 +1297,96 @@ export default function ProjectOverview({ projectId }: { projectId: string }) {
           </div>
         </section>
 
-        {/* BOTTOM TIER: Unified Notes (Tasks = Notes with status) | Upcoming Automations */}
-        <section className="grid min-h-0 grid-cols-1 bg-background/30 md:grid-cols-[minmax(0,1.6fr)_minmax(290px,0.95fr)]">
-          {/* Unified Notes & Tasks */}
-          <div className="flex min-h-0 flex-col border-b border-border/70 md:border-r md:border-b-0">
-            <div className="flex h-8.5 shrink-0 items-center justify-between border-b border-border/60 bg-foreground/[0.015] px-4">
-              <span className="text-[10.5px] font-semibold tracking-wider text-muted-foreground uppercase">Notes</span>
-              <div className="flex items-center gap-0.5">
+        {/* Vertical Resizer: Top Tier ↔ Bottom Tier */}
+        <div
+          role="separator"
+          aria-orientation="horizontal"
+          aria-label="Resize bottom panel"
+          onPointerDown={startTiersResize}
+          onDoubleClick={() => {
+            setTopRatio(0.65);
+            writeStoredNumber(SPLIT_KEYS.topRatio, 0.65);
+          }}
+          className={`h-1 shrink-0 cursor-row-resize bg-border/60 transition-colors hover:bg-ring/60 ${
+            draggingSplit === "tiers" ? "bg-ring" : ""
+          }`}
+        />
+
+        {/* BOTTOM TIER: Resizable Notes | Automations Timeline */}
+        <section
+          ref={bottomTierRef}
+          className="flex min-h-[140px] flex-1 flex-col bg-background/30 md:flex-row"
+        >
+          {/* Unified Notes & Tasks Pane */}
+          <div
+            data-vim-project-pane="notes"
+            tabIndex={-1}
+            style={{ flexBasis: `${notesRatio * 100}%` }}
+            className="flex min-h-0 min-w-0 shrink-0 flex-col outline-none max-md:!basis-auto max-md:flex-1"
+          >
+            <div className="flex h-8.5 shrink-0 items-center justify-between border-b border-border/60 bg-foreground/[0.02] px-3.5">
+              <span className="text-[10.5px] font-semibold tracking-wider text-muted-foreground uppercase">
+                {noteFilter === "tasks" ? "Tasks" : "Notes"}
+              </span>
+              <Tooltip label={noteFilter === "tasks" ? "Show all notes & tasks" : "Show tasks only"} side="top">
                 <button
                   type="button"
-                  onClick={() => setNoteFilter("all")}
-                  className={`h-5.5 rounded px-2 text-[11px] ${
-                    noteFilter === "all" ? "bg-state-active font-medium text-foreground" : "text-muted-foreground hover:text-foreground"
+                  aria-label={noteFilter === "tasks" ? "Show all notes and tasks" : "Show tasks only"}
+                  aria-pressed={noteFilter === "tasks"}
+                  onClick={() => setNoteFilter((f) => (f === "tasks" ? "all" : "tasks"))}
+                  className={`flex size-6 items-center justify-center rounded transition-colors ${
+                    noteFilter === "tasks"
+                      ? "bg-state-active text-foreground"
+                      : "text-muted-foreground hover:bg-state-hover hover:text-foreground"
                   }`}
                 >
-                  All
+                  <Icon name="CheckSquare" className="size-3.5" />
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setNoteFilter("tasks")}
-                  className={`h-5.5 rounded px-2 text-[11px] ${
-                    noteFilter === "tasks" ? "bg-state-active font-medium text-foreground" : "text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  Tasks
-                </button>
-              </div>
+              </Tooltip>
             </div>
 
-            {/* Fast Capture Bar */}
+            {/* Fast Capture Bar: Note icon on left (NO misleading checkbox!), quiet task toggle on right */}
             <form
               onSubmit={(e) => {
                 e.preventDefault();
                 void handleQuickNoteSubmit();
               }}
-              data-vim-passthrough=""
-              className="flex shrink-0 items-center gap-2 border-b border-border/60 bg-foreground/[0.015] px-4 py-1.5"
+              className="flex shrink-0 items-center gap-2 border-b border-border/60 bg-foreground/[0.015] px-3.5 py-1.5"
             >
-              <Tooltip label={quickIsTask ? "Creating as Task (click for Note)" : "Creating as Note (click for Task)"} side="top">
-                <button
-                  type="button"
-                  onClick={() => setQuickIsTask((v) => !v)}
-                  className={`flex size-4.5 shrink-0 items-center justify-center rounded border text-[10px] transition-colors ${
-                    quickIsTask
-                      ? "border-warning/60 bg-warning/15 text-warning"
-                      : "border-border text-muted-foreground hover:text-foreground"
-                  }`}
-                >
-                  {quickIsTask ? "✓" : ""}
-                </button>
-              </Tooltip>
+              <Icon
+                name={effectiveQuickIsTask ? "CheckSquare" : "PenLine"}
+                className={`size-3.5 shrink-0 ${effectiveQuickIsTask ? "text-warning" : "text-muted-foreground/70"}`}
+              />
               <input
+                ref={quickNoteInputRef}
                 type="text"
+                aria-label="Jot a note or task"
                 value={quickNoteText}
                 onChange={(e) => setQuickNoteText(e.target.value)}
-                placeholder="Jot a note (prefix with [] for a task) and press Enter…"
+                placeholder="Jot a note (prefix [] for a task)…"
                 className="min-w-0 flex-1 bg-transparent text-xs text-foreground outline-none placeholder:text-muted-foreground/70"
               />
+              <Tooltip label={quickIsTask ? "Creating as task (click for note)" : "Create as task"} side="top">
+                <button
+                  type="button"
+                  aria-label={quickIsTask ? "Switch to note" : "Create as task"}
+                  aria-pressed={quickIsTask}
+                  onClick={() => setQuickIsTask((v) => !v)}
+                  className={`flex size-5.5 shrink-0 items-center justify-center rounded transition-colors ${
+                    quickIsTask
+                      ? "bg-warning/15 text-warning"
+                      : "text-muted-foreground/60 hover:bg-state-hover hover:text-foreground"
+                  }`}
+                >
+                  <Icon name="ListTodo" className="size-3.5" />
+                </button>
+              </Tooltip>
             </form>
 
             {/* Rich Note/Task Rows */}
             <div className="min-h-0 flex-1 overflow-y-auto">
               {visibleNotes.length === 0 ? (
-                <p className="px-4 py-4 text-xs text-muted-foreground">
+                <p className="px-3.5 py-4 text-xs text-muted-foreground">
                   {noteFilter === "tasks"
                     ? "No tasks yet. Type [] followed by a task above."
                     : "Jot down your own notes or tasks here — separate from agent-created Studio Docs."}
@@ -1188,7 +1399,21 @@ export default function ProjectOverview({ projectId }: { projectId: string }) {
                   return (
                     <ContextMenu key={note.id}>
                       <ContextMenuTrigger asChild>
-                        <div className="group/note flex items-start gap-2.5 border-b border-border/40 px-4 py-2.5 transition-colors hover:bg-state-hover">
+                        <div
+                          tabIndex={0}
+                          data-vim-row=""
+                          onKeyDown={(e) => {
+                            if (isEditing) return;
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              startEditingNote(note);
+                            } else if ((e.key === " " || e.key === "x") && note.isTask) {
+                              e.preventDefault();
+                              void handleUpdateNote(note.id, { done: !note.done });
+                            }
+                          }}
+                          className="group/note flex items-start gap-2.5 border-b border-border/40 px-3.5 py-2 outline-none transition-colors hover:bg-state-hover focus-visible:bg-state-active/60"
+                        >
                           <div className="mt-0.5 flex size-4 shrink-0 items-center justify-center">
                             {note.isTask ? (
                               <button
@@ -1210,7 +1435,7 @@ export default function ProjectOverview({ projectId }: { projectId: string }) {
 
                           <div className="min-w-0 flex-1">
                             {isEditing ? (
-                              <div className="flex flex-col gap-1.5" data-vim-passthrough="">
+                              <div className="flex flex-col gap-1.5">
                                 <input
                                   type="text"
                                   autoFocus
@@ -1270,9 +1495,7 @@ export default function ProjectOverview({ projectId }: { projectId: string }) {
                                     {note.title}
                                   </button>
                                   {note.pinned ? (
-                                    <span className="shrink-0 font-mono text-[9.5px] tracking-wide text-warning uppercase">
-                                      Pinned
-                                    </span>
+                                    <Icon name="Pin" className="size-3 shrink-0 text-warning" />
                                   ) : null}
                                 </div>
                                 {note.body ? (
@@ -1285,14 +1508,14 @@ export default function ProjectOverview({ projectId }: { projectId: string }) {
                                 ) : null}
                                 <div className="mt-1 flex flex-wrap items-center gap-2 font-mono text-[10.5px] text-muted-foreground/75">
                                   <span>{shortAge(note.updatedAt, now)}</span>
-                                  {note.isTask ? <span>· {note.done ? "Done" : "Open task"}</span> : null}
                                   {linked ? (
                                     <button
                                       type="button"
                                       onClick={() => jumpToThread(linked.threadId)}
-                                      className="rounded bg-foreground/[0.06] px-1.5 py-0.5 text-foreground/80 hover:bg-foreground/12 hover:text-foreground"
+                                      className="inline-flex items-center gap-1 rounded bg-foreground/[0.06] px-1.5 py-0.5 text-foreground/80 hover:bg-foreground/12 hover:text-foreground"
                                     >
-                                      ↗ {linked.title}
+                                      <Icon name="CornerDownRight" className="size-2.5" />
+                                      <span>{linked.title}</span>
                                     </button>
                                   ) : null}
                                 </div>
@@ -1310,86 +1533,11 @@ export default function ProjectOverview({ projectId }: { projectId: string }) {
                                 <Icon name="MoreHorizontal" className="size-3.5" />
                               </button>
                             </DropdownMenuTrigger>
-                            <DropdownMenuContent align="end">
-                              <DropdownMenuItem onSelect={() => startEditingNote(note)}>Edit note…</DropdownMenuItem>
-                              <DropdownMenuItem onSelect={() => void handleUpdateNote(note.id, { isTask: !note.isTask })}>
-                                {note.isTask ? "Remove task status" : "Turn into task"}
-                              </DropdownMenuItem>
-                              {note.isTask ? (
-                                <DropdownMenuItem onSelect={() => void handleUpdateNote(note.id, { done: !note.done })}>
-                                  {note.done ? "Mark open" : "Mark done"}
-                                </DropdownMenuItem>
-                              ) : null}
-                              <DropdownMenuItem onSelect={() => void handleUpdateNote(note.id, { pinned: !note.pinned })}>
-                                {note.pinned ? "Unpin" : "Pin to top"}
-                              </DropdownMenuItem>
-                              <DropdownMenuSeparator />
-                              <DropdownMenuItem
-                                onSelect={() => void handleCreateThread(note.body ? `${note.title}\n\n${note.body}` : note.title)}
-                              >
-                                Start thread from note →
-                              </DropdownMenuItem>
-                              {selectedThread ? (
-                                <DropdownMenuItem
-                                  onSelect={() =>
-                                    void handleUpdateNote(note.id, {
-                                      linkedThreadId: note.linkedThreadId === selectedThread.threadId ? null : selectedThread.threadId,
-                                    })
-                                  }
-                                >
-                                  {note.linkedThreadId === selectedThread.threadId
-                                    ? "Unlink thread"
-                                    : `Link to ${selectedThread.title}`}
-                                </DropdownMenuItem>
-                              ) : null}
-                              <DropdownMenuSeparator />
-                              <DropdownMenuItem variant="destructive" onSelect={() => void handleDeleteNote(note.id)}>
-                                Delete
-                              </DropdownMenuItem>
-                            </DropdownMenuContent>
+                            <DropdownMenuContent align="end">{renderNoteMenuItems(note, "dropdown")}</DropdownMenuContent>
                           </DropdownMenu>
                         </div>
                       </ContextMenuTrigger>
-                      <ContextMenuContent>
-                        <ContextMenuItem onSelect={() => startEditingNote(note)}>Edit note…</ContextMenuItem>
-                        <ContextMenuItem onSelect={() => void handleUpdateNote(note.id, { isTask: !note.isTask })}>
-                          {note.isTask ? "Remove task status" : "Turn into task"}
-                        </ContextMenuItem>
-                        {note.isTask ? (
-                          <ContextMenuItem onSelect={() => void handleUpdateNote(note.id, { done: !note.done })}>
-                            {note.done ? "Mark open" : "Mark done"}
-                          </ContextMenuItem>
-                        ) : null}
-                        <ContextMenuItem onSelect={() => void handleUpdateNote(note.id, { pinned: !note.pinned })}>
-                          {note.pinned ? "Unpin" : "Pin to top"}
-                        </ContextMenuItem>
-                        <ContextMenuSeparator />
-                        <ContextMenuItem
-                          onSelect={() => void handleCreateThread(note.body ? `${note.title}\n\n${note.body}` : note.title)}
-                        >
-                          Start thread from note →
-                        </ContextMenuItem>
-                        {selectedThread ? (
-                          <ContextMenuItem
-                            onSelect={() =>
-                              void handleUpdateNote(note.id, {
-                                linkedThreadId: note.linkedThreadId === selectedThread.threadId ? null : selectedThread.threadId,
-                              })
-                            }
-                          >
-                            {note.linkedThreadId === selectedThread.threadId
-                              ? "Unlink thread"
-                              : `Link to ${selectedThread.title}`}
-                          </ContextMenuItem>
-                        ) : null}
-                        <ContextMenuSeparator />
-                        <ContextMenuItem
-                          onSelect={() => void handleDeleteNote(note.id)}
-                          className="text-destructive focus:bg-destructive/15 focus:text-destructive"
-                        >
-                          Delete
-                        </ContextMenuItem>
-                      </ContextMenuContent>
+                      <ContextMenuContent>{renderNoteMenuItems(note, "context")}</ContextMenuContent>
                     </ContextMenu>
                   );
                 })
@@ -1397,68 +1545,132 @@ export default function ProjectOverview({ projectId }: { projectId: string }) {
             </div>
           </div>
 
-          {/* Upcoming Automations (shows target thread) */}
-          <div className="flex min-h-0 flex-col">
-            <div className="flex h-8.5 shrink-0 items-center justify-between border-b border-border/60 bg-foreground/[0.015] px-4">
+          {/* Horizontal Resizer: Notes ↔ Automations */}
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize notes and automations"
+            onPointerDown={startBottomResize}
+            onDoubleClick={() => {
+              setNotesRatio(0.6);
+              writeStoredNumber(SPLIT_KEYS.notesRatio, 0.6);
+            }}
+            className={`hidden w-1 shrink-0 cursor-col-resize bg-border/60 transition-colors hover:bg-ring/60 md:block ${
+              draggingSplit === "bottom" ? "bg-ring" : ""
+            }`}
+          />
+
+          {/* Upcoming Automations — Vertical Schedule Timeline */}
+          <div
+            data-vim-project-pane="automations"
+            tabIndex={-1}
+            className="flex min-h-0 min-w-0 flex-1 flex-col outline-none"
+          >
+            <div className="flex h-8.5 shrink-0 items-center justify-between border-b border-border/60 bg-foreground/[0.02] px-3.5">
               <span className="text-[10.5px] font-semibold tracking-wider text-muted-foreground uppercase">
-                Upcoming Automations
+                Automations
               </span>
               {projectAutomations.direct.length > 0 && projectAutomations.direct.length < allAutomations.length ? (
-                <button
-                  type="button"
-                  onClick={() => setShowAllAutos((v) => !v)}
-                  className="font-mono text-[10.5px] text-muted-foreground hover:text-foreground"
-                >
-                  {showAllAutos ? "Project only" : "Show all"}
-                </button>
+                <Tooltip label={showAllAutos ? "Project automations only" : "Show all bot automations"} side="top">
+                  <button
+                    type="button"
+                    aria-label={showAllAutos ? "Show project automations only" : "Show all bot automations"}
+                    aria-pressed={showAllAutos}
+                    onClick={() => setShowAllAutos((v) => !v)}
+                    className={`flex size-6 items-center justify-center rounded transition-colors ${
+                      showAllAutos
+                        ? "bg-state-active text-foreground"
+                        : "text-muted-foreground hover:bg-state-hover hover:text-foreground"
+                    }`}
+                  >
+                    <Icon name="ListFilter" className="size-3.5" />
+                  </button>
+                </Tooltip>
               ) : null}
             </div>
-            <div className="min-h-0 flex-1 overflow-y-auto">
-              {projectAutomations.display.length === 0 ? (
-                <p className="px-4 py-4 text-xs text-muted-foreground">No upcoming automations scheduled.</p>
-              ) : (
-                projectAutomations.display.slice(0, 12).map((auto) => {
-                  const targetTitle = auto.threadId ? allThreadTitles.get(auto.threadId) ?? null : null;
 
-                  return (
-                    <div
-                      key={auto.id}
-                      className="flex items-start justify-between gap-2 border-b border-border/40 px-4 py-2.5 transition-colors hover:bg-state-hover"
-                    >
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5">
-                          <span
-                            className={`size-1.5 shrink-0 rounded-full ${
-                              auto.status === "active" ? "bg-success" : "bg-muted-foreground/45"
-                            }`}
-                          />
-                          <span className="truncate text-[12.5px] font-medium text-foreground">{auto.name}</span>
+            <div className="min-h-0 flex-1 overflow-y-auto px-3 py-2.5">
+              {projectAutomations.display.length === 0 ? (
+                <p className="px-1 py-2 text-xs text-muted-foreground">No upcoming automations scheduled.</p>
+              ) : (
+                <div className="relative flex flex-col">
+                  {projectAutomations.display.slice(0, 12).map((auto, idx, arr) => {
+                    const targetTitle = auto.threadId ? allThreadTitles.get(auto.threadId) ?? null : null;
+                    const { primary, cadence } = splitScheduleLabel(auto.when);
+                    const isLast = idx === arr.length - 1;
+                    const dotColor =
+                      auto.lastRun === "failed"
+                        ? "bg-destructive"
+                        : auto.status === "active"
+                          ? "bg-success"
+                          : "bg-muted-foreground/45";
+
+                    return (
+                      <div
+                        key={auto.id}
+                        tabIndex={0}
+                        data-vim-row=""
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter" && auto.threadId) {
+                            e.preventDefault();
+                            jumpToThread(auto.threadId);
+                          }
+                        }}
+                        className="group/auto grid grid-cols-[74px_16px_minmax(0,1fr)] items-stretch gap-x-2 rounded px-1 outline-none transition-colors hover:bg-state-hover/70 focus-visible:bg-state-active/60"
+                      >
+                        {/* Left Time / Cadence Column */}
+                        <div className="flex flex-col items-end py-2 text-right font-mono leading-tight">
+                          <span className="text-[11px] font-medium text-foreground/90">{primary}</span>
+                          {cadence ? (
+                            <span className="mt-0.5 text-[9.5px] text-muted-foreground/75">{cadence}</span>
+                          ) : null}
                         </div>
-                        {auto.threadId ? (
-                          <button
-                            type="button"
-                            onClick={() => jumpToThread(auto.threadId!)}
-                            className="mt-1 inline-flex max-w-full items-center gap-1 truncate rounded bg-foreground/[0.05] px-1.5 py-0.5 font-mono text-[10.5px] text-foreground/80 hover:bg-foreground/12 hover:text-foreground"
-                          >
-                            <span className="truncate">↳ {targetTitle ?? "Open thread"}</span>
-                          </button>
-                        ) : null}
-                        <div className="mt-1 flex flex-wrap items-center gap-1.5 font-mono text-[10.5px] text-muted-foreground/75">
-                          <span>{auto.when}</span>
-                          {auto.lastRun ? (
-                            <>
-                              <span>·</span>
-                              <span className={auto.lastRun === "failed" ? "text-destructive" : ""}>
-                                {auto.lastRun === "ok" ? "OK" : "Failed"}
-                                {auto.lastRunAt ? ` ${shortAge(auto.lastRunAt, now)}` : ""}
-                              </span>
-                            </>
+
+                        {/* Center Vertical Timeline Rail + Status Node */}
+                        <div className="relative flex flex-col items-center">
+                          <span className={`mt-2.5 z-10 size-2 shrink-0 rounded-full ring-2 ring-background ${dotColor}`} />
+                          {!isLast ? <span className="w-px flex-1 bg-border/80" /> : null}
+                        </div>
+
+                        {/* Right Event Details */}
+                        <div className="min-w-0 py-1.5 pb-3">
+                          <div className="flex items-center gap-1.5">
+                            <span className="truncate text-[12px] font-medium text-foreground">{auto.name}</span>
+                            {auto.lastRun ? (
+                              <Tooltip
+                                label={`${auto.lastRun === "ok" ? "Last run OK" : "Last run failed"}${auto.lastRunAt ? ` · ${shortAge(auto.lastRunAt, now)}` : ""}`}
+                                side="top"
+                              >
+                                <span
+                                  className={`inline-flex shrink-0 items-center gap-0.5 font-mono text-[10px] ${
+                                    auto.lastRun === "failed" ? "text-destructive" : "text-muted-foreground/75"
+                                  }`}
+                                >
+                                  <Icon
+                                    name={auto.lastRun === "failed" ? "AlertCircle" : "Check"}
+                                    className="size-3"
+                                  />
+                                  {auto.lastRunAt ? <span>{shortAge(auto.lastRunAt, now)}</span> : null}
+                                </span>
+                              </Tooltip>
+                            ) : null}
+                          </div>
+
+                          {auto.threadId ? (
+                            <button
+                              type="button"
+                              onClick={() => jumpToThread(auto.threadId!)}
+                              className="mt-1 inline-flex max-w-full items-center gap-1 truncate rounded bg-foreground/[0.05] px-1.5 py-0.5 font-mono text-[10.5px] text-foreground/80 hover:bg-foreground/12 hover:text-foreground"
+                            >
+                              <Icon name="CornerDownRight" className="size-2.5 shrink-0" />
+                              <span className="truncate">{targetTitle ?? "Open thread"}</span>
+                            </button>
                           ) : null}
                         </div>
                       </div>
-                    </div>
-                  );
-                })
+                    );
+                  })}
+                </div>
               )}
             </div>
           </div>
@@ -1468,6 +1680,9 @@ export default function ProjectOverview({ projectId }: { projectId: string }) {
       {/* Secondary Slide-Over Drawer: Repos & Agent-Created Studio Docs */}
       {refsOpen ? (
         <div
+          role="dialog"
+          aria-modal="true"
+          aria-label="Repos and Studio Docs"
           className="fixed inset-0 z-50 flex justify-end bg-black/50 backdrop-blur-[2px]"
           onClick={() => setRefsOpen(false)}
         >
@@ -1481,6 +1696,7 @@ export default function ProjectOverview({ projectId }: { projectId: string }) {
               </span>
               <button
                 type="button"
+                aria-label="Close Repos and Studio Docs"
                 onClick={() => setRefsOpen(false)}
                 className="flex size-6 items-center justify-center rounded text-muted-foreground hover:bg-state-hover hover:text-foreground"
               >
@@ -1551,6 +1767,7 @@ export default function ProjectOverview({ projectId }: { projectId: string }) {
                 </span>
                 <input
                   type="text"
+                  aria-label="Filter Studio Docs"
                   value={docSearch}
                   onChange={(e) => setDocSearch(e.target.value)}
                   placeholder="Filter docs…"

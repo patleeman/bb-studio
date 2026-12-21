@@ -2,13 +2,13 @@ import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { join } from "node:path";
 import { bbFromFile } from "../automation-table";
 import { Automations } from "../automations";
+import { alertBot } from "../bot/alert";
 import type { Bots } from "../bot/bot";
 import type { BotMaintenance } from "../bot/maintenance";
 import { BotOwnedThreads } from "../bot/owned";
 import { errorText } from "../hub";
 import { STUDIO_PLUGIN_ID } from "../kit/contract";
 import type { ProjectLeads } from "../project-lead";
-import { alertBot, Runners, type RunnerLevel } from "../runners";
 import type { AutomationTasks } from "../tasks/automations";
 import { tasksUnavailable } from "../tasks/store";
 import type { TriggerEngine } from "../triggers/engine";
@@ -28,15 +28,13 @@ export interface RunnersAutomationsDeps {
   automationsChanged: () => void;
   automationBot: (botId?: string) => { id: string; name: string; threadId: string | null; state: "active" | "paused" | "stopped"; primary: boolean; kind: "studio" | "external" } | null;
   automationTasks: AutomationTasks;
-  taskStep: <T>(name: string, work: () => T) => T | null;
-  onAreaReported: (runnerId: string, level: RunnerLevel) => void;
   getResumeSweep: () => () => void;
   getThreadResumeSweep: () => () => void;
   getMaintenance: () => BotMaintenance;
 }
 
 /**
- * Wires Bot runners, Bot-owned thread hiding and sweeps, and Bot automations.
+ * Wires Bot-owned thread hiding and sweeps, and Bot automations.
  */
 export function setupRunnersAndAutomations({
   bb,
@@ -51,31 +49,10 @@ export function setupRunnersAndAutomations({
   automationsChanged,
   automationBot,
   automationTasks,
-  taskStep,
-  onAreaReported,
   getResumeSweep,
   getThreadResumeSweep,
   getMaintenance,
 }: RunnersAutomationsDeps) {
-  // The Bot's runners (src/runners.ts): long-lived threads on their own schedules, quiet unless they report.
-  const runners: Runners = new Runners({
-    db,
-    sdk: bb.sdk,
-    scheduler,
-    changed: automationsChanged,
-    reported: (runnerId, threadId, level, summary) => {
-      const note = taskStep("report", () => automationTasks.report(runnerId, threadId, level, summary));
-      onAreaReported(runnerId, level);
-      return note;
-    },
-    bot: (botId) => bots.stored(botId),
-    startedThreads: (botId) => bots.started(botId),
-    chain: (botId) => bots.chain(botId),
-    botThreads: () => new Set(bots.list().flatMap((bot) => bots.chain(bot.id))),
-    warn: (message) => bb.log.warn(message),
-  });
-  // Runner threads live under their Bot, out of BB's thread list: runners from
-  // before (or a hide that failed) are hidden once; retried next startup.
   // Every thread a Bot uses (its chain, what the chain spawned, runs of
   // automations it or its threads made) lives under it, out of BB's thread
   // list (src/bot-owned.ts): hidden as they're made or assigned, plus a sweep
@@ -97,7 +74,6 @@ export function setupRunnersAndAutomations({
         note: `The user dragged this thread (${thread.id}) onto you in Studio's sidebar: it's yours now and lists under you. Read it (bb thread show ${thread.id}, bb thread output ${thread.id}) and reply in one or two short lines: what it's about and whether it waits on you or the user. Don't start work on it unless it plainly waits on you.`,
       });
     },
-    skip: () => runners.threadIds(),
   });
   const sweepOwned = () => void ownedThreads.sweep().catch((error) => bb.log.warn(`Hiding Bot threads failed: ${errorText(error)}`));
   bb.events.on("thread.created", ({ thread }) => void ownedThreads.created(thread).catch(() => {}));
@@ -108,8 +84,8 @@ export function setupRunnersAndAutomations({
     if (!hostEvents.listening) getThreadResumeSweep()();
   });
   bb.onDispose(() => { ownedThreads.dispose(); });
-  void runners.hideThreads().catch((error) => bb.log.warn(`Hiding runner threads failed: ${errorText(error)}`)).finally(sweepOwned);
-  // A Bot's automations (src/automations.ts): check-ins, reminders, watchers, and its runners in the same list.
+  sweepOwned();
+  // A Bot's automations (src/automations.ts): check-ins, reminders, and watchers.
   const automations: Automations = new Automations({
     db,
     sdk: bb.sdk,
@@ -126,16 +102,6 @@ export function setupRunnersAndAutomations({
       get: (botId) => { const key = bots.heartbeatKey(botId); return key ? projectLeads.runs.get(key) : null; },
       set: async (botId, run) => { await bots.setRun({ botId, ...run }); },
       automation: (botId) => { const key = bots.heartbeatKey(botId); return key ? projectLeads.runs.automation(key) : null; },
-    },
-    runners: {
-      list: (botId) => runners.list(botId),
-      get: (id, botId) => runners.get(id, botId),
-      create: (input, botId) => { bots.requireStudio(botId, "runners"); return runners.create(input, botId); },
-      update: (input, botId) => runners.update(input, botId),
-      setState: (id, state, botId) => runners.setState(id, state, botId),
-      runNow: (id, botId) => runners.runNow(id, botId),
-      delete: (id, botId) => runners.delete(id, botId),
-      automation: (id) => runners.automation(id),
     },
     maintenance: {
       get: (botId) => {
@@ -154,7 +120,6 @@ export function setupRunnersAndAutomations({
   });
 
   return {
-    runners,
     ownedThreads,
     automations,
   };

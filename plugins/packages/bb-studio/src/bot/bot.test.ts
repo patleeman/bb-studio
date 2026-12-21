@@ -907,14 +907,6 @@ it("classifies activity: running (a thread held by a question is the Bot's, so i
   expect(startedBy({ sourceThreadId: null, parentThreadId: null, lifecycleOwnerThreadId: null }, new Set(["b"]))).toBe(false);
 });
 
-it("keeps the chief_of_staff view in step with the Bot (deprecated aliases)", async () => {
-  const x = await setup();
-  x.add({ id: "bot1" });
-  await x.bots.setThread("bot1");
-  expect(await x.leads.chief()).toEqual({ threadId: "bot1", run: null });
-  expect((await x.bots.get()).bot?.threadId).toBe("bot1");
-});
-
 it("knows its new thread by spawn metadata before it becomes the lead", async () => {
   const x = await setup();
   x.db.prepare("INSERT INTO bots (id, name, avatar, state, created_at, updated_at) VALUES (?, 'Dot', '🟣', 'active', 1, 1)").run(BOT_ID);

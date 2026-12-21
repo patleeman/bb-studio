@@ -31,7 +31,6 @@ struct StudioRow: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let item: StudioItem
     let project: String?
-    var tags: [StudioTag] = []
     /// Content that matched a search, shown in place of the preview.
     var snippet: String?
     var highlight = ""
@@ -50,7 +49,7 @@ struct StudioRow: View {
                     Text(preview).font(.subheadline).foregroundStyle(Color.primary.opacity(0.75))
                         .lineLimit(dynamicTypeSize.isAccessibilitySize ? nil : 2)
                 }
-                StudioRowFacts(item: item, kind: kind, project: project, tags: tags)
+                StudioRowFacts(item: item, kind: kind, project: project)
             }
         }
         .padding(.vertical, 2)
@@ -114,13 +113,12 @@ private struct StudioRowTitle: View {
     }
 }
 
-/// Kind, project and facts, then the badge and the tags.
+/// Kind, project and facts, then the badge.
 private struct StudioRowFacts: View {
     @Environment(\.dynamicTypeSize) private var dynamicTypeSize
     let item: StudioItem
     let kind: StudioKind
     let project: String?
-    let tags: [StudioTag]
 
     var body: some View {
         let large = dynamicTypeSize.isAccessibilitySize
@@ -132,9 +130,6 @@ private struct StudioRowFacts: View {
                 .fixedSize(horizontal: false, vertical: true)
             if let badge = item.badge {
                 StudioChip(text: badge.label, color: Self.tone(badge.tone), weight: .semibold)
-            }
-            ForEach(tags) { tag in
-                StudioChip(text: tag.name, color: Color(hex: tag.color), weight: .medium)
             }
         }
         .font(.caption)

@@ -13,8 +13,8 @@ import type { registerPages } from "../pages/server";
 import { PRESENCE_CHECK_CHANNEL, PresenceCheckRouter } from "../presence/check-router";
 import { PresenceService } from "../presence/service";
 import { PresenceStore } from "../presence/store";
+import { alertBot } from "../bot/alert";
 import { ProjectLeads } from "../project-lead";
-import { alertBot, type Runners } from "../runners";
 import type { SkillLearning } from "../skill-learning";
 import { THEME_GPU_CHANNEL } from "../theme/gpu";
 import { ThemeGpuRouter } from "../theme/gpu-server";
@@ -37,7 +37,6 @@ export interface BotsCoreDeps {
   getSideThreads: () => SideThreads;
   getOwnedThreads: () => BotOwnedThreads;
   getBotThreads: () => ReturnType<typeof registerBotThreads>;
-  getRunners: () => Runners;
   getAutomations: () => Automations;
 }
 
@@ -55,7 +54,6 @@ export function setupBotsCore({
   getSideThreads,
   getOwnedThreads,
   getBotThreads,
-  getRunners,
   getAutomations,
 }: BotsCoreDeps) {
   const themes = new ThemeStore(db);
@@ -131,12 +129,6 @@ export function setupBotsCore({
       botSignal.add([{ botId, kinds: ["conversations", "workers", "presence"] }]);
     },
     revive: (key) => scheduler.revive(key),
-    runners: {
-      threads: (botId) => getRunners().threads(botId),
-      pauseAll: (botId, onPaused) => getRunners().pauseAll(botId, onPaused),
-      restore: (id) => getRunners().restore(id),
-      delete: (id, botId) => getRunners().delete(id, botId),
-    },
     automations: {
       pauseAll: (botId, onPaused) => getAutomations().pauseAll(botId, onPaused),
       restore: (id) => getAutomations().restore(id),

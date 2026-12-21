@@ -42,6 +42,12 @@ function automation(id: string, kind: "checkin" | "watcher" | "reminder", name: 
 }
 
 function runner(id: string, name: string, thread: string, state = "active") {
+  db.exec(`CREATE TABLE IF NOT EXISTS bot_runners (
+    id TEXT PRIMARY KEY, bot_id TEXT NOT NULL, name TEXT NOT NULL, job TEXT NOT NULL,
+    thread_id TEXT, project_id TEXT NOT NULL, state TEXT NOT NULL, cadence TEXT NOT NULL,
+    time TEXT NOT NULL, cron TEXT, timezone TEXT, automation_id TEXT,
+    cleanup_pending INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+  )`);
   db.prepare(`INSERT INTO bot_runners (id, bot_id, name, job, thread_id, project_id, state, cadence, time, cron, automation_id, created_at, updated_at)
     VALUES (?, 'bot_main', ?, 'Sweep', ?, 'proj_personal', ?, 'custom', '09:00', '15 7,12,17,22 * * *', ?, ?, ?)`).run(id, name, thread, state, `trg_runner_${id}`, NOW, NOW);
 }

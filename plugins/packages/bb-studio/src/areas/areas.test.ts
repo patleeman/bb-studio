@@ -36,6 +36,13 @@ afterEach(() => {
 const at = (ms: number) => vi.setSystemTime(ms);
 
 function runner(id: string, name: string, thread: string, job: string, extra: { state?: string; cron?: string; level?: string; report?: string; reportAt?: number } = {}) {
+  db.exec(`CREATE TABLE IF NOT EXISTS bot_runners (
+    id TEXT PRIMARY KEY, bot_id TEXT NOT NULL, name TEXT NOT NULL, job TEXT NOT NULL,
+    thread_id TEXT, project_id TEXT NOT NULL, state TEXT NOT NULL, cadence TEXT NOT NULL,
+    time TEXT NOT NULL, cron TEXT, timezone TEXT, automation_id TEXT,
+    last_level TEXT, last_report TEXT, last_report_at INTEGER,
+    cleanup_pending INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL
+  )`);
   db.prepare(`INSERT INTO bot_runners (id, bot_id, name, job, thread_id, project_id, state, cadence, time, cron, automation_id, last_level, last_report, last_report_at, created_at, updated_at)
     VALUES (?, 'bot_main', ?, ?, ?, 'proj_personal', ?, 'custom', '09:00', ?, ?, ?, ?, ?, ?, ?)`).run(id, name, job, thread, extra.state ?? "active", extra.cron ?? "0 7,12,17,22 * * *", `trg_runner_${id}`, extra.level ?? null, extra.report ?? null, extra.reportAt ?? null, NOW, NOW);
 }

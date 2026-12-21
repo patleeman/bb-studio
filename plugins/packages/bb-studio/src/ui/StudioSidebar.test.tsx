@@ -12,11 +12,10 @@ const state = vi.hoisted(() => ({
   realtime: {} as Record<string, () => void>,
 }));
 const kind = (id: string, plural: string) => ({ id, label: id, plural, icon: "File", columns: [], actions: [], create: { mode: "rpc" }, canArchive: true, blurb: "" });
-const item = (id: string, updatedAt: number, tags: string[] = []) => ({ id, kind: "page", title: `Item ${id}`, icon: null, projectId: null, parentId: null, createdAt: 0, updatedAt, updatedBy: null, preview: null, facts: [], badge: null, thumbnailUrl: null, href: `/plugins/studio/page/${id}`, archived: false, pluginId: "studio", tags });
+const item = (id: string, updatedAt: number) => ({ id, kind: "page", title: `Item ${id}`, icon: null, projectId: null, parentId: null, createdAt: 0, updatedAt, updatedBy: null, preview: null, facts: [], badge: null, thumbnailUrl: null, href: `/plugins/studio/page/${id}`, archived: false, pluginId: "studio" });
 const overview = {
   providers: [{ pluginId: "studio", name: "Studio", state: "ready", detail: null, panel: null, kinds: [{ ...kind("drawing", "Whiteboards"), create: null }, kind("page", "Pages")] }],
-  items: [item("a", 1, ["t1"]), item("b", 2)],
-  tags: [{ id: "t1", name: "Launch", color: "blue" }],
+  items: [item("a", 1), item("b", 2)],
 };
 const rpc = { call: vi.fn(async (method: string) => method === "overview" ? overview : { tabs: [] }) };
 const sdk = { system: { uiPreferences: {
@@ -58,14 +57,14 @@ const deferred = <T,>() => {
   return { promise, resolve };
 };
 
-test("on the Studio page it lists kinds, tags and recent items, with the library filter selected", async () => {
+test("on the Studio page it lists kinds and recent items, with the library filter selected", async () => {
   await show();
   const kinds = [...container.querySelectorAll('[data-testid="studio-sidebar-kind"]')].map((each) => each.textContent);
   // Whiteboards live in pages, and have their own row after Pages.
   expect(kinds).toEqual(["All items", "Pages2", "Whiteboards0"]);
   expect(container.querySelector('[data-kind="page"]')!.getAttribute("aria-current")).toBe("page");
   expect(container.textContent).not.toContain("Saved views");
-  expect(container.querySelector('[data-testid="studio-sidebar-tag"]')!.textContent).toBe("Launch1");
+  expect(container.querySelector('[data-testid="studio-sidebar-tag"]')).toBeNull();
   expect([...container.querySelectorAll('[data-testid="studio-sidebar-item"]')].map((each) => each.textContent)).toEqual(["Item b", "Item a"]);
   act(() => (container.querySelector('[data-kind="page"]') as HTMLButtonElement).click());
   expect(state.showLibrary).toHaveBeenCalledWith("kind:page");

@@ -1017,70 +1017,21 @@ final class ThreadUITests: ServerIsolatedUITestCase {
         app.buttons["Done"].tap()
     }
 
-    /// Tags a scratch page from Studio's long-press menu, then deletes the tag and the page.
-    func testStudioTags() throws {
-        try requireQAServer()
-        app.launchStaged(server: qaServer)
-        let stamp = Int(Date().timeIntervalSince1970)
-        let title = "QA tag page \(stamp)", tagName = "QA tag \(stamp)"
-        let created = rpc("studio", "pages.create", ["projectId": NSNull(), "parentId": NSNull(), "title": title, "markdown": ""])
-        let id = try XCTUnwrap((created?["page"] as? [String: Any])?["id"] as? String)
-        func overview() -> [String: Any]? { self.rpc("studio", "overview", NSNull()) }
-        addTeardownBlock {
-            for tag in (overview()?["tags"] as? [[String: Any]]) ?? [] where tag["name"] as? String == tagName {
-                _ = self.rpc("studio", "deleteTag", ["id": tag["id"] as? String ?? ""])
-            }
-            _ = self.rpc("studio", "pages.remove", ["id": id])
-        }
-        openStudioCollection()
-        let row = app.buttons.containing(NSPredicate(format: "label CONTAINS %@", title)).firstMatch
-        XCTAssertTrue(row.waitForExistence(timeout: 15), "page in Studio")
-        row.press(forDuration: 1)
-        app.buttons["Tags"].tap()
-        app.buttons["New Tag…"].tap()
-        app.alerts.textFields.firstMatch.typeText(tagName)
-        app.alerts.buttons["Add"].tap()
-        func tagged() -> Bool {
-            let tagId = ((overview()?["tags"] as? [[String: Any]]) ?? []).first { $0["name"] as? String == tagName }?["id"] as? String
-            let item = ((overview()?["items"] as? [[String: Any]]) ?? []).first { $0["pluginId"] as? String == "pages" && $0["id"] as? String == id }
-            return tagId != nil && (item?["tags"] as? [String])?.contains(tagId!) == true
-        }
-        XCTAssertTrue(wait(10, tagged), "page tagged")
-        XCTAssertTrue(app.staticTexts[tagName].firstMatch.waitForExistence(timeout: 10) || app.buttons[tagName].firstMatch.exists, "tag chip")
-        shot("studio-tags")
-        row.press(forDuration: 1)
-        app.buttons["Tags"].tap()
-        shot("studio-tags-menu")
-        // The lifted row's chip has the same name; the menu's item comes first.
-        app.buttons.matching(identifier: tagName).firstMatch.tap()
-        XCTAssertTrue(wait(10) { !tagged() }, "tag removed")
-    }
-
-
-    /// Finds two scratch pages by their text, renames and deletes a scratch
-    /// tag, archives one page and deletes both from select mode.
+    /// Finds two scratch pages by their text, archives one page and deletes both from select mode.
     func testStudioBulk() throws {
         try requireQAServer()
         let stamp = Int(Date().timeIntervalSince1970)
         let word = "zebracorn\(stamp)", titleA = "QA bulk A \(stamp)", titleB = "QA bulk B \(stamp)"
-        let tagName = "QA bulk tag \(stamp)", renamed = "QA renamed \(stamp)"
         var ids: [String] = []
         let projectId = try XCTUnwrap(firstProjectId())
         for title in [titleA, titleB] {
             let created = rpc("studio", "pages.create", ["projectId": projectId, "parentId": NSNull(), "title": title, "markdown": "Has \(word) inside."])
             ids.append(try XCTUnwrap((created?["page"] as? [String: Any])?["id"] as? String))
         }
-        func overview() -> [String: Any]? { self.rpc("studio", "overview", NSNull()) }
-        func tagId(_ name: String) -> String? {
-            ((overview()?["tags"] as? [[String: Any]]) ?? []).first { $0["name"] as? String == name }?["id"] as? String
-        }
         func page(_ id: String) -> [String: Any]? { self.rpc("studio", "pages.get", ["id": id])?["page"] as? [String: Any] }
         addTeardownBlock {
-            for name in [tagName, renamed] { if let id = tagId(name) { _ = self.rpc("studio", "deleteTag", ["id": id]) } }
             for id in ids { _ = self.rpc("studio", "pages.remove", ["id": id]) }
         }
-        let tag = try XCTUnwrap((rpc("studio", "createTag", ["name": tagName])?["tag"] as? [String: Any])?["id"] as? String)
-        _ = rpc("studio", "tagItems", ["items": [["pluginId": "pages", "id": ids[0]]], "add": [tag], "remove": [String]()])
 
         app.launchArguments += ["-skipPushPrompt", "YES"]
         app.launchStaged(server: qaServer)
@@ -1092,29 +1043,6 @@ final class ThreadUITests: ServerIsolatedUITestCase {
         search.typeText(word)
         XCTAssertTrue(app.staticTexts.matching(identifier: "studioSnippet").firstMatch.waitForExistence(timeout: 10), "content snippet")
         shot("studio-snippet")
-
-        // The tag chip: rename, then delete.
-        let chips = app.scrollViews.containing(.button, identifier: "studio-kind-all").firstMatch
-        let chip = chips.buttons.matching(NSPredicate(format: "label CONTAINS %@", tagName)).firstMatch
-        for _ in 0..<6 where !chip.isHittable { chips.swipeLeft() }
-        XCTAssertTrue(chip.waitForExistence(timeout: 10), "tag chip")
-        chip.press(forDuration: 1.5)
-        shot("studio-tag-menu")
-        app.buttons["Rename Tag…"].tap()
-        let field = app.alerts.textFields.firstMatch
-        clear(field)
-        field.typeText(renamed)
-        // The alert slides up with the keyboard; tap once it's settled.
-        sleep(1)
-        app.alerts.buttons["Rename"].tap()
-        XCTAssertTrue(wait(10) { tagId(renamed) != nil && tagId(tagName) == nil }, "tag renamed")
-        let renamedChip = chips.buttons.matching(NSPredicate(format: "label CONTAINS %@", renamed)).firstMatch
-        XCTAssertTrue(renamedChip.waitForExistence(timeout: 10), "renamed chip")
-        for _ in 0..<6 where !renamedChip.isHittable { chips.swipeLeft() }
-        renamedChip.press(forDuration: 1)
-        app.buttons["Delete Tag…"].tap()
-        app.buttons["Delete Tag"].firstMatch.tap()
-        XCTAssertTrue(wait(10) { tagId(renamed) == nil }, "tag deleted")
 
         // Archive one from select mode.
         let selectBtn = app.screenAction("select")

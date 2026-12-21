@@ -137,7 +137,7 @@ export function botControlRefusal(acting: { via: "own" | "runner" | "started" } 
   if (acting?.via === "own") return null;
   const where = !acting ? "This thread isn't a Bot's chat" : acting.via === "runner" ? "A runner can't" : "A thread the Bot started can't";
   const reason = !acting ? `${where}, so it can't ${action} the Bot.` : `${where} ${action} its Bot.`;
-  return `Refused: ${reason} Only the Bot's own chat can, when the user asks there, or the user in Studio → Bot → ${action === "pause" ? "Pause" : "Stop"}. Tell the user instead${acting?.via === "runner" ? " (runner_report)" : ""}.`;
+  return `Refused: ${reason} Only the Bot's own chat can, when the user asks there, or the user in Studio → Bot → ${action === "pause" ? "Pause" : "Stop"}. Tell the user instead.`;
 }
 
 /** A skill name as BB and the skill-creator want it: lowercase words joined by hyphens. */

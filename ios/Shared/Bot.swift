@@ -201,22 +201,6 @@ extension BBClient {
             return .fallback(summary)
         }
     }
-
-    /// The bot's runners (`bot_runners`): scheduled jobs that report back to it.
-    public func botRunners(botId: String? = nil) async throws -> [BotRunner] {
-        try await rpcOptionalField("studio", Studio.Method.bot_runners, Self.scoped(botId), field: "runners") ?? []
-    }
-
-    /// Pauses or resumes a runner.
-    public func setRunnerPaused(_ id: String, paused: Bool, botId: String? = nil) async throws {
-        try await rpcVoid("studio", paused ? Studio.Method.bot_runner_pause : Studio.Method.bot_runner_resume,
-                          Self.scoped(botId, ["id": .string(id)]))
-    }
-
-    /// Runs a runner now, off its schedule.
-    public func runRunnerNow(_ id: String, botId: String? = nil) async throws {
-        try await rpcVoid("studio", Studio.Method.bot_runner_run_now, Self.scoped(botId, ["id": .string(id)]))
-    }
 }
 
 /// Studio's check-in presets, as on the desktop Bot page.
@@ -387,41 +371,6 @@ extension BotInfo {
         copy.primary = primary
         copy.external = external
         return copy
-    }
-}
-
-/// One of a bot's runners: a scheduled job that reports back to it.
-public struct BotRunner: Decodable, Hashable, Sendable, Identifiable {
-    public struct Schedule: Decodable, Hashable, Sendable { public var cadence: String?; public var time: String?; public var cron: String? }
-    public var id: String
-    public var name: String
-    /// The runner's own thread; opening the runner opens it.
-    public var threadId: String?
-    public var state: String?
-    public var schedule: Schedule?
-    public var nextRunAt: Double?
-    public var lastRunAt: Double?
-    public var lastReport: String?
-    public var lastReportAt: Double?
-    /// Its thread is working now. Older Studios leave these out.
-    public var running: Bool?
-    /// When the current run started (ms), while running; nil when BB couldn't tell.
-    public var runningSince: Double?
-    /// "succeeded", "failed", … from BB's automation.
-    public var lastRunStatus: String?
-    /// How loudly the last report spoke: "log", "tell" or "urgent".
-    public var lastLevel: String?
-    /// The agent provider it runs on, for its logo.
-    public var providerId: String?
-
-    public var paused: Bool { state == "paused" }
-
-    /// "Weekdays at 08:00", "Every 2 hours", or the cron line.
-    public var scheduleLabel: String {
-        guard let cadence = schedule?.cadence else { return "Manual" }
-        if cadence == "custom" { return schedule?.cron ?? "Custom" }
-        let label = ThreadLead.cadences.first { $0.id == cadence }?.label ?? cadence
-        return schedule?.time.map { "\(label) at \($0)" } ?? label
     }
 }
 

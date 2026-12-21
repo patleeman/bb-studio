@@ -52,7 +52,6 @@ export default async function plugin(bb: BbPluginApi) {
   // 2. ToolBook wrapper, built-in kinds, and agent configuration --------------
   const { toolBook, familyDeps, setTypeIsOn, setMergedRegistration } = installToolBook(bb, db);
 
-  let runnerDispatch: (context: { thread: { id: string } }) => Promise<{ action: "reject"; message: string } | null> = async () => null;
   let recentReactionsContext: ((threadId: string) => string | null) | null = null;
 
   const builtins = await setupBuiltins({
@@ -60,7 +59,7 @@ export default async function plugin(bb: BbPluginApi) {
     getSearchIndex: () => hubWiring.searchIndex,
     getBots: () => botsCore.bots,
     getEntryTitle: (kind, id) => views.entryTitle(kind, id),
-    getRunnerDispatch: (context) => runnerDispatch(context),
+    getRunnerDispatch: async () => null,
     getExtraInstructions: ({ threadId }) => recentReactionsContext?.(threadId) ?? null,
   });
 
@@ -77,31 +76,28 @@ export default async function plugin(bb: BbPluginApi) {
     getSideThreads: () => botCare.sideThreads,
     getBotThreads: () => botThreadsWiring.botThreads,
     getBots: () => botsCore.bots,
-    getRunners: () => runnersWiring.runners,
     getMemoryService: () => botCare.memoryService,
     getSettingValues: () => builtins.getSettingValues() as Pick<import("./src/settings/schema").StudioSettingValues, "workerProviderId" | "workerModel" | "workerReasoning">,
   });
 
-  // 3. Hub wiring (tags, stars, tabs, search index, thread links) -------------
+  // 3. Hub wiring (stars, tabs, search index, thread links) -------------------
   const hubWiring = await setupHubWiring({
     bb, db, hub: builtins.hub, changes, services, triggers, onStudioChangedReady,
   });
 
-  // 4. Bots, tasks, runners, automations, areas, recovery & care --------------
+  // 4. Bots, tasks, automations, areas, recovery & care ----------------------
   const botsCore = setupBotsCore({
     bb, db, scheduler, pages: builtins.pages, tagsChanged: hubWiring.tagsChanged,
     getLearning: () => botCare.learning,
     getSideThreads: () => botCare.sideThreads,
     getOwnedThreads: () => runnersWiring.ownedThreads,
     getBotThreads: () => botThreadsWiring.botThreads,
-    getRunners: () => runnersWiring.runners,
     getAutomations: () => runnersWiring.automations,
   });
 
   const tasksWiring = setupTasks({
     bb, db, bots: botsCore.bots, scheduler, studioSettings: builtins.studioSettings,
     tagsChanged: hubWiring.tagsChanged, postToBot: botsCore.postToBot,
-    getRunners: () => runnersWiring.runners,
     onAreaRunEnd: () => { areasWiring.areaStep("run end", () => areasWiring.areas.sync()); },
   });
 
@@ -110,8 +106,6 @@ export default async function plugin(bb: BbPluginApi) {
     scheduler, triggers, hostEvents: hubWiring.hostEvents, importedAt: botsCore.importedAt,
     tagsChanged: hubWiring.tagsChanged, automationsChanged: tasksWiring.automationsChanged,
     automationBot: botsCore.automationBot, automationTasks: tasksWiring.automationTasks,
-    taskStep: tasksWiring.taskStep,
-    onAreaReported: (runnerId, level) => { areasWiring.areaStep("report", () => areasWiring.areas.reported(runnerId, level)); },
     getResumeSweep: () => botCare.resumeSweep,
     getThreadResumeSweep: () => botCare.threadResumeSweep,
     getMaintenance: () => botCare.maintenance,
@@ -120,7 +114,7 @@ export default async function plugin(bb: BbPluginApi) {
   const conversationBot = (threadId: string | null | undefined): string | null => botThreadsWiring.botThreads.store.conversationBot(threadId);
 
   const areasWiring = setupAreas({
-    bb, db, bots: botsCore.bots, runners: runnersWiring.runners, automations: runnersWiring.automations,
+    bb, db, bots: botsCore.bots, automations: runnersWiring.automations,
     studioSettings: builtins.studioSettings, triggers,
     automationTasks: tasksWiring.automationTasks, taskStep: tasksWiring.taskStep,
     syncAutomationTasks: tasksWiring.syncAutomationTasks, linkStore: tasksWiring.linkStore,
@@ -131,7 +125,7 @@ export default async function plugin(bb: BbPluginApi) {
 
   const botCare = setupBotCare({
     bb, db, bots: botsCore.bots, projectLeads: botsCore.projectLeads,
-    runners: runnersWiring.runners, automations: runnersWiring.automations, ownedThreads: runnersWiring.ownedThreads,
+    automations: runnersWiring.automations, ownedThreads: runnersWiring.ownedThreads,
     scheduler, triggers, hostEvents: hubWiring.hostEvents, tagsChanged: hubWiring.tagsChanged, isDisposed,
     getSettingValues: () => builtins.getSettingValues() as Pick<import("./src/settings/schema").StudioSettingValues, "workerProviderId" | "workerModel" | "workerReasoning">,
     getBotThreads: () => botThreadsWiring.botThreads,
@@ -141,7 +135,7 @@ export default async function plugin(bb: BbPluginApi) {
   // 5. Bot threads, push notifications & finish -------------------------------
   const botThreadsWiring = setupBotThreads({
     bb, db, bots: botsCore.bots, botSignal: botsCore.botSignal, projectLeads: botsCore.projectLeads,
-    runners: runnersWiring.runners, sideThreads: botCare.sideThreads, ownedThreads: runnersWiring.ownedThreads,
+    sideThreads: botCare.sideThreads, ownedThreads: runnersWiring.ownedThreads,
     learning: botCare.learning, scheduler, settings: builtins.settings,
     threadWorkspace: builtins.threadWorkspace, itemIndex, kindSettings: builtins.kindSettings,
     recordings: builtins.recordings, services, stars: hubWiring.stars, artifacts: builtins.artifacts,
@@ -171,7 +165,7 @@ export default async function plugin(bb: BbPluginApi) {
     bb, db, bots: botsCore.bots, botThreads: botThreadsWiring.botThreads,
     botThreadsChanged: botThreadsWiring.botThreadsChanged, threadSeeds: botThreadsWiring.threadSeeds,
     moveHandoffs: botThreadsWiring.moveHandoffs, projectLeads: botsCore.projectLeads,
-    runners: runnersWiring.runners, automations: runnersWiring.automations,
+    automations: runnersWiring.automations,
     maintenance: botCare.maintenance, learning: botCare.learning, warmer: botCare.warmer,
     triggers, hostEvents: hubWiring.hostEvents, isDisposed, getActing: () => acting,
     extraTurnContext: (threadId) => {
@@ -195,7 +189,7 @@ export default async function plugin(bb: BbPluginApi) {
   // 7. Studio RPCs ------------------------------------------------------------
   const datasetReview = setupDatasetReview({ bb, db, deferTool: true });
   registerStudioRpc({
-    bb, hub: builtins.hub, searchIndex: hubWiring.searchIndex, tags: hubWiring.tags,
+    bb, hub: builtins.hub, searchIndex: hubWiring.searchIndex,
     stars: hubWiring.stars, tabs: hubWiring.tabs, changes, itemIndex, workspace: hubWiring.workspace,
     services, providerComments: hubWiring.providerComments, projectLeads: botsCore.projectLeads,
     bots: botsCore.bots, botThreads: botThreadsWiring.botThreads, mainMoves: botThreadsWiring.mainMoves, botFinish: botThreadExtras.botFinish,
@@ -204,7 +198,7 @@ export default async function plugin(bb: BbPluginApi) {
     themeGpu: botsCore.themeGpu, presenceService: botsCore.presenceService, presenceChecks: botsCore.presenceChecks,
     maintenance: botCare.maintenance, pageState: botThreadExtras.pageState, warmer: botCare.warmer, cacheHitMonitor: botCare.cacheHitMonitor,
     onboarding: botThreadExtras.onboarding, learning: botCare.learning, automations: runnersWiring.automations,
-    runners: runnersWiring.runners, newTabSources: views.newTabSources, newTabSearchSources: views.newTabSearchSources,
+    newTabSources: views.newTabSources, newTabSearchSources: views.newTabSearchSources,
     overview: hubWiring.overview, contentSearch: hubWiring.contentSearch,
     deleteItems: hubWiring.deleteItems, tagsChanged: hubWiring.tagsChanged, tabsChanged: hubWiring.tabsChanged,
     starredItems: views.starredItems, automationTableFor: views.automationTableFor,
@@ -225,7 +219,7 @@ export default async function plugin(bb: BbPluginApi) {
   });
 
   const { acting, selfBot, registerStatusTools } = registerBotTools({
-    bb, bots: botsCore.bots, runners: runnersWiring.runners,
+    bb, bots: botsCore.bots,
     themeService: botsCore.themeService, presenceService: botsCore.presenceService,
     getThreadRecord: (threadId) => botThreadsWiring.botThreads.store.get(threadId),
     themeBot: botsCore.themeBot,
@@ -250,13 +244,13 @@ export default async function plugin(bb: BbPluginApi) {
     throw new Error("Only the user's Bot has its own skills and history.");
   };
   registerBotSkillTools({ bb, bots: botsCore.bots, learning: botCare.learning, ownBot });
-  ({ runnerDispatch } = registerScheduleTools({
-    bb, bots: botsCore.bots, runners: runnersWiring.runners, automations: runnersWiring.automations,
+  registerScheduleTools({
+    bb, bots: botsCore.bots, automations: runnersWiring.automations,
     getThreadRecord: (threadId) => botThreadsWiring.botThreads.store.get(threadId),
     ownBot,
-  }));
+  });
   const { resolveProject, moveItemsReport } = registerCollectionTools({
-    bb, hub: builtins.hub, tags: hubWiring.tags, tabs: hubWiring.tabs, workspace: hubWiring.workspace,
+    bb, hub: builtins.hub, tabs: hubWiring.tabs, workspace: hubWiring.workspace,
     tagsChanged: hubWiring.tagsChanged, tabsChanged: hubWiring.tabsChanged,
     moveItems: views.moveItems, deleteItems: hubWiring.deleteItems,
   });
@@ -281,7 +275,7 @@ export default async function plugin(bb: BbPluginApi) {
     themeService: botsCore.themeService, forestWeather,
     explore: builtins.explore, pages: builtins.pages, health, setup, backups,
     searchIndex: hubWiring.searchIndex, selfBot, themeBot: botsCore.themeBot,
-    listItems, formatList: formatList as never, overview: hubWiring.overview,
+    listItems, formatList: formatList as never,
     starredItems: views.starredItems, resolveProject, moveItemsReport, mainMoves: botThreadsWiring.mainMoves,
   });
 

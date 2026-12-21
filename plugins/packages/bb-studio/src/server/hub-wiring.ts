@@ -10,7 +10,6 @@ import { SearchIndex } from "../search-index";
 import type { StudioServices } from "../services";
 import { StarStore } from "../stars";
 import { TabStore } from "../tabs";
-import { TagStore } from "../tags";
 import { firstThreadItemRefs, firstThreadMentionPlugins, mentionProviderLookup } from "../thread-item-refs";
 import { ThreadTitles } from "../thread-titles";
 import type { TriggerEngine } from "../triggers/engine";
@@ -49,16 +48,14 @@ export async function setupHubWiring({
       return hub.call(pluginId, method, input as never);
     },
   });
-  const tags = new TagStore(db);
   const stars = new StarStore(db);
   const tabs = new TabStore(db);
   const threadTitles = new ThreadTitles(async (threadId) => {
     const thread = (await bb.sdk.threads.get({ threadId })) as { title?: string | null; titleFallback?: string | null };
     return thread.title?.trim() || thread.titleFallback?.trim() || "";
   });
-  /** Adds each item's tag ids, when it was starred, and the thread that made it. */
+  /** Adds each item's star timestamp and the thread that made it. */
   const listed = async <T extends { pluginId: string; id: string }>(items: readonly T[]) => {
-    const assigned = tags.assignments();
     const starredAt = stars.map();
     const createdBy = services.creators();
     const origins = services.originThreads();
@@ -68,7 +65,7 @@ export async function setupHubWiring({
       const threadId = origins.get(keys[index]!);
       return {
         ...item,
-        tags: assigned.get(keys[index]!) ?? [],
+        tags: [] as string[],
         starredAt: starredAt.get(keys[index]!) ?? null,
         createdBy: createdBy.get(keys[index]!) ?? null,
         thread: threadId ? { id: threadId, title: titles.get(threadId) ?? "" } : null,
@@ -216,7 +213,6 @@ export async function setupHubWiring({
     for (const provider of result.providers) {
       if (provider.state !== "ready" || result.truncated.has(provider.pluginId)) continue;
       const live = new Set(result.items.filter((item) => item.pluginId === provider.pluginId).map((item) => item.id));
-      tags.prune(provider.pluginId, live);
       stars.prune(provider.pluginId, live);
       closed = tabs.prune(provider.pluginId, live) || closed;
     }
@@ -224,7 +220,7 @@ export async function setupHubWiring({
     return {
       providers: result.providers,
       items: await listed(result.items),
-      tags: tags.list(),
+      tags: [] as { id: string; name: string; color: string }[],
     };
   };
   let overviewInFlight: { cursor: number; promise: ReturnType<typeof runOverview> } | null = null;
@@ -255,17 +251,15 @@ export async function setupHubWiring({
     changes.append(null);
     bb.realtime.publish(STUDIO_REALTIME_CHANNEL, topics?.length ? { pluginId: "studio", topics } : { pluginId: "studio" });
   };
-  /** Deletes an add-on's items and forgets their tags, stars and tabs. */
+  /** Deletes an add-on's items and forgets their stars and tabs. */
   const deleteItems = async (pluginId: string, ids: string[]) => {
     const result = await hub.call(pluginId, "studio_delete", { ids });
-    tags.forget(pluginId, result.done);
     stars.forget(pluginId, result.done);
     if (tabs.forget(pluginId, result.done)) tabsChanged();
     return result;
   };
 
   return {
-    tags,
     stars,
     tabs,
     threadTitles,

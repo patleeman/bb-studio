@@ -104,8 +104,6 @@ function advertisedForAllScopes(): { name: string; scope: string; schema: unknow
     ["worker:neon", context("thr_kind_worker", "acp-antigravity", "gemini-4-neon")],
     ["lead:claude", context("thr_kind_lead", "claude-code", "claude-opus-5-5")],
     ["lead:neon", context("thr_kind_lead", "acp-antigravity", "gemini-4-neon")],
-    ["runner:claude", context("thr_kind_runner", "claude-code", "claude-opus-5-5")],
-    ["runner:neon", context("thr_kind_runner", "acp-antigravity", "gemini-4-neon")],
     ["ask:neon", context("thr_kind_ask", "acp-antigravity", "gemini-4-neon", { metadata: { studioAsk: true } })],
     ["review:neon", context("thr_kind_review", "acp-antigravity", "gemini-4-neon", { metadata: { botReview: botId } })],
     ["plain:claude", context("thr_kind_plain", "claude-code", "claude-opus-5-5")],
@@ -163,7 +161,6 @@ beforeAll(async () => {
   database.prepare("INSERT INTO bot_threads (thread_id, bot_id, kind, is_main, source, created_at, updated_at) VALUES ('thr_kind_conv', ?, 'conversation', 0, 'created', 1, 1)").run(botId);
   database.prepare("INSERT INTO bot_threads (thread_id, bot_id, kind, is_main, source, created_at, updated_at) VALUES ('thr_kind_worker', ?, 'worker', 0, 'created', 1, 1)").run(botId);
   database.prepare("INSERT INTO project_leads (project_id, lead_thread_id, created_at, updated_at) VALUES ('proj_other', 'thr_kind_lead', 1, 1)").run();
-  database.prepare("INSERT INTO bot_runners (id, bot_id, name, job, thread_id, project_id, state, cadence, time, created_at, updated_at) VALUES ('run_t', ?, 'Inbox', 'Read the inbox.', 'thr_kind_runner', 'proj_personal', 'active', 'daily', '09:00', 1, 1)").run(botId);
   dispose = () => host.harness.lifecycle.dispose();
 });
 

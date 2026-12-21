@@ -64,8 +64,6 @@ export const TOOL_LABELS: Readonly<Record<string, Labels>> = {
   bot_skill_list: ["Listing skills", "Listed skills"],
   bot_skill_view: ["Reading a skill", "Read a skill"],
   bot_skill_edit: ["Changing a skill", "Changed a skill"],
-  runner_migrate: ["Moving a runner", "Moved a runner"],
-  runner_report: ["Reporting", "Reported"],
   automation_list: ["Listing automations", "Listed automations"],
   automation_create: ["Scheduling", "Scheduled"],
   automation_update: ["Changing an automation", "Changed an automation"],
@@ -74,7 +72,6 @@ export const TOOL_LABELS: Readonly<Record<string, Labels>> = {
   automation_run_now: ["Running an automation", "Ran an automation"],
   automation_delete: ["Deleting an automation", "Deleted an automation"],
   bot_history_search: ["Searching past conversations", "Searched past conversations"],
-  studio_tag_items: ["Tagging files", "Tagged files"],
   studio_delete_items: ["Deleting files", "Deleted files"],
   studio_workspace: ["Reading open tabs", "Read open tabs"],
   studio_open_items: ["Opening files", "Opened files"],
@@ -90,6 +87,8 @@ export const TOOL_LABELS: Readonly<Record<string, Labels>> = {
   council_message: ["Messaging a council", "Messaged a council"],
   council_cross_check: ["Cross-checking a council", "Cross-checked a council"],
   council_read: ["Reading a council", "Read a council"],
+  studio_project: ["Working on a project", "Worked on a project"],
+  worker_spawn: ["Starting a worker", "Started a worker"],
 };
 
 export function withToolLabel<Tool extends { name: string; presentation?: { label?: unknown; [key: string]: unknown } }>(tool: Tool): Tool {

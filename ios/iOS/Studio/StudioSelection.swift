@@ -27,16 +27,6 @@ extension StudioView {
                     }
                 }
             } label: { barLabel("Move", "folder") }
-            if store.supportsTags {
-                Menu {
-                    ForEach(store.tags) { tag in
-                        Button { Task { await attempt { try await store.toggle(tag, on: items, client: client) } } } label: {
-                            if items.allSatisfy({ $0.tags?.contains(tag.id) == true }) { Label(tag.name, systemImage: "checkmark") } else { Text(tag.name) }
-                        }
-                    }
-                    Button { taggingSelected = true } label: { Label("New Tag…", systemImage: "plus") }
-                } label: { barLabel("Tags", "tag") }
-            }
             if !actions.isEmpty {
                 Menu {
                     ForEach(actions, id: \.id) { action in
@@ -92,18 +82,6 @@ extension StudioView {
 
     func attempt(_ change: () async throws -> Void) async {
         do { try await change() } catch { flash(BBClient.describe(error, server: client.baseURL)) }
-    }
-
-    func addTag(_ name: String, toSelected items: [StudioItem]) async {
-        await attempt {
-            let tag = try await client.createStudioTag(name)
-            await store.load(client)
-            let fresh = store.items.filter { item in items.contains { $0.id == item.id } }
-            if !fresh.allSatisfy({ $0.tags?.contains(tag.id) == true }) {
-                try await store.toggle(tag, on: fresh, client: client)
-            }
-            flash("Tagged \(name)")
-        }
     }
 
     private func run(_ action: StudioKindInfo.Action, on items: [StudioItem]) async {

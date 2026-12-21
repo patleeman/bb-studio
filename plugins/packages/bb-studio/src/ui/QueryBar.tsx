@@ -15,12 +15,11 @@ import {
   type Suggestion,
 } from "../query";
 
-const FIELD_HINTS: Record<FilterField, string> = {
+const FIELD_HINTS: Partial<Record<FilterField, string>> = {
   kind: "Pages, recordings, whiteboards…",
   family: "Pages or apps",
   type: "Docs, designs, apps…",
   project: "A project, or global",
-  tag: "A tag, or none",
   is: "Archived, templates or starred",
 };
 
@@ -68,7 +67,13 @@ export function QueryBar({
   const [picked, setPicked] = useState(-1);
   const word = pendingWord(query.text);
   const suggestions = useMemo(
-    () => suggest(word, vocabulary).filter((each) => each.type === "field" || !query.filters.some((filter) => sameFilter(filter, { field: each.field, value: each.value, negate: each.negate }))),
+    () =>
+      suggest(word, vocabulary).filter(
+        (each) =>
+          each.field !== "tag" &&
+          (each.type === "field" ||
+            !query.filters.some((filter) => sameFilter(filter, { field: each.field, value: each.value, negate: each.negate }))),
+      ),
     [word, vocabulary, query.filters],
   );
   const open = focused && word.includes(":") && suggestions.length > 0;

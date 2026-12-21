@@ -19,9 +19,6 @@ function studioDb(): Database.Database {
     CREATE TABLE bot_automations (id TEXT PRIMARY KEY, bot_id TEXT NOT NULL, kind TEXT NOT NULL, name TEXT NOT NULL, instruction TEXT NOT NULL DEFAULT '',
       script TEXT, target TEXT NOT NULL DEFAULT 'main', schedule_json TEXT NOT NULL, state TEXT NOT NULL, project_id TEXT NOT NULL, bb_ids TEXT NOT NULL DEFAULT '[]',
       target_thread_id TEXT, last_fired_at INTEGER, created_at INTEGER NOT NULL, resources TEXT);
-    CREATE TABLE bot_runners (id TEXT PRIMARY KEY, bot_id TEXT NOT NULL, name TEXT NOT NULL, job TEXT NOT NULL, thread_id TEXT UNIQUE, project_id TEXT NOT NULL,
-      state TEXT NOT NULL, cadence TEXT NOT NULL, time TEXT NOT NULL, cron TEXT, automation_id TEXT, automation_project_id TEXT, last_run_at INTEGER,
-      created_at INTEGER NOT NULL, timezone TEXT);
     CREATE TABLE bot_threads (thread_id TEXT PRIMARY KEY, bot_id TEXT NOT NULL, kind TEXT NOT NULL);
   `);
   const before = IMPORTED - 30 * 24 * HOUR;
@@ -34,9 +31,6 @@ function studioDb(): Database.Database {
   automation.run({ id: "aut_remind", bot: "bot_main", kind: "reminder", name: "Call the plumber", instruction: "Remind me", script: null, schedule: JSON.stringify({ type: "once", at: IMPORTED - 2 * HOUR }), state: "done", bbIds: "[]", thread: null, fired: IMPORTED - 2 * HOUR, created: before });
   automation.run({ id: "aut_new", bot: "bot_main", kind: "checkin", name: "Evening wrap-up", instruction: "Wrap up", script: null, schedule: JSON.stringify({ type: "times", days: [1, 2, 3, 4, 5], times: ["18:00"] }), state: "active", bbIds: "[]", thread: null, fired: null, created: IMPORTED + HOUR });
   automation.run({ id: "aut_home", bot: "bot_home", kind: "watcher", name: "Garage door", instruction: "", script: "./garage.sh", schedule: JSON.stringify({ type: "cron", cron: "*/20 * * * *" }), state: "active", bbIds: JSON.stringify(["auto_garage"]), thread: null, fired: null, created: IMPORTED + HOUR });
-  const runner = db.prepare("INSERT INTO bot_runners (id, bot_id, name, job, thread_id, project_id, state, cadence, time, cron, automation_id, automation_project_id, last_run_at, created_at, timezone) VALUES (@id, @bot, @name, 'Sweep', @thread, 'proj_personal', 'paused', @cadence, @time, @cron, @automation, @project, @last, @created, 'America/New_York')");
-  runner.run({ id: "run_l4v5bcrvlz", bot: "bot_main", name: "BB Studio fork sync", thread: "thr_demo000009", cadence: "daily", time: "04:30", cron: null, automation: "trg_runner_run_l4v5bcrvlz", project: "proj_personal", last: IMPORTED - 6 * HOUR, created: before });
-  runner.run({ id: "run_5wtmlkr048", bot: "bot_main", name: "Set up GB Studio", thread: "thr_demo000010", cadence: "custom", time: "09:00", cron: "15 */2 * * *", automation: "auto_-hlcl9mslxy", project: "proj_zmdvqw4b4v", last: null, created: before });
   db.prepare("INSERT INTO bot_threads VALUES (?, ?, ?)").run("thr_demo000014", "bot_main", "worker");
   db.prepare("INSERT INTO bot_threads VALUES (?, ?, ?)").run("thr_home_chat", "bot_home", "conversation");
   return db;
@@ -52,7 +46,6 @@ const BB: BbEntry[] = [
   bb({ id: "auto_uwkxebxyzxg", name: "Chief of Staff · Silent heartbeat", cron: "0 8,10,12,14,16,18,20,22 * * *", lastRunAt: IMPORTED - HOUR, lastRunStatus: "skipped" }),
   bb({ id: "auto_6cdixw-afss", name: "Chief of Staff · Morning card", cron: "45 7 * * *", lastRunStatus: "failed" }),
   bb({ id: "auto_8dc_eupcyd4", name: "Chief of Staff · Daily check-in", cron: "0 13 * * *", threadIds: ["thr_demo000022"], lastRunAt: IMPORTED - 3 * HOUR }),
-  bb({ id: "auto_bh3d0ntpyla", name: "Studio runner run_l4v5bcrvlz", cron: "30 4 * * *", threadIds: ["thr_demo000009"], lastRunAt: null, lastRunStatus: null }),
   bb({ id: "auto_20qc1awj8ag", name: "Staff · Briefing assemble", cron: "40 7 * * *", threadIds: ["thr_demo000022"] }),
   bb({ id: "auto_twnts2ex3zy", name: "Larkspur: health watchdog", cron: "15 */2 * * *", threadIds: ["thr_demo000014"] }),
   bb({ id: "auto_x1kt5kijizw", name: "Watch bb#1085", cron: "0 */6 * * *", projectId: "proj_y6wu7yah45", threadIds: ["thr_demo000016"] }),
@@ -78,13 +71,10 @@ describe("the merged table", () => {
     expect([...byId.keys()].sort()).toEqual([
       "aut_0ctdvm7eml", "aut_3k8tydwuck", "aut_dqm9klzlbe", "aut_new", "aut_remind",
       "auto_20qc1awj8ag", "auto_mvujgmm9tag", "auto_twnts2ex3zy", "auto_x1kt5kijizw",
-      "run_5wtmlkr048", "run_l4v5bcrvlz",
     ]);
     expect(byId.get("aut_0ctdvm7eml")).toMatchObject({ kind: "watcher", when: "Every 2 h, 8:00 AM–11:00 PM", bb: { id: "auto_uwkxebxyzxg", projectId: "proj_personal" }, lastRunAt: IMPORTED - HOUR, lastRun: "ok", via: "studio" });
     expect(byId.get("aut_3k8tydwuck")).toMatchObject({ when: "Daily 7:45 AM", lastRun: "failed", script: "./card.sh" });
     expect(byId.get("aut_dqm9klzlbe")).toMatchObject({ kind: "checkin", bb: { id: "auto_8dc_eupcyd4" }, lastRunAt: IMPORTED - 3 * HOUR, threadId: "thr_demo000022" });
-    expect(byId.get("run_l4v5bcrvlz")).toMatchObject({ kind: "runner", when: "Daily 4:30 AM", bb: { id: "auto_bh3d0ntpyla" }, lastRunAt: IMPORTED - 6 * HOUR, threadId: "thr_demo000009" });
-    expect(byId.get("run_5wtmlkr048")).toMatchObject({ when: "Every 2 h at :15", bb: null, lastRunAt: null });
   });
 
   it("attributes bb's own automations by thread, else to the primary Bot, and keeps another Bot's out", () => {
@@ -111,7 +101,7 @@ describe("the merged table", () => {
     const table = automationTable(input(studioDb(), { importedAt: IMPORTED }));
     expect(table.mirrored).toBe(true);
     const inBb = table.rows.filter((row) => row.inBb).map((row) => row.id).sort();
-    expect(inBb).toEqual(["aut_0ctdvm7eml", "aut_3k8tydwuck", "aut_dqm9klzlbe", "auto_20qc1awj8ag", "auto_twnts2ex3zy", "auto_x1kt5kijizw", "run_5wtmlkr048", "run_l4v5bcrvlz"]);
+    expect(inBb).toEqual(["aut_0ctdvm7eml", "aut_3k8tydwuck", "aut_dqm9klzlbe", "auto_20qc1awj8ag", "auto_twnts2ex3zy", "auto_x1kt5kijizw"]);
     expect(table.rows.every((row) => row.readOnly === row.inBb)).toBe(true);
     expect(table.rows.find((row) => row.id === "aut_new")).toMatchObject({ status: "active", inBb: false });
     expect(table.rows.find((row) => row.id === "aut_remind")).toMatchObject({ status: "off", inBb: false });

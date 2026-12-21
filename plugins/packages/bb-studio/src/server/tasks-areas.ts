@@ -1,5 +1,5 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
-import { areaItemRef, Areas, leadsFrom, ownNameWords, runnersFrom, type AreaLead } from "../areas/areas";
+import { areaItemRef, Areas, leadsFrom, ownNameWords, type AreaLead } from "../areas/areas";
 import { registerAreas } from "../areas/register";
 import { AreaStore } from "../areas/store";
 import type { AutomationTableRow } from "../automation-table-contract";
@@ -12,7 +12,6 @@ import { STUDIO_REALTIME_CHANNEL } from "../kit/contract";
 import { rpcErrorStatus } from "../kit/server/index";
 import { scheduledContract, scheduledItems } from "../tasks/scheduled";
 import { PERSONAL_PROJECT_ID } from "../project-lead";
-import type { Runners } from "../runners";
 import { loopTimeZone } from "../settings/constants";
 import type { StudioSettingsStore } from "../settings/store";
 import { AutomationTasks, readSources } from "../tasks/automations";
@@ -33,7 +32,6 @@ export interface TasksDeps {
   studioSettings: StudioSettingsStore;
   tagsChanged: () => void;
   postToBot: (text: string) => Promise<void>;
-  getRunners: () => Runners;
   onAreaRunEnd: () => void;
 }
 
@@ -49,7 +47,6 @@ export function setupTasks({
   studioSettings,
   tagsChanged,
   postToBot,
-  getRunners,
   onAreaRunEnd,
 }: TasksDeps) {
   // Old work cards' RPCs, for older phones. A task handed to the user doesn't push: what needs the user goes to the Feed (src/needs-you).
@@ -90,10 +87,10 @@ export function setupTasks({
   const automationsChanged = () => { tagsChanged(); syncAutomationTasks(); };
   scheduler.onRunStart((key, threadId) => taskStep("run start", () => automationTasks.started(key, threadId)));
   bb.events.on("thread.idle", ({ thread, lastAssistantText }) => {
-    if (taskStep("run end", () => automationTasks.settle(thread.id, lastAssistantText, "succeeded")) || getRunners().forThread(thread.id)) onAreaRunEnd();
+    if (taskStep("run end", () => automationTasks.settle(thread.id, lastAssistantText, "succeeded"))) onAreaRunEnd();
   });
   bb.events.on("thread.failed", ({ thread, error }) => {
-    if (taskStep("run end", () => automationTasks.settle(thread.id, typeof error === "string" ? error : null, "failed")) || getRunners().forThread(thread.id)) onAreaRunEnd();
+    if (taskStep("run end", () => automationTasks.settle(thread.id, typeof error === "string" ? error : null, "failed"))) onAreaRunEnd();
   });
 
   return {
@@ -111,7 +108,6 @@ export interface AreasWiringDeps {
   bb: BbPluginApi;
   db: ReturnType<BbPluginApi["storage"]["database"]>;
   bots: Bots;
-  runners: Runners;
   automations: Automations;
   studioSettings: StudioSettingsStore;
   triggers: TriggerEngine;
@@ -136,7 +132,6 @@ export function setupAreas({
   bb,
   db,
   bots,
-  runners,
   automations,
   studioSettings,
   triggers,
@@ -166,10 +161,8 @@ export function setupAreas({
   // Publishes like the other task stores: Handled closes an area item's task through it (handleItem).
   const areas = new Areas(areaStore, new TaskStore(db, () => { void bb.realtime.publish(STUDIO_REALTIME_CHANNEL, { pluginId: "studio", topics: ["tasks"] } as never); }), {
     bot: () => { const bot = bots.stored(); return bot ? { id: bot.id, name: bot.name } : null; },
-    runners: () => runnersFrom(db),
+    runners: () => [],
     caller: (threadId) => {
-      const runner = runners.forThread(threadId);
-      if (runner) return { kind: "runner", runnerId: runner.id };
       const own = bots.forThread(threadId);
       if (own) return { kind: "bot", botId: own.id, main: true };
       const conversation = conversationBot ? conversationBot(threadId) : getBotThreads().store.conversationBot(threadId);

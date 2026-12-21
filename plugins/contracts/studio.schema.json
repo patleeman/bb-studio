@@ -5040,201 +5040,6 @@
         "additionalProperties": false
       }
     },
-    "createTag": {
-      "input": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "type": "object",
-        "properties": {
-          "name": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 100
-          }
-        },
-        "required": [
-          "name"
-        ]
-      },
-      "output": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "type": "object",
-        "properties": {
-          "tag": {
-            "type": "object",
-            "properties": {
-              "id": {
-                "type": "string"
-              },
-              "name": {
-                "type": "string"
-              },
-              "color": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "id",
-              "name",
-              "color"
-            ],
-            "additionalProperties": false
-          }
-        },
-        "required": [
-          "tag"
-        ],
-        "additionalProperties": false
-      }
-    },
-    "renameTag": {
-      "input": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 100
-          },
-          "name": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 100
-          }
-        },
-        "required": [
-          "id",
-          "name"
-        ]
-      },
-      "output": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "type": "object",
-        "properties": {
-          "tag": {
-            "type": "object",
-            "properties": {
-              "id": {
-                "type": "string"
-              },
-              "name": {
-                "type": "string"
-              },
-              "color": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "id",
-              "name",
-              "color"
-            ],
-            "additionalProperties": false
-          }
-        },
-        "required": [
-          "tag"
-        ],
-        "additionalProperties": false
-      }
-    },
-    "deleteTag": {
-      "input": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "type": "object",
-        "properties": {
-          "id": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 100
-          }
-        },
-        "required": [
-          "id"
-        ]
-      },
-      "output": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "type": "object",
-        "properties": {
-          "ok": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "ok"
-        ],
-        "additionalProperties": false
-      }
-    },
-    "tagItems": {
-      "input": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "type": "object",
-        "properties": {
-          "items": {
-            "minItems": 1,
-            "maxItems": 500,
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "pluginId": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 100
-                },
-                "id": {
-                  "type": "string",
-                  "minLength": 1,
-                  "maxLength": 200
-                }
-              },
-              "required": [
-                "pluginId",
-                "id"
-              ]
-            }
-          },
-          "add": {
-            "maxItems": 50,
-            "type": "array",
-            "items": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 100
-            }
-          },
-          "remove": {
-            "maxItems": 50,
-            "type": "array",
-            "items": {
-              "type": "string",
-              "minLength": 1,
-              "maxLength": 100
-            }
-          }
-        },
-        "required": [
-          "items",
-          "add",
-          "remove"
-        ]
-      },
-      "output": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "type": "object",
-        "properties": {
-          "ok": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "ok"
-        ],
-        "additionalProperties": false
-      }
-    },
     "starItems": {
       "input": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -5774,261 +5579,6 @@
         "required": [
           "projectId",
           "leadThreadId",
-          "run"
-        ],
-        "additionalProperties": false
-      }
-    },
-    "chief_of_staff": {
-      "input": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "type": "object",
-        "properties": {}
-      },
-      "output": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "type": "object",
-        "properties": {
-          "threadId": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "run": {
-            "anyOf": [
-              {
-                "type": "object",
-                "properties": {
-                  "enabled": {
-                    "type": "boolean"
-                  },
-                  "cadence": {
-                    "type": "string",
-                    "enum": [
-                      "hourly",
-                      "daily",
-                      "weekdays",
-                      "every5minutes",
-                      "every15minutes",
-                      "every30minutes",
-                      "every2hours",
-                      "every6hours",
-                      "weekly",
-                      "custom"
-                    ]
-                  },
-                  "time": {
-                    "type": "string",
-                    "pattern": "^(?:[01]\\d|2[0-3]):[0-5]\\d$"
-                  },
-                  "cron": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 100
-                  }
-                },
-                "required": [
-                  "enabled",
-                  "cadence",
-                  "time"
-                ],
-                "additionalProperties": false
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        },
-        "required": [
-          "threadId",
-          "run"
-        ],
-        "additionalProperties": false
-      }
-    },
-    "chief_of_staff_set": {
-      "input": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "type": "object",
-        "properties": {
-          "threadId": {
-            "anyOf": [
-              {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 200
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        },
-        "required": [
-          "threadId"
-        ]
-      },
-      "output": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "type": "object",
-        "properties": {
-          "threadId": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "run": {
-            "anyOf": [
-              {
-                "type": "object",
-                "properties": {
-                  "enabled": {
-                    "type": "boolean"
-                  },
-                  "cadence": {
-                    "type": "string",
-                    "enum": [
-                      "hourly",
-                      "daily",
-                      "weekdays",
-                      "every5minutes",
-                      "every15minutes",
-                      "every30minutes",
-                      "every2hours",
-                      "every6hours",
-                      "weekly",
-                      "custom"
-                    ]
-                  },
-                  "time": {
-                    "type": "string",
-                    "pattern": "^(?:[01]\\d|2[0-3]):[0-5]\\d$"
-                  },
-                  "cron": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 100
-                  }
-                },
-                "required": [
-                  "enabled",
-                  "cadence",
-                  "time"
-                ],
-                "additionalProperties": false
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        },
-        "required": [
-          "threadId",
-          "run"
-        ],
-        "additionalProperties": false
-      }
-    },
-    "chief_of_staff_set_run": {
-      "input": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "type": "object",
-        "properties": {
-          "enabled": {
-            "type": "boolean"
-          },
-          "cadence": {
-            "type": "string",
-            "enum": [
-              "hourly",
-              "daily",
-              "weekdays",
-              "every5minutes",
-              "every15minutes",
-              "every30minutes",
-              "every2hours",
-              "every6hours",
-              "weekly",
-              "custom"
-            ]
-          },
-          "cron": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 100
-          },
-          "time": {
-            "type": "string",
-            "pattern": "^(?:[01]\\d|2[0-3]):[0-5]\\d$"
-          }
-        },
-        "required": [
-          "enabled",
-          "cadence"
-        ]
-      },
-      "output": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "type": "object",
-        "properties": {
-          "threadId": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "run": {
-            "anyOf": [
-              {
-                "type": "object",
-                "properties": {
-                  "enabled": {
-                    "type": "boolean"
-                  },
-                  "cadence": {
-                    "type": "string",
-                    "enum": [
-                      "hourly",
-                      "daily",
-                      "weekdays",
-                      "every5minutes",
-                      "every15minutes",
-                      "every30minutes",
-                      "every2hours",
-                      "every6hours",
-                      "weekly",
-                      "custom"
-                    ]
-                  },
-                  "time": {
-                    "type": "string",
-                    "pattern": "^(?:[01]\\d|2[0-3]):[0-5]\\d$"
-                  },
-                  "cron": {
-                    "type": "string",
-                    "minLength": 1,
-                    "maxLength": 100
-                  }
-                },
-                "required": [
-                  "enabled",
-                  "cadence",
-                  "time"
-                ],
-                "additionalProperties": false
-              },
-              {
-                "type": "null"
-              }
-            ]
-          }
-        },
-        "required": [
-          "threadId",
           "run"
         ],
         "additionalProperties": false
@@ -17780,691 +17330,6 @@
         "additionalProperties": false
       }
     },
-    "bot_runners": {
-      "input": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "type": "object",
-        "properties": {
-          "botId": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 100
-          }
-        }
-      },
-      "output": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "type": "object",
-        "properties": {
-          "runners": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "machine": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "machineName": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "machineOffline": {
-                  "type": "boolean"
-                },
-                "id": {
-                  "type": "string"
-                },
-                "name": {
-                  "type": "string"
-                },
-                "job": {
-                  "type": "string"
-                },
-                "threadId": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "providerId": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "state": {
-                  "type": "string",
-                  "enum": [
-                    "active",
-                    "paused"
-                  ]
-                },
-                "adopted": {
-                  "type": "boolean"
-                },
-                "schedule": {
-                  "type": "object",
-                  "properties": {
-                    "cadence": {
-                      "type": "string",
-                      "enum": [
-                        "hourly",
-                        "daily",
-                        "weekdays",
-                        "every5minutes",
-                        "every15minutes",
-                        "every30minutes",
-                        "every2hours",
-                        "every6hours",
-                        "weekly",
-                        "custom"
-                      ]
-                    },
-                    "time": {
-                      "type": "string",
-                      "pattern": "^(?:[01]\\d|2[0-3]):[0-5]\\d$"
-                    },
-                    "cron": {
-                      "type": "string",
-                      "minLength": 1,
-                      "maxLength": 100
-                    },
-                    "timezone": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "cadence",
-                    "time"
-                  ],
-                  "additionalProperties": false
-                },
-                "nextRunAt": {
-                  "type": [
-                    "number",
-                    "null"
-                  ]
-                },
-                "lastRunAt": {
-                  "type": [
-                    "number",
-                    "null"
-                  ]
-                },
-                "lastRunStatus": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "lastLevel": {
-                  "anyOf": [
-                    {
-                      "type": "string",
-                      "enum": [
-                        "log",
-                        "tell",
-                        "urgent"
-                      ]
-                    },
-                    {
-                      "type": "null"
-                    }
-                  ]
-                },
-                "lastReport": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "lastReportAt": {
-                  "type": [
-                    "number",
-                    "null"
-                  ]
-                },
-                "running": {
-                  "type": "boolean"
-                },
-                "runningSince": {
-                  "type": [
-                    "number",
-                    "null"
-                  ]
-                }
-              },
-              "required": [
-                "id",
-                "name",
-                "job",
-                "threadId",
-                "state",
-                "adopted",
-                "schedule",
-                "nextRunAt",
-                "lastRunAt",
-                "lastLevel",
-                "lastReport",
-                "lastReportAt"
-              ],
-              "additionalProperties": false
-            }
-          },
-          "adoptable": {
-            "type": "array",
-            "items": {
-              "type": "object",
-              "properties": {
-                "threadId": {
-                  "type": "string"
-                },
-                "title": {
-                  "type": "string"
-                },
-                "automationId": {
-                  "type": "string"
-                },
-                "automationName": {
-                  "type": "string"
-                },
-                "projectId": {
-                  "type": "string"
-                },
-                "cron": {
-                  "type": [
-                    "string",
-                    "null"
-                  ]
-                },
-                "enabled": {
-                  "type": "boolean"
-                }
-              },
-              "required": [
-                "threadId",
-                "title",
-                "automationId",
-                "automationName",
-                "projectId",
-                "cron",
-                "enabled"
-              ],
-              "additionalProperties": false
-            }
-          }
-        },
-        "required": [
-          "runners",
-          "adoptable"
-        ],
-        "additionalProperties": false
-      }
-    },
-    "bot_runner_create": {
-      "input": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "type": "object",
-        "properties": {
-          "botId": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 100
-          },
-          "name": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 60
-          },
-          "job": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 2000
-          },
-          "schedule": {
-            "type": "object",
-            "properties": {
-              "cadence": {
-                "type": "string",
-                "enum": [
-                  "hourly",
-                  "daily",
-                  "weekdays",
-                  "every5minutes",
-                  "every15minutes",
-                  "every30minutes",
-                  "every2hours",
-                  "every6hours",
-                  "weekly",
-                  "custom"
-                ]
-              },
-              "cron": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 100
-              },
-              "time": {
-                "default": "09:00",
-                "type": "string",
-                "pattern": "^(?:[01]\\d|2[0-3]):[0-5]\\d$"
-              }
-            },
-            "required": [
-              "cadence"
-            ]
-          },
-          "machine": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "confirm": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "name",
-          "job",
-          "schedule"
-        ]
-      },
-      "output": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "type": "object",
-        "properties": {
-          "machine": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "machineName": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "machineOffline": {
-            "type": "boolean"
-          },
-          "id": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "job": {
-            "type": "string"
-          },
-          "threadId": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "providerId": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "state": {
-            "type": "string",
-            "enum": [
-              "active",
-              "paused"
-            ]
-          },
-          "adopted": {
-            "type": "boolean"
-          },
-          "schedule": {
-            "type": "object",
-            "properties": {
-              "cadence": {
-                "type": "string",
-                "enum": [
-                  "hourly",
-                  "daily",
-                  "weekdays",
-                  "every5minutes",
-                  "every15minutes",
-                  "every30minutes",
-                  "every2hours",
-                  "every6hours",
-                  "weekly",
-                  "custom"
-                ]
-              },
-              "time": {
-                "type": "string",
-                "pattern": "^(?:[01]\\d|2[0-3]):[0-5]\\d$"
-              },
-              "cron": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 100
-              },
-              "timezone": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "cadence",
-              "time"
-            ],
-            "additionalProperties": false
-          },
-          "nextRunAt": {
-            "type": [
-              "number",
-              "null"
-            ]
-          },
-          "lastRunAt": {
-            "type": [
-              "number",
-              "null"
-            ]
-          },
-          "lastRunStatus": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "lastLevel": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "log",
-                  "tell",
-                  "urgent"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "lastReport": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "lastReportAt": {
-            "type": [
-              "number",
-              "null"
-            ]
-          },
-          "running": {
-            "type": "boolean"
-          },
-          "runningSince": {
-            "type": [
-              "number",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "id",
-          "name",
-          "job",
-          "threadId",
-          "state",
-          "adopted",
-          "schedule",
-          "nextRunAt",
-          "lastRunAt",
-          "lastLevel",
-          "lastReport",
-          "lastReportAt"
-        ],
-        "additionalProperties": false
-      }
-    },
-    "bot_runner_update": {
-      "input": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "type": "object",
-        "properties": {
-          "botId": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 100
-          },
-          "id": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 200
-          },
-          "name": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 60
-          },
-          "job": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 2000
-          },
-          "schedule": {
-            "type": "object",
-            "properties": {
-              "cadence": {
-                "type": "string",
-                "enum": [
-                  "hourly",
-                  "daily",
-                  "weekdays",
-                  "every5minutes",
-                  "every15minutes",
-                  "every30minutes",
-                  "every2hours",
-                  "every6hours",
-                  "weekly",
-                  "custom"
-                ]
-              },
-              "cron": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 100
-              },
-              "time": {
-                "default": "09:00",
-                "type": "string",
-                "pattern": "^(?:[01]\\d|2[0-3]):[0-5]\\d$"
-              }
-            },
-            "required": [
-              "cadence"
-            ]
-          },
-          "machine": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "confirm": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "id"
-        ]
-      },
-      "output": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "type": "object",
-        "properties": {
-          "machine": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "machineName": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "machineOffline": {
-            "type": "boolean"
-          },
-          "id": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "job": {
-            "type": "string"
-          },
-          "threadId": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "providerId": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "state": {
-            "type": "string",
-            "enum": [
-              "active",
-              "paused"
-            ]
-          },
-          "adopted": {
-            "type": "boolean"
-          },
-          "schedule": {
-            "type": "object",
-            "properties": {
-              "cadence": {
-                "type": "string",
-                "enum": [
-                  "hourly",
-                  "daily",
-                  "weekdays",
-                  "every5minutes",
-                  "every15minutes",
-                  "every30minutes",
-                  "every2hours",
-                  "every6hours",
-                  "weekly",
-                  "custom"
-                ]
-              },
-              "time": {
-                "type": "string",
-                "pattern": "^(?:[01]\\d|2[0-3]):[0-5]\\d$"
-              },
-              "cron": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 100
-              },
-              "timezone": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "cadence",
-              "time"
-            ],
-            "additionalProperties": false
-          },
-          "nextRunAt": {
-            "type": [
-              "number",
-              "null"
-            ]
-          },
-          "lastRunAt": {
-            "type": [
-              "number",
-              "null"
-            ]
-          },
-          "lastRunStatus": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "lastLevel": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "log",
-                  "tell",
-                  "urgent"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "lastReport": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "lastReportAt": {
-            "type": [
-              "number",
-              "null"
-            ]
-          },
-          "running": {
-            "type": "boolean"
-          },
-          "runningSince": {
-            "type": [
-              "number",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "id",
-          "name",
-          "job",
-          "threadId",
-          "state",
-          "adopted",
-          "schedule",
-          "nextRunAt",
-          "lastRunAt",
-          "lastLevel",
-          "lastReport",
-          "lastReportAt"
-        ],
-        "additionalProperties": false
-      }
-    },
     "bot_main_migrate": {
       "input": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -19066,777 +17931,6 @@
         }
       }
     },
-    "bot_runner_pause": {
-      "input": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "type": "object",
-        "properties": {
-          "botId": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 100
-          },
-          "id": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 200
-          }
-        },
-        "required": [
-          "id"
-        ]
-      },
-      "output": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "type": "object",
-        "properties": {
-          "machine": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "machineName": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "machineOffline": {
-            "type": "boolean"
-          },
-          "id": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "job": {
-            "type": "string"
-          },
-          "threadId": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "providerId": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "state": {
-            "type": "string",
-            "enum": [
-              "active",
-              "paused"
-            ]
-          },
-          "adopted": {
-            "type": "boolean"
-          },
-          "schedule": {
-            "type": "object",
-            "properties": {
-              "cadence": {
-                "type": "string",
-                "enum": [
-                  "hourly",
-                  "daily",
-                  "weekdays",
-                  "every5minutes",
-                  "every15minutes",
-                  "every30minutes",
-                  "every2hours",
-                  "every6hours",
-                  "weekly",
-                  "custom"
-                ]
-              },
-              "time": {
-                "type": "string",
-                "pattern": "^(?:[01]\\d|2[0-3]):[0-5]\\d$"
-              },
-              "cron": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 100
-              },
-              "timezone": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "cadence",
-              "time"
-            ],
-            "additionalProperties": false
-          },
-          "nextRunAt": {
-            "type": [
-              "number",
-              "null"
-            ]
-          },
-          "lastRunAt": {
-            "type": [
-              "number",
-              "null"
-            ]
-          },
-          "lastRunStatus": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "lastLevel": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "log",
-                  "tell",
-                  "urgent"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "lastReport": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "lastReportAt": {
-            "type": [
-              "number",
-              "null"
-            ]
-          },
-          "running": {
-            "type": "boolean"
-          },
-          "runningSince": {
-            "type": [
-              "number",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "id",
-          "name",
-          "job",
-          "threadId",
-          "state",
-          "adopted",
-          "schedule",
-          "nextRunAt",
-          "lastRunAt",
-          "lastLevel",
-          "lastReport",
-          "lastReportAt"
-        ],
-        "additionalProperties": false
-      }
-    },
-    "bot_runner_resume": {
-      "input": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "type": "object",
-        "properties": {
-          "botId": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 100
-          },
-          "id": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 200
-          }
-        },
-        "required": [
-          "id"
-        ]
-      },
-      "output": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "type": "object",
-        "properties": {
-          "machine": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "machineName": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "machineOffline": {
-            "type": "boolean"
-          },
-          "id": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "job": {
-            "type": "string"
-          },
-          "threadId": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "providerId": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "state": {
-            "type": "string",
-            "enum": [
-              "active",
-              "paused"
-            ]
-          },
-          "adopted": {
-            "type": "boolean"
-          },
-          "schedule": {
-            "type": "object",
-            "properties": {
-              "cadence": {
-                "type": "string",
-                "enum": [
-                  "hourly",
-                  "daily",
-                  "weekdays",
-                  "every5minutes",
-                  "every15minutes",
-                  "every30minutes",
-                  "every2hours",
-                  "every6hours",
-                  "weekly",
-                  "custom"
-                ]
-              },
-              "time": {
-                "type": "string",
-                "pattern": "^(?:[01]\\d|2[0-3]):[0-5]\\d$"
-              },
-              "cron": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 100
-              },
-              "timezone": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "cadence",
-              "time"
-            ],
-            "additionalProperties": false
-          },
-          "nextRunAt": {
-            "type": [
-              "number",
-              "null"
-            ]
-          },
-          "lastRunAt": {
-            "type": [
-              "number",
-              "null"
-            ]
-          },
-          "lastRunStatus": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "lastLevel": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "log",
-                  "tell",
-                  "urgent"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "lastReport": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "lastReportAt": {
-            "type": [
-              "number",
-              "null"
-            ]
-          },
-          "running": {
-            "type": "boolean"
-          },
-          "runningSince": {
-            "type": [
-              "number",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "id",
-          "name",
-          "job",
-          "threadId",
-          "state",
-          "adopted",
-          "schedule",
-          "nextRunAt",
-          "lastRunAt",
-          "lastLevel",
-          "lastReport",
-          "lastReportAt"
-        ],
-        "additionalProperties": false
-      }
-    },
-    "bot_runner_run_now": {
-      "input": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "type": "object",
-        "properties": {
-          "botId": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 100
-          },
-          "id": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 200
-          }
-        },
-        "required": [
-          "id"
-        ]
-      },
-      "output": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "type": "object",
-        "properties": {
-          "machine": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "machineName": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "machineOffline": {
-            "type": "boolean"
-          },
-          "id": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "job": {
-            "type": "string"
-          },
-          "threadId": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "providerId": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "state": {
-            "type": "string",
-            "enum": [
-              "active",
-              "paused"
-            ]
-          },
-          "adopted": {
-            "type": "boolean"
-          },
-          "schedule": {
-            "type": "object",
-            "properties": {
-              "cadence": {
-                "type": "string",
-                "enum": [
-                  "hourly",
-                  "daily",
-                  "weekdays",
-                  "every5minutes",
-                  "every15minutes",
-                  "every30minutes",
-                  "every2hours",
-                  "every6hours",
-                  "weekly",
-                  "custom"
-                ]
-              },
-              "time": {
-                "type": "string",
-                "pattern": "^(?:[01]\\d|2[0-3]):[0-5]\\d$"
-              },
-              "cron": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 100
-              },
-              "timezone": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "cadence",
-              "time"
-            ],
-            "additionalProperties": false
-          },
-          "nextRunAt": {
-            "type": [
-              "number",
-              "null"
-            ]
-          },
-          "lastRunAt": {
-            "type": [
-              "number",
-              "null"
-            ]
-          },
-          "lastRunStatus": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "lastLevel": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "log",
-                  "tell",
-                  "urgent"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "lastReport": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "lastReportAt": {
-            "type": [
-              "number",
-              "null"
-            ]
-          },
-          "running": {
-            "type": "boolean"
-          },
-          "runningSince": {
-            "type": [
-              "number",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "id",
-          "name",
-          "job",
-          "threadId",
-          "state",
-          "adopted",
-          "schedule",
-          "nextRunAt",
-          "lastRunAt",
-          "lastLevel",
-          "lastReport",
-          "lastReportAt"
-        ],
-        "additionalProperties": false
-      }
-    },
-    "bot_runner_delete": {
-      "input": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "type": "object",
-        "properties": {
-          "botId": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 100
-          },
-          "id": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 200
-          }
-        },
-        "required": [
-          "id"
-        ]
-      },
-      "output": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "type": "object",
-        "properties": {
-          "deleted": {
-            "type": "boolean",
-            "const": true
-          },
-          "kept": {
-            "type": "boolean"
-          }
-        },
-        "required": [
-          "deleted",
-          "kept"
-        ],
-        "additionalProperties": false
-      }
-    },
-    "bot_runner_adopt": {
-      "input": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "type": "object",
-        "properties": {
-          "botId": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 100
-          },
-          "threadId": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 200
-          },
-          "automationId": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 200
-          },
-          "name": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 60
-          },
-          "job": {
-            "type": "string",
-            "minLength": 1,
-            "maxLength": 2000
-          }
-        },
-        "required": [
-          "threadId",
-          "automationId"
-        ]
-      },
-      "output": {
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "type": "object",
-        "properties": {
-          "machine": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "machineName": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "machineOffline": {
-            "type": "boolean"
-          },
-          "id": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "job": {
-            "type": "string"
-          },
-          "threadId": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "providerId": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "state": {
-            "type": "string",
-            "enum": [
-              "active",
-              "paused"
-            ]
-          },
-          "adopted": {
-            "type": "boolean"
-          },
-          "schedule": {
-            "type": "object",
-            "properties": {
-              "cadence": {
-                "type": "string",
-                "enum": [
-                  "hourly",
-                  "daily",
-                  "weekdays",
-                  "every5minutes",
-                  "every15minutes",
-                  "every30minutes",
-                  "every2hours",
-                  "every6hours",
-                  "weekly",
-                  "custom"
-                ]
-              },
-              "time": {
-                "type": "string",
-                "pattern": "^(?:[01]\\d|2[0-3]):[0-5]\\d$"
-              },
-              "cron": {
-                "type": "string",
-                "minLength": 1,
-                "maxLength": 100
-              },
-              "timezone": {
-                "type": "string"
-              }
-            },
-            "required": [
-              "cadence",
-              "time"
-            ],
-            "additionalProperties": false
-          },
-          "nextRunAt": {
-            "type": [
-              "number",
-              "null"
-            ]
-          },
-          "lastRunAt": {
-            "type": [
-              "number",
-              "null"
-            ]
-          },
-          "lastRunStatus": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "lastLevel": {
-            "anyOf": [
-              {
-                "type": "string",
-                "enum": [
-                  "log",
-                  "tell",
-                  "urgent"
-                ]
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "lastReport": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "lastReportAt": {
-            "type": [
-              "number",
-              "null"
-            ]
-          },
-          "running": {
-            "type": "boolean"
-          },
-          "runningSince": {
-            "type": [
-              "number",
-              "null"
-            ]
-          }
-        },
-        "required": [
-          "id",
-          "name",
-          "job",
-          "threadId",
-          "state",
-          "adopted",
-          "schedule",
-          "nextRunAt",
-          "lastRunAt",
-          "lastLevel",
-          "lastReport",
-          "lastReportAt"
-        ],
-        "additionalProperties": false
-      }
-    },
     "bot_automations": {
       "input": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -19874,7 +17968,6 @@
                   "type": "string",
                   "enum": [
                     "checkin",
-                    "runner",
                     "reminder",
                     "watcher"
                   ]
@@ -20311,6 +18404,17 @@
                     "string",
                     "null"
                   ]
+                },
+                "studioProjectId": {
+                  "anyOf": [
+                    {
+                      "type": "string",
+                      "maxLength": 120
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
                 }
               },
               "required": [
@@ -20355,7 +18459,6 @@
             "type": "string",
             "enum": [
               "checkin",
-              "runner",
               "reminder",
               "watcher"
             ]
@@ -20758,6 +18861,17 @@
                 "type": "null"
               }
             ]
+          },
+          "studioProjectId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -20786,7 +18900,6 @@
             "type": "string",
             "enum": [
               "checkin",
-              "runner",
               "reminder",
               "watcher"
             ]
@@ -21222,6 +19335,17 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "studioProjectId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },
@@ -21659,6 +19783,17 @@
                 "type": "null"
               }
             ]
+          },
+          "studioProjectId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -21685,7 +19820,6 @@
             "type": "string",
             "enum": [
               "checkin",
-              "runner",
               "reminder",
               "watcher"
             ]
@@ -22121,6 +20255,17 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "studioProjectId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },
@@ -22185,7 +20330,6 @@
             "type": "string",
             "enum": [
               "checkin",
-              "runner",
               "reminder",
               "watcher"
             ]
@@ -22621,6 +20765,17 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "studioProjectId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },
@@ -22685,7 +20840,6 @@
             "type": "string",
             "enum": [
               "checkin",
-              "runner",
               "reminder",
               "watcher"
             ]
@@ -23121,6 +21275,17 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "studioProjectId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },
@@ -23185,7 +21350,6 @@
             "type": "string",
             "enum": [
               "checkin",
-              "runner",
               "reminder",
               "watcher"
             ]
@@ -23621,6 +21785,17 @@
             "type": [
               "string",
               "null"
+            ]
+          },
+          "studioProjectId": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 120
+              },
+              {
+                "type": "null"
+              }
             ]
           }
         },
@@ -33384,6 +31559,9 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 40
+          },
+          "includeMessages": {
+            "type": "boolean"
           }
         },
         "required": [

@@ -719,7 +719,7 @@ function HeaderMembersPopover({
               onClick={() => void handleAdd()}
               className="h-7 w-full rounded-md bg-foreground text-xs font-medium text-background hover:opacity-90 disabled:opacity-40"
             >
-              {adding ? "Adding…" : "Add to council"}
+              {adding ? "Adding…" : "Add to group"}
             </button>
           </div>
         ) : null}
@@ -1115,7 +1115,7 @@ function RoomComposer({
                 type="button"
                 disabled={stopping}
                 onClick={() => void handleStopClick()}
-                aria-label="Stop council"
+                aria-label="Stop group"
                 className="flex h-7 w-9 shrink-0 items-center justify-center rounded-lg bg-white/90 text-black transition-opacity hover:bg-white disabled:opacity-40"
               >
                 <Square className="size-3 fill-current" />
@@ -1129,7 +1129,7 @@ function RoomComposer({
                     type="button"
                     disabled={stopping}
                     onClick={() => void handleStopClick()}
-                    aria-label="Stop council"
+                    aria-label="Stop group"
                     className="flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground hover:bg-white/[0.08] hover:text-foreground"
                   >
                     <Square className="size-3 fill-current" />
@@ -1217,7 +1217,7 @@ function StandaloneNewCouncilView({
           className="studio-conversation-composer"
           layout="document"
           draftKey="studio-council-new"
-          placeholder="Ask the council anything…"
+          placeholder="Ask the group anything…"
           onSubmit={handleSubmit}
         />
       </div>
@@ -1348,7 +1348,7 @@ function ActiveCouncilView({
       setQueuedFollowups([]);
       onRefresh();
     } catch (cause) {
-      toast.error(errorMessage(cause) || "Couldn't stop council.");
+      toast.error(errorMessage(cause) || "Couldn't stop group.");
     }
   };
 
@@ -1399,7 +1399,7 @@ function ActiveCouncilView({
       await call("councils.archive", { councilId: council.id, archived: true });
       openAppPath("/plugins/studio/studio/councils/new");
     } catch (cause) {
-      toast.error(errorMessage(cause) || "Couldn't archive council.");
+      toast.error(errorMessage(cause) || "Couldn't archive group.");
     }
   };
 
@@ -1431,7 +1431,7 @@ function ActiveCouncilView({
 
           <div
             role="tablist"
-            aria-label="Council layout"
+            aria-label="Group layout"
             className="hidden items-center gap-0.5 rounded-full border border-border/70 bg-card/60 p-0.5 text-[11px] md:inline-flex"
           >
             <button
@@ -1470,7 +1470,7 @@ function ActiveCouncilView({
             </button>
           </Tooltip>
 
-          <Tooltip label="Archive council" side="bottom">
+          <Tooltip label="Archive group" side="bottom">
             <button
               type="button"
               onClick={() => void handleArchive()}
@@ -1617,7 +1617,7 @@ export default function CouncilView({ councilId }: { councilId: string }) {
   if (councilLive.loading && !councilLive.data) {
     return (
       <div className="flex h-full flex-1 items-center justify-center text-xs text-muted-foreground">
-        Loading council…
+        Loading group…
       </div>
     );
   }
@@ -1626,13 +1626,13 @@ export default function CouncilView({ councilId }: { councilId: string }) {
   if (!council) {
     return (
       <div className="flex h-full flex-1 flex-col items-center justify-center gap-3 text-sm text-muted-foreground">
-        <span>Council not found.</span>
+        <span>Group not found.</span>
         <button
           type="button"
           onClick={() => openAppPath("/plugins/studio/studio/councils/new")}
           className="rounded-md border border-border px-3 py-1.5 text-xs text-foreground hover:bg-state-hover"
         >
-          Start a new council
+          Start a new group
         </button>
       </div>
     );

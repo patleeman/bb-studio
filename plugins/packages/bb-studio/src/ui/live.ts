@@ -175,7 +175,6 @@ export function topicsForMethod(method: string): readonly string[] | null {
     case "bot_automations":
     case "bot_automation_runs":
     case "bot_automation_table":
-    case "bot_runners":
     case "bot_attention":
     case "bot_activity":
       return ["threads", "tasks", "bots"];

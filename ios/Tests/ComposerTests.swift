@@ -166,9 +166,6 @@ final class ComposerTests: XCTestCase {
             case "/api/v1/plugins/studio/rpc/drawings.renameDrawing":
                 XCTAssertEqual(value["id"]?.stringValue, "drawing-id")
                 XCTAssertEqual(value["name"]?.stringValue, "QA drawing")
-            case "/api/v1/plugins/studio/rpc/tagItems":
-                XCTAssertEqual(value["items"]?.arrayValue?.first?["id"]?.stringValue, "pg_aaaaaaaaaaaa")
-                XCTAssertEqual(value["items"]?.arrayValue?.first?["pluginId"]?.stringValue, "pages")
             case "/api/v1/plugins/studio/rpc/pages.chats":
                 XCTAssertEqual(value["pageId"]?.stringValue, "pg_aaaaaaaaaaaa")
                 return (200, Data(#"{"ok":true,"result":{"chats":[]}}"#.utf8))
@@ -178,9 +175,6 @@ final class ComposerTests: XCTestCase {
         }
         try await client.renameRecording("rec_aaaaaaaaaaaa", title: "QA recording")
         try await client.renameDrawing("drawing-id", name: "QA drawing")
-        let item = StudioItem(pluginId: "pages", itemId: "pg_aaaaaaaaaaaa", kind: "page",
-            title: "QA page", createdAt: 0, updatedAt: 0)
-        try await client.tagStudioItems([item], add: ["tag_aaa"], remove: [])
         let chats = try await client.pageChats("pg_aaaaaaaaaaaa")
         XCTAssertTrue(chats.isEmpty)
     }
@@ -203,9 +197,6 @@ final class ComposerTests: XCTestCase {
             try await client.renameDrawing("drawing_missing", name: "QA drawing")
             XCTFail("The nonexistent drawing should fail")
         } catch let error as BBError { XCTAssertNotEqual(error.status, 400) }
-        let item = StudioItem(pluginId: "pages", itemId: "pg_aaaaaaaaaaaa", kind: "page",
-            title: "QA page", createdAt: 0, updatedAt: 0)
-        try await client.tagStudioItems([item], add: [], remove: [])
         let chats = try await client.pageChats("pg_aaaaaaaaaaaa")
         XCTAssertTrue(chats.isEmpty)
     }

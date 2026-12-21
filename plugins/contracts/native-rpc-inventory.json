@@ -574,104 +574,80 @@
     {
       "file": "ios/Shared/StudioProjects.swift",
       "plugin": "studio",
-      "method": "studio_projects_list",
-      "coverage": "literal method checked against contract"
+      "method": "StudioProjectMethod",
+      "coverage": "dynamic dispatch; runtime validation required"
     },
     {
       "file": "ios/Shared/StudioProjects.swift",
       "plugin": "studio",
-      "method": "studio_projects_get",
-      "coverage": "literal method checked against contract"
+      "method": "StudioProjectMethod",
+      "coverage": "dynamic dispatch; runtime validation required"
     },
     {
       "file": "ios/Shared/StudioProjects.swift",
       "plugin": "studio",
-      "method": "studio_projects_create",
-      "coverage": "literal method checked against contract"
+      "method": "StudioProjectMethod",
+      "coverage": "dynamic dispatch; runtime validation required"
     },
     {
       "file": "ios/Shared/StudioProjects.swift",
       "plugin": "studio",
-      "method": "studio_projects_update",
-      "coverage": "literal method checked against contract"
+      "method": "StudioProjectMethod",
+      "coverage": "dynamic dispatch; runtime validation required"
     },
     {
       "file": "ios/Shared/StudioProjects.swift",
       "plugin": "studio",
-      "method": "studio_projects_attach_thread",
-      "coverage": "literal method checked against contract"
+      "method": "StudioProjectMethod",
+      "coverage": "dynamic dispatch; runtime validation required"
     },
     {
       "file": "ios/Shared/StudioProjects.swift",
       "plugin": "studio",
-      "method": "studio_projects_detach_thread",
-      "coverage": "literal method checked against contract"
+      "method": "StudioProjectMethod",
+      "coverage": "dynamic dispatch; runtime validation required"
     },
     {
       "file": "ios/Shared/StudioProjects.swift",
       "plugin": "studio",
-      "method": "studio_projects_for_thread",
-      "coverage": "literal method checked against contract"
+      "method": "StudioProjectMethod",
+      "coverage": "dynamic dispatch; runtime validation required"
     },
     {
       "file": "ios/Shared/StudioProjects.swift",
       "plugin": "studio",
-      "method": "studio_projects_log_work",
-      "coverage": "literal method checked against contract"
+      "method": "StudioProjectMethod",
+      "coverage": "dynamic dispatch; runtime validation required"
     },
     {
       "file": "ios/Shared/StudioProjects.swift",
       "plugin": "studio",
-      "method": "studio_projects_refresh_status",
-      "coverage": "literal method checked against contract"
+      "method": "StudioProjectMethod",
+      "coverage": "dynamic dispatch; runtime validation required"
     },
     {
       "file": "ios/Shared/StudioProjects.swift",
       "plugin": "studio",
-      "method": "studio_projects_thread_preview",
-      "coverage": "literal method checked against contract"
+      "method": "StudioProjectMethod",
+      "coverage": "dynamic dispatch; runtime validation required"
     },
     {
       "file": "ios/Shared/StudioProjects.swift",
       "plugin": "studio",
-      "method": "studio_projects_reply_thread",
-      "coverage": "literal method checked against contract"
+      "method": "StudioProjectMethod",
+      "coverage": "dynamic dispatch; runtime validation required"
     },
     {
       "file": "ios/Shared/StudioProjects.swift",
       "plugin": "studio",
-      "method": "studio_projects_thread_archive",
-      "coverage": "literal method checked against contract"
+      "method": "StudioProjectMethod",
+      "coverage": "dynamic dispatch; runtime validation required"
     },
     {
       "file": "ios/Shared/StudioProjects.swift",
       "plugin": "studio",
-      "method": "studio_projects_thread_stop",
-      "coverage": "literal method checked against contract"
-    },
-    {
-      "file": "ios/Shared/StudioProjects.swift",
-      "plugin": "studio",
-      "method": "studio_projects_note_create",
-      "coverage": "literal method checked against contract"
-    },
-    {
-      "file": "ios/Shared/StudioProjects.swift",
-      "plugin": "studio",
-      "method": "studio_projects_note_update",
-      "coverage": "literal method checked against contract"
-    },
-    {
-      "file": "ios/Shared/StudioProjects.swift",
-      "plugin": "studio",
-      "method": "studio_projects_note_delete",
-      "coverage": "literal method checked against contract"
-    },
-    {
-      "file": "ios/Shared/StudioProjects.swift",
-      "plugin": "studio",
-      "method": "bot_automation_table",
-      "coverage": "literal method checked against contract"
+      "method": "StudioProjectMethod",
+      "coverage": "dynamic dispatch; runtime validation required"
     },
     {
       "file": "ios/Shared/Workbench.swift",

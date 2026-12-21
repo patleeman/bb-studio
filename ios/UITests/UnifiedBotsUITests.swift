@@ -62,7 +62,7 @@ final class UnifiedBotsUITests: ServerIsolatedUITestCase {
     func testSingleBotHidesCollapseChevronsAndScopePills() {
         launch(["-qaOneBot"])
         XCTAssertTrue(app.openConversations(timeout: 30))
-        XCTAssertTrue(any("homeBot").waitForExistence(timeout: 10), "single-bot header")
+        XCTAssertTrue(app.buttons["botRow-bot_juniper"].waitForExistence(timeout: 10), "single-bot row")
         XCTAssertFalse(app.buttons["botGroupToggle-bot_juniper"].exists, "no collapse chevron on 1 bot")
         XCTAssertFalse(app.buttons["botGroupNew-bot_juniper"].exists, "no duplicate + button on 1 bot")
 
@@ -127,13 +127,13 @@ final class UnifiedBotsUITests: ServerIsolatedUITestCase {
         XCTAssertFalse(app.buttons["Research"].firstMatch.exists, "singleThread Research excluded from picker")
     }
 
-    /// Multi-bot Conversations offers Reorder Bots in the Bot menu and opens the native reorder sheet.
+    /// Multi-bot Conversations offers Reorder Bots in the Bot context menu and opens the native reorder sheet.
     func testBotReorderSheetOpensFromBotMenu() {
         launch()
         XCTAssertTrue(app.openConversations(timeout: 30), "Conversations tab opens")
-        let switcher = app.buttons["botSwitcher"]
-        XCTAssertTrue(switcher.waitForExistence(timeout: 10), "Juniper bot menu")
-        switcher.tap()
+        let botRow = app.buttons["botRow-bot_juniper"]
+        XCTAssertTrue(botRow.waitForExistence(timeout: 10), "Juniper bot row")
+        botRow.press(forDuration: 1.0)
         let reorderItem = app.buttons["Reorder Bots"].firstMatch
         XCTAssertTrue(reorderItem.waitForExistence(timeout: 5), "Reorder Bots menu item")
         reorderItem.tap()

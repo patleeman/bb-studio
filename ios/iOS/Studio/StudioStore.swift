@@ -16,33 +16,12 @@ final class StudioStore: ObservableObject {
             infoByKey = Dictionary(kindInfo.map { ("\($0.pluginId):\($0.id)", $0) }, uniquingKeysWith: { first, _ in first })
         }
     }
-    /// Studio's tags, in name order.
-    @Published private(set) var tags: [StudioTag] = [] {
-        didSet {
-            tagOrderById = Dictionary(tags.enumerated().map { ($1.id, ($0, $1)) }, uniquingKeysWith: { first, _ in first })
-        }
-    }
-    @Published private(set) var supportsTags = false
     /// Starred items, newest-starred first.
     @Published private(set) var starred: [StudioItem] = [] {
         didSet { starredIds = Set(starred.map(\.id)) }
     }
     private var infoByKey: [String: StudioKindInfo] = [:]
-    private var tagOrderById: [String: (rank: Int, tag: StudioTag)] = [:]
     private var starredIds: Set<String> = []
-
-    /// Tags for an item, deduplicated and in `tags` name order.
-    func orderedTags(for ids: [String]?) -> [StudioTag] {
-        guard let ids, !ids.isEmpty else { return [] }
-        var seen = Set<String>()
-        var matches: [(rank: Int, tag: StudioTag)] = []
-        matches.reserveCapacity(ids.count)
-        for id in ids where seen.insert(id).inserted {
-            if let entry = tagOrderById[id] { matches.append(entry) }
-        }
-        matches.sort { $0.rank < $1.rank }
-        return matches.map(\.tag)
-    }
     private static let cacheQueue = DispatchQueue(label: "nyc.plee.bbgo.studio-cache", qos: .utility)
     @Published private(set) var supportsStars = false
     @Published private(set) var projectNames: [String: String] = [:]
@@ -109,8 +88,6 @@ final class StudioStore: ObservableObject {
         if let snapshot = DiskCache.load(StudioSnapshot.self, key: StudioSnapshot.cacheKey, serverURL: serverURL) {
             items = snapshot.items
             kindInfo = snapshot.kinds ?? []
-            tags = snapshot.tags ?? []
-            supportsTags = snapshot.tags != nil
             starred = snapshot.starred ?? []
             supportsStars = snapshot.starred != nil
             loaded = true
@@ -142,15 +119,13 @@ final class StudioStore: ObservableObject {
             guard generation == loadGeneration else { return }
             viaStudio = listing.viaStudio
             kindInfo = listing.kinds
-            tags = listing.tags ?? []
-            supportsTags = listing.tags != nil
             starred = listing.starred ?? []
             supportsStars = listing.starred != nil
             self.items = listing.items.sorted { $0.updatedAt > $1.updatedAt }
             Spotlight.indexStudio(self.items, serverURL: serverURL)
             error = nil
             let snapshot = StudioSnapshot(
-                items: self.items, kinds: kindInfo, tags: supportsTags ? tags : nil,
+                items: self.items, kinds: kindInfo,
                 starred: supportsStars ? starred : nil)
             let serverURL = self.serverURL
             Self.cacheQueue.async {
@@ -165,12 +140,11 @@ final class StudioStore: ObservableObject {
         loaded = true
     }
 
-    /// What one load found. Nil tags or stars: the source doesn't have them.
+    /// What one load found. Nil stars: the source doesn't have them.
     private struct Listing {
         var items: [StudioItem]
         var viaStudio = false
         var kinds: [StudioKindInfo] = []
-        var tags: [StudioTag]?
         var starred: [StudioItem]?
     }
 
@@ -181,10 +155,10 @@ final class StudioStore: ObservableObject {
                 async let starred = try? client.studioStarred()
                 let overview = try await client.studioOverview()
                 return Listing(
-                    items: overview.items, viaStudio: true, kinds: overview.kinds, tags: overview.tags,
+                    items: overview.items, viaStudio: true, kinds: overview.kinds,
                     starred: await starred)
             } catch where BBClient.isCancellation(error) {
-                // A superseded reload: keep Studio's tags and kinds rather than falling back.
+                // A superseded reload: keep Studio's kinds rather than falling back.
                 throw error
             } catch {
                 // Studio failed; list the add-ons directly below.
@@ -262,17 +236,6 @@ final class StudioStore: ObservableObject {
         return item
     }
 
-    /// Puts the tag on the item, or takes it off.
-    func toggle(_ tag: StudioTag, on item: StudioItem, client: BBClient) async throws {
-        let has = item.tags?.contains(tag.id) == true
-        try await client.tagStudioItems([item], add: has ? [] : [tag.id], remove: has ? [tag.id] : [])
-        update(item) { item in
-            var ids = item.tags ?? []
-            if has { ids.removeAll { $0 == tag.id } } else { ids.append(tag.id) }
-            item.tags = ids
-        }
-    }
-
     func isStarred(_ item: StudioItem) -> Bool { starredIds.contains(item.id) }
 
     /// The item a route opens, for its star.
@@ -298,16 +261,6 @@ final class StudioStore: ObservableObject {
             update(item) { $0.starredAt = before.first { $0.id == item.id }?.starredAt }
             throw error
         }
-    }
-
-    /// Makes a tag (or finds the one with this name) and puts it on the item.
-    func addTag(named name: String, to item: StudioItem, client: BBClient) async throws {
-        let tag = try await client.createStudioTag(name)
-        if !tags.contains(where: { $0.id == tag.id }) {
-            tags.append(tag)
-            tags.sort { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-        }
-        if item.tags?.contains(tag.id) != true { try await toggle(tag, on: item, client: client) }
     }
 
     // MARK: Many at once
@@ -351,30 +304,6 @@ final class StudioStore: ObservableObject {
         self.items.removeAll { result.done.contains($0.id) }
         starred.removeAll { result.done.contains($0.id) }
         return result.failures
-    }
-
-    /// Puts the tag on all of them, or takes it off all of them when they all have it.
-    func toggle(_ tag: StudioTag, on items: [StudioItem], client: BBClient) async throws {
-        let all = items.allSatisfy { $0.tags?.contains(tag.id) == true }
-        try await client.tagStudioItems(items, add: all ? [] : [tag.id], remove: all ? [tag.id] : [])
-        let keys = Set(items.map(\.id))
-        for index in self.items.indices where keys.contains(self.items[index].id) {
-            var ids = self.items[index].tags ?? []
-            ids.removeAll { $0 == tag.id }
-            if !all { ids.append(tag.id) }
-            self.items[index].tags = ids
-        }
-    }
-
-    func renameTag(_ tag: StudioTag, to name: String, client: BBClient) async throws {
-        let renamed = try await client.renameStudioTag(tag.id, name: name)
-        tags = (tags.filter { $0.id != tag.id } + [renamed]).sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
-    }
-
-    func deleteTag(_ tag: StudioTag, client: BBClient) async throws {
-        try await client.deleteStudioTag(tag.id)
-        tags.removeAll { $0.id == tag.id }
-        for index in items.indices { items[index].tags?.removeAll { $0 == tag.id } }
     }
 
     private func update(_ item: StudioItem, _ change: (inout StudioItem) -> Void) {

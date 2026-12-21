@@ -30,29 +30,20 @@ async function setup() {
   const { engine, scheduler } = testScheduler(db, bb.sdk, clock);
   const bbAutomation = (id: string, fields: Partial<Bb> = {}) => { automations.push({ id, projectId: "proj_personal", enabled: true, nextRunAt: 99, lastRunAt: null, ...fields }); };
   const heartbeat = (key: string, automationId: string | null, enabled = 1) => db.prepare("INSERT INTO project_runs (project_id, enabled, cadence, time, cron, automation_id, automation_project_id) VALUES (?, ?, 'weekdays', '08:30', NULL, ?, 'proj_personal')").run(key, enabled, automationId);
-  const runner = (id: string, automationId: string, fields: { state?: string; adopted?: number; cron?: string } = {}) => db.prepare(`INSERT INTO bot_runners (id, bot_id, name, job, thread_id, project_id, state, cadence, time, cron, automation_id, automation_project_id, adopted, created_at, updated_at)
-    VALUES (?, 'bot_main', ?, 'job', ?, 'proj_personal', ?, ?, '09:00', ?, ?, 'proj_personal', ?, 1, 1)`).run(id, id, `thr_${id}`, fields.state ?? "active", fields.cron ? "custom" : "hourly", fields.cron ?? null, automationId, fields.adopted ?? 0);
   const automation = (id: string, kind: string, schedule: unknown, bbIds: string[], state = "active") => db.prepare(`INSERT INTO bot_automations (id, bot_id, kind, name, instruction, target, schedule_json, state, project_id, bb_ids, resources, seen_until, created_at, updated_at)
     VALUES (?, 'bot_main', ?, ?, 'do it', 'main', ?, ?, 'proj_personal', ?, ?, 0, 1, 1)`).run(id, kind, id, JSON.stringify(schedule), state, JSON.stringify(bbIds), JSON.stringify(bbIds.map((each) => ({ id: each, projectId: "proj_personal" }))));
   const leads: Record<string, string> = { proj_personal: "thr_bot" };
   const move = () => moveToScheduler({ db, sdk: bb.sdk, scheduler, leadOf: (key) => leads[key] ?? null, askMs: 50 });
   const row = (table: string, id: string) => db.prepare(`SELECT * FROM ${table} WHERE ${table === "project_runs" ? "project_id" : "id"} = ?`).get(id) as Record<string, unknown>;
-  return { db, clock, engine, scheduler, automations, calls, callRpc, bbAutomation, heartbeat, runner, automation, leads, move, row };
+  return { db, clock, engine, scheduler, automations, calls, callRpc, bbAutomation, heartbeat, automation, leads, move, row };
 }
 
 const TIMES: Schedule = { type: "times", days: [1, 2, 3, 4, 5], times: ["08:00", "18:30"], timezone: "America/New_York" };
 
-it("moves heartbeats, Studio's runners, check-ins and reminders to its scheduler with the same schedule and state, and deletes their BB automations", async () => {
+it("moves heartbeats, check-ins and reminders to its scheduler with the same schedule and state, and deletes their BB automations", async () => {
   const x = await setup();
   x.bbAutomation("hb", { execution: { targetThreadId: "thr_lead" } });
   x.heartbeat("proj_personal", "hb");
-  x.bbAutomation("r_on");
-  x.runner("run_on", "r_on");
-  x.bbAutomation("r_off", { enabled: false });
-  x.runner("run_off", "r_off", { state: "paused" });
-  // BB turned this one off by itself: it stays off and shows paused, so Resume brings it back.
-  x.bbAutomation("r_bb_off", { enabled: false });
-  x.runner("run_bb_off", "r_bb_off", { cron: "*/15 * * * *" });
   // Two times were two BB automations; they become one trigger.
   x.bbAutomation("c1"); x.bbAutomation("c2");
   x.automation("aut_brief", "checkin", TIMES, ["c1", "c2"]);
@@ -65,15 +56,10 @@ it("moves heartbeats, Studio's runners, check-ins and reminders to its scheduler
   x.bbAutomation("rem_ran", { enabled: false, nextRunAt: null, lastRunAt: START - 5000 });
   x.automation("aut_ran", "reminder", { type: "once", at: START - 5000 }, ["rem_ran"]);
 
-  expect(await x.move()).toBe(8);
+  expect(await x.move()).toBe(5);
 
   expect(x.row("project_runs", "proj_personal")).toMatchObject({ enabled: 1, automation_id: "trg_heartbeat_proj_personal", lead_thread_id: "thr_lead" });
   expect(x.engine.get("heartbeat", "proj_personal")).toMatchObject({ state: "on", nextAt: nextRun({ type: "cron", cron: "30 8 * * 1-5" }, START, Intl.DateTimeFormat().resolvedOptions().timeZone) });
-  expect(x.row("bot_runners", "run_on")).toMatchObject({ automation_id: "trg_runner_run_on", state: "active" });
-  expect(x.engine.get("runner", "run_on")!.state).toBe("on");
-  expect(x.engine.get("runner", "run_off")!.state).toBe("off");
-  expect(x.engine.get("runner", "run_bb_off")!.state).toBe("off");
-  expect(x.row("bot_runners", "run_bb_off")).toMatchObject({ automation_id: "trg_runner_run_bb_off", state: "active" });
   expect(x.row("bot_automations", "aut_brief")).toMatchObject({ bb_ids: '["trg_automation_aut_brief"]', resources: '[{"id":"trg_automation_aut_brief","projectId":"proj_personal"}]', state: "active" });
   expect(x.engine.list("automation").filter((each) => each.ownerId === "aut_brief")).toMatchObject([{ state: "on", nextAt: nextRun(TIMES, START, "UTC") }]);
   expect(x.row("bot_automations", "aut_bb_off").state).toBe("paused");
@@ -86,15 +72,13 @@ it("moves heartbeats, Studio's runners, check-ins and reminders to its scheduler
   expect(x.automations).toEqual([]);
 });
 
-it("leaves watchers, adopted runners and BB's own automations alone", async () => {
+it("leaves watchers and BB's own automations alone", async () => {
   const x = await setup();
-  x.bbAutomation("w1"); x.bbAutomation("adopted"); x.bbAutomation("users_own");
+  x.bbAutomation("w1"); x.bbAutomation("users_own");
   x.automation("aut_watch", "watcher", { type: "cron", cron: "*/5 * * * *" }, ["w1"]);
-  x.runner("run_adopted", "adopted", { adopted: 1, cron: "0 8 * * *" });
   expect(await x.move()).toBe(0);
-  expect(x.automations.map((each) => each.id)).toEqual(["w1", "adopted", "users_own"]);
+  expect(x.automations.map((each) => each.id)).toEqual(["w1", "users_own"]);
   expect(x.row("bot_automations", "aut_watch").bb_ids).toBe('["w1"]');
-  expect(x.row("bot_runners", "run_adopted").automation_id).toBe("adopted");
   expect(x.engine.list()).toEqual([]);
   expect(x.calls).toEqual([]);
 });
@@ -105,47 +89,44 @@ it.each(["throws", "never answers"])("finishes the move from the rows' own state
   x.heartbeat("proj_personal", "hb");
   x.heartbeat("bot:bot_2", "hb2");
   x.heartbeat("p_off", "hb_off", 0);
-  x.runner("run_on", "r_on");
-  x.runner("run_off", "r_off", { state: "paused" });
   x.automation("aut_brief", "checkin", TIMES, ["c1", "c2"]);
   x.automation("aut_paused", "checkin", TIMES, ["c3", "c4"], "paused");
   x.automation("aut_later", "reminder", { type: "once", at: START + 3_600_000 }, ["rem"]);
   x.leads["bot:bot_2"] = "thr_bot2";
-  expect(await x.move()).toBe(8);
+  expect(await x.move()).toBe(6);
   expect(x.row("project_runs", "proj_personal")).toMatchObject({ enabled: 1, automation_id: "trg_heartbeat_proj_personal", lead_thread_id: "thr_bot" });
   expect(x.row("project_runs", "bot:bot_2")).toMatchObject({ automation_id: "trg_heartbeat_bot:bot_2", lead_thread_id: "thr_bot2" });
   // A heartbeat that was off has no schedule until it is turned on.
   expect(x.row("project_runs", "p_off")).toMatchObject({ enabled: 0, automation_id: null });
   expect(x.engine.list().map((each) => [each.id, each.state])).toEqual([
     ["automation:aut_brief", "on"], ["automation:aut_later", "on"], ["automation:aut_paused", "off"],
-    ["heartbeat:bot:bot_2", "on"], ["heartbeat:proj_personal", "on"], ["runner:run_off", "off"], ["runner:run_on", "on"],
+    ["heartbeat:bot:bot_2", "on"], ["heartbeat:proj_personal", "on"],
   ]);
   // It asked once, then stopped asking, so the move does not wait on the plugin.
   expect(x.callRpc.mock.calls.length).toBe(1);
   // The BB automations it could not delete are listed, so the startup repair deletes them if the plugin comes back (they would run beside the triggers).
   expect((x.db.prepare("SELECT automation_id FROM space_retired_automations ORDER BY automation_id").all() as { automation_id: string }[]).map((row) => row.automation_id))
-    .toEqual(["c1", "c2", "c3", "c4", "hb", "hb2", "hb_off", "r_off", "r_on", "rem"]);
+    .toEqual(["c1", "c2", "c3", "c4", "hb", "hb2", "hb_off", "rem"]);
 });
 
 it("is safe to repeat: a second run moves nothing, keeps next times and makes no second trigger", async () => {
   const x = await setup();
-  x.bbAutomation("hb"); x.bbAutomation("r_on"); x.bbAutomation("c1"); x.bbAutomation("c2");
+  x.bbAutomation("hb"); x.bbAutomation("c1"); x.bbAutomation("c2");
   x.heartbeat("proj_personal", "hb");
-  x.runner("run_on", "r_on");
   x.automation("aut_brief", "checkin", TIMES, ["c1", "c2"]);
-  expect(await x.move()).toBe(3);
-  const before = { triggers: x.engine.list(), runs: x.db.prepare("SELECT * FROM project_runs").all(), runners: x.db.prepare("SELECT * FROM bot_runners").all(), automations: x.db.prepare("SELECT * FROM bot_automations").all() };
+  expect(await x.move()).toBe(2);
+  const before = { triggers: x.engine.list(), runs: x.db.prepare("SELECT * FROM project_runs").all(), automations: x.db.prepare("SELECT * FROM bot_automations").all() };
   x.calls.length = 0;
   x.clock.now += 10 * 60_000;
   expect(await x.move()).toBe(0);
   expect(x.calls).toEqual([]);
-  expect({ triggers: x.engine.list(), runs: x.db.prepare("SELECT * FROM project_runs").all(), runners: x.db.prepare("SELECT * FROM bot_runners").all(), automations: x.db.prepare("SELECT * FROM bot_automations").all() }).toEqual(before);
+  expect({ triggers: x.engine.list(), runs: x.db.prepare("SELECT * FROM project_runs").all(), automations: x.db.prepare("SELECT * FROM bot_automations").all() }).toEqual(before);
 });
 
 it("moves a row whose BB automation is already gone or can't be deleted, and leaves the failed delete to the startup repair", async () => {
   const x = await setup();
-  // The runner's automation was deleted in BB; the check-in's delete fails.
-  x.runner("run_on", "gone");
+  // The heartbeat's automation was deleted in BB; the check-in's delete fails.
+  x.heartbeat("proj_personal", "gone");
   x.bbAutomation("c1");
   x.automation("aut_brief", "checkin", TIMES, ["c1"]);
   const real = x.callRpc.getMockImplementation()!;
@@ -153,7 +134,7 @@ it("moves a row whose BB automation is already gone or can't be deleted, and lea
   expect(await x.move()).toBe(2);
   // Gone already (404) needs nothing more; the one BB could not delete is listed for the repair.
   expect(x.db.prepare("SELECT automation_id FROM space_retired_automations").all()).toEqual([{ automation_id: "c1" }]);
-  expect(x.engine.get("runner", "run_on")!.state).toBe("on");
+  expect(x.engine.get("heartbeat", "proj_personal")!.state).toBe("on");
   expect(x.row("bot_automations", "aut_brief").bb_ids).toBe('["trg_automation_aut_brief"]');
   x.calls.length = 0;
   expect(await x.move()).toBe(0);

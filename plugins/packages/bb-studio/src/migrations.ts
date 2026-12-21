@@ -1685,4 +1685,6 @@ export const MIGRATIONS: string[] = [
   // Assign automations to a Studio Project so reassigning a Project's Bot moves its automations & output automatically.
   `ALTER TABLE bot_automations ADD COLUMN studio_project_id TEXT;
    CREATE INDEX IF NOT EXISTS bot_automations_studio_project ON bot_automations (studio_project_id);`,
+  // Retire legacy bot_runners table (replaced by check-ins, watchers, and Studio Projects).
+  `DROP TABLE IF EXISTS bot_runners;`,
 ];

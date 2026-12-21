@@ -204,7 +204,6 @@ export class BotMaintenance {
       const targets = new Set(external.automations.filter((a) => a.automation.enabled).flatMap((a) => a.automation.execution.targetThreadId ? [a.automation.execution.targetThreadId] : []));
       const locals = this.deps.db.prepare("SELECT * FROM bot_automations WHERE bot_id = ? ORDER BY created_at, id").all(botId) as LocalAutomation[];
       for (const row of this.deps.db.prepare("SELECT target_thread_id FROM bot_automations WHERE state = 'active'").all() as { target_thread_id: string | null }[]) if (row.target_thread_id) targets.add(row.target_thread_id);
-      for (const row of this.deps.db.prepare("SELECT thread_id FROM bot_runners").all() as { thread_id: string | null }[]) if (row.thread_id) targets.add(row.thread_id);
       // Heartbeats run on Studio's scheduler, so BB's overview no longer lists the leads they wake.
       for (const row of this.deps.db.prepare("SELECT lead_thread_id FROM project_runs WHERE enabled = 1").all() as { lead_thread_id: string | null }[]) if (row.lead_thread_id) targets.add(row.lead_thread_id);
       const running = new Set((await this.deps.sdk.threads.listRunning()).map((t) => t.id));
@@ -279,7 +278,7 @@ export class BotMaintenance {
               ? (row.target_thread_id ?? row.target)
               : row.target.startsWith("thread:")
                 ? (row.target_thread_id ?? row.target.slice("thread:".length))
-                : (this.deps.db.prepare("SELECT thread_id FROM bot_runners WHERE id = ?").get(row.target) as { thread_id: string | null } | undefined)?.thread_id;
+                : null;
           const target = targetId ? await this.deps.sdk.threads.get({ threadId: targetId }).catch((error) => { if ((error as { status?: number }).status === 404 || /not found/i.test(String(error))) return null; throw error; }) : null;
           // One that follows the Main ("main") is never retired: a gone Main is replaced (Bots.replaceMain) and its runs go there.
           const retired = row.target !== "main" && (!target || !!target.archivedAt);

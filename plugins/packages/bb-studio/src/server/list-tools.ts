@@ -6,7 +6,8 @@ import { ITEM_FAMILIES, ITEM_TYPES } from "../item-model";
 import { relativeTime, untitled } from "../kit/format";
 import type { ProjectLeads } from "../project-lead";
 import { compileQuery, parseQuery, type Filter, type Query } from "../query";
-import type { Tag } from "../tags";
+
+type Tag = { id: string; name: string; color: string };
 
 const MAX_LISTED = 100;
 

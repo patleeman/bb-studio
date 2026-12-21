@@ -1,11 +1,10 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import { errorText, type StudioHub } from "../hub";
-import { WORKSPACE_CHANNEL } from "../ids";
+import { WORKSPACE_CHANNEL, type ItemRef } from "../ids";
 import { STUDIO_PLUGIN_ID } from "../kit/contract";
 import { untitled } from "../kit/format";
 import type { TabStore } from "../tabs";
-import type { ItemRef, TagStore } from "../tags";
 import { formatWorkspace, openHrefs, type WorkspaceCommand, type WorkspacePresence } from "../workspace-presence";
 
 /** How long a window gets to report a command's result. */
@@ -20,7 +19,6 @@ export interface MoveResult {
 export interface CollectionToolsDeps {
   bb: BbPluginApi;
   hub: StudioHub;
-  tags: TagStore;
   tabs: TabStore;
   workspace: WorkspacePresence;
   tagsChanged: () => void;

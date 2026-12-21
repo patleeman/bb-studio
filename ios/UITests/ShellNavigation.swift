@@ -103,11 +103,11 @@ extension XCUIApplication {
         return buttons.matching(NSPredicate(format: "identifier == %@ OR label == %@ OR label BEGINSWITH %@", ids[place] ?? place, title, title + ",")).firstMatch
     }
 
-    /// Home's Bot menu (switch Bot, Memory, Schedules, Theme, Settings), open.
+    /// Home's Bot menu (Memory, Schedules, Theme, Settings, Pause/Resume, Reorder), open via long press on the primary Bot row.
     func openBotMenu(file: StaticString = #filePath, line: UInt = #line) {
-        let menu = buttons["botSwitcher"].firstMatch
-        XCTAssertTrue(menu.waitForExistence(timeout: 10), "the Bot menu", file: file, line: line)
-        menu.tap()
+        let row = buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'botRow-'")).firstMatch
+        XCTAssertTrue(row.waitForExistence(timeout: 10), "the primary Bot row", file: file, line: line)
+        row.press(forDuration: 1.0)
     }
 
     /// Home's list is lazy: on a short window a row further down exists once scrolled to.

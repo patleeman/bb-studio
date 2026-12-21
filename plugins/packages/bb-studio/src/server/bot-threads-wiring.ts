@@ -33,7 +33,6 @@ import { readFile, rm } from "node:fs/promises";
 import { MainMoves, MOVE_HISTORY_TOKENS } from "../bot/main-move";
 import { automationsPluginOff } from "../automations-plugin";
 import { quietByDefault } from "../push-levels";
-import type { Runners } from "../runners";
 import type { StudioServices } from "../services";
 import { STUDIO_KEY_SETTINGS } from "../settings/keys";
 import type { SkillLearning } from "../skill-learning";
@@ -51,7 +50,6 @@ export interface BotThreadsDeps {
   bots: Bots;
   botSignal: BotSignal;
   projectLeads: ProjectLeads;
-  runners: Runners;
   sideThreads: SideThreads;
   ownedThreads: BotOwnedThreads;
   learning: SkillLearning;
@@ -80,7 +78,6 @@ export function setupBotThreads({
   bots,
   botSignal,
   projectLeads,
-  runners,
   sideThreads,
   ownedThreads,
   learning,
@@ -127,8 +124,8 @@ export function setupBotThreads({
   };
   bb.events.on("thread.deleted", mainGone);
   bb.events.on("thread.archived", mainGone);
-  // A run's thread is gone: a Bot's Main gets a new Main, a runner a new thread (src/runners.ts rescue).
-  scheduler.onThreadGone(async (threadId) => (await bots.rescueMain(threadId)) ?? (await runners.rescue(threadId).catch(() => null)) ?? (await projectLeads.leadGone(threadId).catch(() => null)));
+  // A run's thread is gone: a Bot's Main gets a new Main, or a project lead is cleared.
+  scheduler.onThreadGone(async (threadId) => (await bots.rescueMain(threadId)) ?? (await projectLeads.leadGone(threadId).catch(() => null)));
   // A run's thread with no model falls back on its Bot's default model (src/thread-model.ts).
   scheduler.preferModel((threadId) => { const bot = bots.forThread(threadId); return bot ? bots.defaultModel(bot.id) : bots.defaultModel(); });
   const threadSeeds = new ThreadSeeds(db);
@@ -194,7 +191,7 @@ export function setupBotThreads({
     signals: () => ({
       bots: bots.list().map((bot) => ({ id: bot.id, threadId: bot.threadId, chain: bots.chain(bot.id) })),
       sideThread: (threadId) => sideThreads.forThread(threadId),
-      runnerBot: (threadId) => runners.forThread(threadId)?.bot_id ?? null,
+      runnerBot: () => null,
       leadThreads: new Set(projectLeads.list().flatMap((lead) => (lead.projectId !== PERSONAL_PROJECT_ID && lead.leadThreadId ? [lead.leadThreadId] : []))),
       internal: learning.reviewThreads(),
       managedBot: (threadId) => ownedThreads.ownerOf(threadId),
@@ -242,7 +239,6 @@ export interface BotThreadExtrasDeps {
   threadSeeds: ThreadSeeds;
   moveHandoffs: MoveHandoffs;
   projectLeads: ProjectLeads;
-  runners: Runners;
   automations: Automations;
   maintenance: BotMaintenance;
   learning: SkillLearning;
@@ -268,13 +264,11 @@ export function setupBotThreadExtras({
   threadSeeds,
   moveHandoffs,
   projectLeads,
-  runners,
   automations,
   maintenance,
   learning,
   warmer,
   triggers,
-  hostEvents,
   isDisposed,
   getActing,
   extraTurnContext,
@@ -345,20 +339,14 @@ export function setupBotThreadExtras({
   bb.events.on("thread.failed", ({ thread, error }) => { bots.invalidateAttention(thread.id); void learning.failed(thread.id, error).catch(() => {}); });
   bb.events.on("interaction.pending", ({ thread }) => { bots.invalidateAttention(thread.id); });
   // Watchers' findings and end dates, once a minute; Maintenance and stuck reviews too.
-  void runners.checkMachines().catch((error) => bb.log.warn(`Runner machines: ${errorText(error)}`));
-  void runners.retryCleanup().catch((error) => { if (!isDisposed()) bb.log.warn(`Runner cleanup: ${errorText(error)}`); });
   triggers.every("automations", 60_000, () => {
-    if (!hostEvents.listening) void runners.checkMachines().catch((error) => bb.log.warn(`Runner machines: ${errorText(error)}`));
-    void runners.retryCleanup().catch((error) => { if (!isDisposed()) bb.log.warn(`Runner cleanup: ${errorText(error)}`); });
     void automations.tick().catch((error) => bb.log.warn(`Automations tick failed: ${errorText(error)}`));
     void maintenance.tick().catch((error) => bb.log.warn(`Maintenance tick failed: ${errorText(error)}`));
     void learning.tick().catch((error) => bb.log.warn(`Skill learning tick failed: ${errorText(error)}`));
   });
-  // Moves Spaces' leads to projects, retires old heartbeat automations and turns
-  // migrated heartbeats back on; whatever fails is retried next startup.
-  // It waits for the move to Studio's scheduler (below), which reads the same rows.
-  const leadsReady = () => projectLeads.finishMoves()
-    .then(() => projectLeads.runs.repair((key) => bots.threadForRunKey(key) ?? projectLeads.storedLead(key)))
+  // Retires old heartbeat automations and turns migrated heartbeats back on;
+  // whatever fails is retried next startup.
+  const leadsReady = () => projectLeads.runs.repair((key) => bots.threadForRunKey(key) ?? projectLeads.storedLead(key))
     // An enabled check-in picks up the current prompt (botHeartbeat), same schedule.
     .then(async () => {
       const run = projectLeads.runs.get(PERSONAL_PROJECT_ID);

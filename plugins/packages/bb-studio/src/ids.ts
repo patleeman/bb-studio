@@ -11,3 +11,10 @@ export const WORKSPACE_CHANNEL = "studio-workspace";
 /** Window event that opens or closes Studio search; no detail. */
 export const QUICK_OPEN_EVENT = "bb-studio:quick-open";
 
+/** Reference to a Studio item owned by a plugin. */
+export interface ItemRef {
+  pluginId: string;
+  id: string;
+}
+
+

@@ -1,5 +1,5 @@
+import Combine
 import Foundation
-import SwiftUI
 
 public struct StudioProjectThreadView: Codable, Hashable, Sendable, Identifiable {
     public let threadId: String
@@ -38,16 +38,6 @@ public struct StudioProjectRepoView: Codable, Hashable, Sendable, Identifiable {
     public var id: String { bbProjectId }
 }
 
-public struct StudioProjectWorklogView: Codable, Hashable, Sendable, Identifiable {
-    public let id: String
-    public let projectId: String
-    public let threadId: String?
-    public let botId: String?
-    public let botName: String?
-    public let summary: String
-    public let createdAt: Double
-}
-
 public struct StudioProjectNoteView: Codable, Hashable, Sendable, Identifiable {
     public let id: String
     public let projectId: String
@@ -59,33 +49,6 @@ public struct StudioProjectNoteView: Codable, Hashable, Sendable, Identifiable {
     public let linkedThreadId: String?
     public let createdAt: Double
     public let updatedAt: Double
-}
-
-public struct StudioProjectDigestEntry: Codable, Hashable, Sendable, Identifiable {
-    public let time: Double
-    public let summary: String
-    public let kind: String
-
-    public var id: String { "\(time)-\(summary.prefix(24))" }
-}
-
-public struct StudioProjectTranscriptMessage: Codable, Hashable, Sendable, Identifiable {
-    public let id: String
-    public let role: String
-    public let author: String
-    public let text: String
-    public let tools: [String]
-    public let createdAt: Double
-}
-
-public struct StudioProjectThreadPreview: Codable, Hashable, Sendable {
-    public let threadId: String
-    public let status: String
-    public let archived: Bool
-    public let currentActivity: String?
-    public let pendingPrompt: String?
-    public let digest: [StudioProjectDigestEntry]
-    public let messages: [StudioProjectTranscriptMessage]
 }
 
 public struct StudioProjectAutomationRow: Codable, Hashable, Sendable, Identifiable {
@@ -130,7 +93,7 @@ public struct StudioProjectDetail: Codable, Hashable, Sendable, Identifiable {
     public let icon: String?
     public let color: String?
     public let statusSummary: String
-    public let brief: String
+    public let brief: String?
     public let briefPageId: String?
     public let defaultBotId: String?
     public let archivedAt: Double?
@@ -147,16 +110,23 @@ public struct StudioProjectDetail: Codable, Hashable, Sendable, Identifiable {
     public let groupIds: [String]
     public let items: [StudioProjectItemView]
     public let repos: [StudioProjectRepoView]
-    public let worklog: [StudioProjectWorklogView]
     public let notes: [StudioProjectNoteView]?
 }
 
-public struct StudioProjectRef: Codable, Hashable, Sendable, Identifiable {
-    public let id: String
-    public let slug: String
-    public let name: String
-    public let icon: String?
-    public let color: String?
+private enum StudioProjectMethod {
+    static let list = "studio_projects_list"
+    static let get = "studio_projects_get"
+    static let update = "studio_projects_update"
+    static let attachThread = "studio_projects_attach_thread"
+    static let detachThread = "studio_projects_detach_thread"
+    static let refreshStatus = "studio_projects_refresh_status"
+    static let replyThread = "studio_projects_reply_thread"
+    static let threadArchive = "studio_projects_thread_archive"
+    static let threadStop = "studio_projects_thread_stop"
+    static let noteCreate = "studio_projects_note_create"
+    static let noteUpdate = "studio_projects_note_update"
+    static let noteDelete = "studio_projects_note_delete"
+    static let automationTable = "bot_automation_table"
 }
 
 private struct StudioProjectsListEnvelope: Codable {
@@ -167,12 +137,8 @@ private struct StudioProjectDetailEnvelope: Codable {
     let project: StudioProjectDetail?
 }
 
-private struct StudioProjectCreatedEnvelope: Codable {
+private struct StudioProjectUpdatedEnvelope: Codable {
     let project: StudioProjectDetail
-}
-
-private struct StudioProjectsForThreadEnvelope: Codable {
-    let projects: [StudioProjectRef]
 }
 
 private struct StudioProjectOkEnvelope: Codable {
@@ -183,16 +149,8 @@ private struct StudioProjectRefreshStatusEnvelope: Codable {
     let statusSummary: String
 }
 
-private struct StudioProjectLogWorkEnvelope: Codable {
-    let entry: StudioProjectWorklogView
-}
-
 private struct StudioProjectNoteEnvelope: Codable {
     let note: StudioProjectNoteView
-}
-
-private struct StudioProjectThreadPreviewEnvelope: Codable {
-    let preview: StudioProjectThreadPreview
 }
 
 private struct StudioProjectAutomationTableEnvelope: Codable {
@@ -201,23 +159,15 @@ private struct StudioProjectAutomationTableEnvelope: Codable {
 
 public extension BBClient {
     func studioProjectsList(includeArchived: Bool = false) async throws -> [StudioProjectSummary] {
-        let env: StudioProjectsListEnvelope = try await rpc("studio", "studio_projects_list", .object([
+        let env: StudioProjectsListEnvelope = try await rpc("studio", StudioProjectMethod.list, .object([
             "includeArchived": .bool(includeArchived),
         ]))
         return env.projects
     }
 
     func studioProjectGet(_ projectId: String) async throws -> StudioProjectDetail? {
-        let env: StudioProjectDetailEnvelope = try await rpc("studio", "studio_projects_get", .object([
+        let env: StudioProjectDetailEnvelope = try await rpc("studio", StudioProjectMethod.get, .object([
             "projectId": .string(projectId),
-        ]))
-        return env.project
-    }
-
-    func studioProjectCreate(name: String, brief: String = "") async throws -> StudioProjectDetail {
-        let env: StudioProjectCreatedEnvelope = try await rpc("studio", "studio_projects_create", .object([
-            "name": .string(name),
-            "brief": .string(brief),
         ]))
         return env.project
     }
@@ -230,71 +180,47 @@ public extension BBClient {
         if let defaultBotId {
             payload["defaultBotId"] = defaultBotId.map { .string($0) } ?? .null
         }
-        let env: StudioProjectCreatedEnvelope = try await rpc("studio", "studio_projects_update", .object(payload))
+        let env: StudioProjectUpdatedEnvelope = try await rpc("studio", StudioProjectMethod.update, .object(payload))
         return env.project
     }
 
     func studioProjectAttachThread(projectId: String, threadId: String) async throws {
-        let _: StudioProjectOkEnvelope = try await rpc("studio", "studio_projects_attach_thread", .object([
+        let _: StudioProjectOkEnvelope = try await rpc("studio", StudioProjectMethod.attachThread, .object([
             "projectId": .string(projectId),
             "threadId": .string(threadId),
         ]))
     }
 
     func studioProjectDetachThread(projectId: String, threadId: String) async throws {
-        let _: StudioProjectOkEnvelope = try await rpc("studio", "studio_projects_detach_thread", .object([
+        let _: StudioProjectOkEnvelope = try await rpc("studio", StudioProjectMethod.detachThread, .object([
             "projectId": .string(projectId),
             "threadId": .string(threadId),
         ]))
-    }
-
-    func studioProjectsForThread(_ threadId: String) async throws -> [StudioProjectRef] {
-        let env: StudioProjectsForThreadEnvelope = try await rpc("studio", "studio_projects_for_thread", .object([
-            "threadId": .string(threadId),
-        ]))
-        return env.projects
-    }
-
-    func studioProjectLogWork(projectId: String, summary: String) async throws -> StudioProjectWorklogView {
-        let env: StudioProjectLogWorkEnvelope = try await rpc("studio", "studio_projects_log_work", .object([
-            "projectId": .string(projectId),
-            "summary": .string(summary),
-        ]))
-        return env.entry
     }
 
     func studioProjectRefreshStatus(_ projectId: String) async throws -> String {
-        let env: StudioProjectRefreshStatusEnvelope = try await rpc("studio", "studio_projects_refresh_status", .object([
+        let env: StudioProjectRefreshStatusEnvelope = try await rpc("studio", StudioProjectMethod.refreshStatus, .object([
             "projectId": .string(projectId),
         ]))
         return env.statusSummary
     }
 
-    func studioProjectThreadPreview(projectId: String, threadId: String, limit: Int = 14) async throws -> StudioProjectThreadPreview {
-        let env: StudioProjectThreadPreviewEnvelope = try await rpc("studio", "studio_projects_thread_preview", .object([
-            "projectId": .string(projectId),
-            "threadId": .string(threadId),
-            "limit": .number(Double(limit)),
-        ]))
-        return env.preview
-    }
-
     func studioProjectReplyThread(threadId: String, text: String) async throws {
-        let _: StudioProjectOkEnvelope = try await rpc("studio", "studio_projects_reply_thread", .object([
+        let _: StudioProjectOkEnvelope = try await rpc("studio", StudioProjectMethod.replyThread, .object([
             "threadId": .string(threadId),
             "text": .string(text),
         ]))
     }
 
     func studioProjectThreadArchive(threadId: String, archived: Bool) async throws {
-        let _: StudioProjectOkEnvelope = try await rpc("studio", "studio_projects_thread_archive", .object([
+        let _: StudioProjectOkEnvelope = try await rpc("studio", StudioProjectMethod.threadArchive, .object([
             "threadId": .string(threadId),
             "archived": .bool(archived),
         ]))
     }
 
     func studioProjectThreadStop(threadId: String) async throws {
-        let _: StudioProjectOkEnvelope = try await rpc("studio", "studio_projects_thread_stop", .object([
+        let _: StudioProjectOkEnvelope = try await rpc("studio", StudioProjectMethod.threadStop, .object([
             "threadId": .string(threadId),
         ]))
     }
@@ -315,7 +241,7 @@ public extension BBClient {
             "pinned": .bool(pinned),
         ]
         if let linkedThreadId { payload["linkedThreadId"] = .string(linkedThreadId) }
-        let env: StudioProjectNoteEnvelope = try await rpc("studio", "studio_projects_note_create", .object(payload))
+        let env: StudioProjectNoteEnvelope = try await rpc("studio", StudioProjectMethod.noteCreate, .object(payload))
         return env.note
     }
 
@@ -337,12 +263,12 @@ public extension BBClient {
         if let linkedThreadId {
             payload["linkedThreadId"] = linkedThreadId.map { .string($0) } ?? .null
         }
-        let env: StudioProjectNoteEnvelope = try await rpc("studio", "studio_projects_note_update", .object(payload))
+        let env: StudioProjectNoteEnvelope = try await rpc("studio", StudioProjectMethod.noteUpdate, .object(payload))
         return env.note
     }
 
     func studioProjectNoteDelete(noteId: String) async throws {
-        let _: StudioProjectOkEnvelope = try await rpc("studio", "studio_projects_note_delete", .object([
+        let _: StudioProjectOkEnvelope = try await rpc("studio", StudioProjectMethod.noteDelete, .object([
             "noteId": .string(noteId),
         ]))
     }
@@ -350,7 +276,7 @@ public extension BBClient {
     func studioProjectAutomations(botId: String? = nil) async throws -> [StudioProjectAutomationRow] {
         var payload: [String: JSONValue] = [:]
         if let botId { payload["botId"] = .string(botId) }
-        let env: StudioProjectAutomationTableEnvelope = try await rpc("studio", "bot_automation_table", .object(payload))
+        let env: StudioProjectAutomationTableEnvelope = try await rpc("studio", StudioProjectMethod.automationTable, .object(payload))
         return env.rows
     }
 }
@@ -363,6 +289,14 @@ public final class StudioProjectsStore: ObservableObject {
 
     public init() {}
 
+    public var attachedThreadIds: Set<String> {
+        Set(projects.flatMap { $0.threads.map(\.threadId) })
+    }
+
+    public var attachedGroupIds: Set<String> {
+        Set(projects.flatMap(\.groupIds))
+    }
+
     public func load(client: BBClient) async {
         do {
             projects = try await client.studioProjectsList(includeArchived: false)
@@ -371,17 +305,6 @@ public final class StudioProjectsStore: ObservableObject {
         } catch {
             self.error = error.localizedDescription
             loaded = true
-        }
-    }
-
-    public func create(name: String, brief: String = "", client: BBClient) async -> StudioProjectDetail? {
-        do {
-            let created = try await client.studioProjectCreate(name: name, brief: brief)
-            await load(client: client)
-            return created
-        } catch {
-            self.error = error.localizedDescription
-            return nil
         }
     }
 }

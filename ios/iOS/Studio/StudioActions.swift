@@ -5,10 +5,8 @@ extension StudioView {
 
     @ViewBuilder
     func row(_ item: StudioItem) -> some View {
-        let itemTags = store.orderedTags(for: item.tags)
         let content = StudioRow(
             item: item, project: project.isEmpty ? projectName(item) : nil,
-            tags: itemTags,
             snippet: query.isEmpty ? nil : contentMatches[item.id].flatMap { $0.isEmpty ? nil : $0 },
             highlight: query.trimmingCharacters(in: .whitespaces))
         opener(item, id: "studioItem") { content }
@@ -102,16 +100,6 @@ extension StudioView {
         if store.viaStudio {
             Section {
                 if store.supportsStars { starButton(item) }
-                if store.supportsTags {
-                    Menu {
-                        ForEach(store.tags) { tag in
-                            Button { Task { await toggle(tag, on: item) } } label: {
-                                if item.tags?.contains(tag.id) == true { Label(tag.name, systemImage: "checkmark") } else { Text(tag.name) }
-                            }
-                        }
-                        Button { tagging = item } label: { Label("New Tag…", systemImage: "plus") }
-                    } label: { Label("Tags", systemImage: "tag") }
-                }
                 Menu {
                     ForEach(moveChoices, id: \.id) { choice in
                         Button { Task { await move(item, to: choice.id) } } label: {
@@ -157,7 +145,6 @@ extension StudioView {
             if item.archived != showArchived { return false }
             if let kind, StudioKind.family(item.kind) != kind { return false }
             if kind == nil, query.isEmpty, store.info(item)?.background == true { return false }
-            if let tagFilter, item.tags?.contains(tagFilter) != true { return false }
             switch project {
             case "": break
             case "none": if item.projectId != nil { return false }
@@ -257,23 +244,6 @@ extension StudioView {
 
     private func setStarred(_ item: StudioItem, _ on: Bool) async {
         await attempt { try await store.setStarred(item, on, client: client) }
-    }
-
-    private func toggle(_ tag: StudioTag, on item: StudioItem) async {
-        do {
-            try await store.toggle(tag, on: item, client: client)
-        } catch {
-            flash(BBClient.describe(error, server: client.baseURL))
-        }
-    }
-
-    func addTag(_ name: String, to item: StudioItem) async {
-        do {
-            try await store.addTag(named: name, to: item, client: client)
-            flash("Tagged \(name)")
-        } catch {
-            flash(BBClient.describe(error, server: client.baseURL))
-        }
     }
 
     func delete(_ item: StudioItem) async {

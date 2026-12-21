@@ -4,7 +4,7 @@
 // a star has no name, colour or rename, and must stay out of tag lists,
 // tag: filters and the tag tool.
 import type Database from "better-sqlite3";
-import type { ItemRef } from "./tags";
+import type { ItemRef } from "./ids";
 
 export interface Star extends ItemRef {
   starredAt: number;

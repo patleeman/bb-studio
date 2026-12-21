@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type DragEvent as Re
 import type { BotSpace, UnassignedThreadRow } from "../../bot/threads-contract";
 import { isSingleThreadBot } from "../../bot/single-thread";
 import { Icon, openAppPath, Tooltip } from "../../kit/app/index";
+import { usePathname } from "../../kit/app/route";
 import { threadDragItem, writeDragItem } from "../../kit/app/item-drag";
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuSeparator, ContextMenuSub, ContextMenuSubContent, ContextMenuSubTrigger, ContextMenuTrigger } from "../../kit/ui/context-menu";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from "../../kit/ui/dropdown-menu";
@@ -10,6 +11,8 @@ import { errorMessage } from "../../kit/format";
 import { toast } from "sonner";
 import { useCall, useLive } from "../live";
 import type { CouncilSummary } from "../../councils/contract";
+import type { StudioProjectSummary } from "../../projects/contract";
+import { IDLE_FADE_MS } from "../projects/helpers";
 import { shortAge, shortMachineName, type LiveThread } from "./model";
 
 export const THREAD_MOVE_DRAG_TYPE = "application/x-bb-studio-thread-id";
@@ -69,6 +72,10 @@ export interface BotThreadListItem {
 
 export interface UnassignedThreadsSectionProps {
   bots: readonly BotSpace[];
+  projects?: readonly StudioProjectSummary[];
+  councils?: readonly CouncilSummary[];
+  onRefreshProjects?: () => void;
+  onRefreshCouncils?: () => void;
   botThreads?: readonly BotThreadListItem[];
   activeThreadId: string | null;
   live?: ReadonlyMap<string, LiveThread>;
@@ -85,6 +92,10 @@ export interface UnassignedThreadsSectionProps {
 
 export function UnassignedThreadsSection({
   bots,
+  projects = [],
+  councils: allCouncils = [],
+  onRefreshProjects,
+  onRefreshCouncils,
   botThreads = [],
   activeThreadId,
   live: liveThreads,
@@ -100,29 +111,22 @@ export function UnassignedThreadsSection({
 }: UnassignedThreadsSectionProps) {
   const sdk = useSdk();
   const call = useCall();
-  const [pathname, setPathname] = useState(() => (typeof window !== "undefined" ? window.location.pathname : ""));
-  useEffect(() => {
-    const sync = () => setPathname(window.location.pathname);
-    window.addEventListener("popstate", sync);
-    return () => window.removeEventListener("popstate", sync);
-  }, []);
+  const pathname = usePathname();
   const live = useLive("threads_unassigned", {}, { pollMs: 30_000 });
-  const councilsLive = useLive("councils.list", {}, { pollMs: 15_000 });
-  const projectsLive = useLive("studio_projects_list", { includeArchived: false }, { pollMs: 15_000 });
   const attachedGroupIds = useMemo(() => {
     const ids = new Set<string>();
-    for (const project of projectsLive.data?.projects ?? []) {
+    for (const project of projects) {
       for (const gid of project.groupIds ?? []) ids.add(gid);
     }
     return ids;
-  }, [projectsLive.data?.projects]);
+  }, [projects]);
   const attachedThreadIds = useMemo(() => {
     const ids = new Set<string>();
-    for (const project of projectsLive.data?.projects ?? []) {
+    for (const project of projects) {
       for (const t of project.threads ?? []) ids.add(t.threadId);
     }
     return ids;
-  }, [projectsLive.data?.projects]);
+  }, [projects]);
   const rows = useMemo(
     () => (live.data?.threads ?? []).filter((t) => !attachedThreadIds.has(t.threadId)),
     [live.data?.threads, attachedThreadIds],
@@ -134,8 +138,8 @@ export function UnassignedThreadsSection({
       .sort((a, b) => b.updatedAt - a.updatedAt);
   }, [botThreads, attachedThreadIds, rows]);
   const councils = useMemo(
-    () => (councilsLive.data?.councils ?? []).filter((c) => !attachedGroupIds.has(c.id)),
-    [councilsLive.data?.councils, attachedGroupIds],
+    () => allCouncils.filter((c) => !attachedGroupIds.has(c.id)),
+    [allCouncils, attachedGroupIds],
   );
   const multiHost = !!live.data?.multiHost;
   const tree = useMemo(() => buildUnassignedTree(rows), [rows]);
@@ -171,15 +175,15 @@ export function UnassignedThreadsSection({
 
   const archiveCouncil = (councilId: string) => {
     void call("councils.archive", { councilId, archived: true }).then(
-      () => councilsLive.refresh(),
-      (cause: unknown) => toast.error(errorMessage(cause) || "Couldn't archive council."),
+      () => onRefreshCouncils?.(),
+      (cause: unknown) => toast.error(errorMessage(cause) || "Couldn't archive group."),
     );
   };
 
   const deleteCouncil = (councilId: string) => {
     void call("councils.delete", { councilId }).then(
-      () => councilsLive.refresh(),
-      (cause: unknown) => toast.error(errorMessage(cause) || "Couldn't delete council."),
+      () => onRefreshCouncils?.(),
+      (cause: unknown) => toast.error(errorMessage(cause) || "Couldn't delete group."),
     );
   };
 
@@ -221,10 +225,11 @@ export function UnassignedThreadsSection({
     const { row } = node;
     const selected = row.threadId === activeThreadId;
     const liveThread = liveThreads?.get(row.threadId);
+    const needsYou = !!liveThread?.hasPendingInteraction;
     const unread = !selected && !row.running && !!(liveThread?.indicator === "unread-success" || liveThread?.isUnread);
     const dropHere = rowDropTarget === row.threadId;
     const menuOpen = openMenuId === row.threadId;
-    const isIdle = !row.running && !selected && !unread && !menuOpen && row.updatedAt > 0 && now - row.updatedAt > 12 * 3_600_000;
+    const isIdle = !row.running && !needsYou && !selected && !unread && !menuOpen && row.updatedAt > 0 && now - row.updatedAt > IDLE_FADE_MS;
     return (
       <div key={row.threadId} className={depth > 0 ? "pl-3" : undefined}>
         <ContextMenu>
@@ -235,6 +240,7 @@ export function UnassignedThreadsSection({
                 data-testid="unassigned-thread-row"
                 data-thread-id={row.threadId}
                 data-sidebar-nav-item=""
+                data-needs-you={needsYou ? "" : undefined}
                 data-unread={unread ? "" : undefined}
                 aria-current={selected ? "page" : undefined}
                 onClick={(event) => onOpenThread(row.threadId, row.projectId, event)}
@@ -377,7 +383,7 @@ export function UnassignedThreadsSection({
     const selected = council.id === activeCouncilId;
     const menuKey = `council:${council.id}`;
     const menuOpen = openMenuId === menuKey;
-    const isIdle = council.runningCount === 0 && council.needsInputCount === 0 && !selected && !menuOpen && council.updatedAt > 0 && now - council.updatedAt > 12 * 3_600_000;
+    const isIdle = council.runningCount === 0 && council.needsInputCount === 0 && !selected && !menuOpen && council.updatedAt > 0 && now - council.updatedAt > IDLE_FADE_MS;
     return (
       <div key={council.id} className="group/thread relative flex items-center">
         <button
@@ -474,7 +480,12 @@ export function UnassignedThreadsSection({
           {councils.map((council) => renderCouncilRow(council))}
           {unattachedBotThreads.map((item) => {
             const selected = item.threadId === activeThreadId;
-            const activeProjects = projectsLive.data?.projects ?? [];
+            const liveThread = liveThreads?.get(item.threadId);
+            const unread = !selected && !item.running && !item.needsYou && !!(liveThread?.indicator === "unread-success" || liveThread?.isUnread);
+            const menuKey = `bot-thread:${item.threadId}`;
+            const menuOpen = openMenuId === menuKey;
+            const isIdle = !item.running && !item.needsYou && !item.failed && !selected && !unread && !menuOpen && item.updatedAt > 0 && now - item.updatedAt > IDLE_FADE_MS;
+            const activeProjects = projects;
             return (
               <ContextMenu key={item.threadId}>
                 <ContextMenuTrigger asChild>
@@ -483,11 +494,13 @@ export function UnassignedThreadsSection({
                       type="button"
                       data-sidebar-nav-item=""
                       data-thread-id={item.threadId}
+                      data-needs-you={item.needsYou ? "" : undefined}
+                      data-unread={unread ? "" : undefined}
                       aria-current={selected ? "page" : undefined}
                       onMouseEnter={() => scheduleHoverPrefetch(item.threadId)}
                       onMouseLeave={cancelHoverPrefetch}
                       onClick={(event) => onOpenThread(item.threadId, item.projectId, event)}
-                      className="flex h-7 w-full min-w-0 items-center gap-1.5 rounded-md px-2 text-left text-[13px] text-foreground outline-none hover:bg-state-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-[current=page]:bg-state-active"
+                      className={`flex h-7 w-full min-w-0 items-center gap-1.5 rounded-md px-2 text-left text-[13px] text-foreground outline-none transition-opacity hover:bg-state-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-[current=page]:bg-state-active ${menuOpen ? "bg-state-hover pr-12" : "group-hover/thread:pr-12 group-focus-within/thread:pr-12"} ${isIdle ? "opacity-45 hover:opacity-100 focus-visible:opacity-100" : ""}`}
                     >
                       {item.needsYou ? (
                         <span role="img" aria-label="Needs you" className="size-1.5 shrink-0 rounded-full bg-warning" />
@@ -495,6 +508,11 @@ export function UnassignedThreadsSection({
                         <span role="img" aria-label="Running" className="size-2.5 shrink-0 animate-spin rounded-full border-[1.5px] border-success border-r-transparent" />
                       ) : item.failed ? (
                         <span role="img" aria-label="Failed" className="size-1.5 shrink-0 rounded-full bg-destructive" />
+                      ) : unread ? (
+                        <span
+                          aria-label="Unread"
+                          className="size-2 shrink-0 rounded-full bg-primary shadow-[0_0_6px_color-mix(in_oklab,var(--primary)_60%,transparent)]"
+                        />
                       ) : (
                         <span className="size-1.5 shrink-0 rounded-full bg-muted-foreground/35" />
                       )}
@@ -502,7 +520,63 @@ export function UnassignedThreadsSection({
                       <span className="shrink-0 rounded bg-foreground/8 px-1.5 py-0.5 text-[10px] text-muted-foreground">
                         {item.botName.split(/\s+/u)[0]}
                       </span>
+                      <span className={`shrink-0 text-[11px] tabular-nums ${INK_55} ${menuOpen ? "opacity-100" : "opacity-0 group-hover/thread:opacity-100 group-focus-within/thread:opacity-100"}`}>
+                        {shortAge(item.updatedAt, now)}
+                      </span>
                     </button>
+                    <span className={`absolute right-1 flex items-center gap-0.5 ${menuOpen ? "opacity-100" : "opacity-0 group-hover/thread:opacity-100 group-focus-within/thread:opacity-100"}`} data-studio-no-drag="all">
+                      <Tooltip label="Archive" side="top">
+                        <button
+                          type="button"
+                          aria-label={`Archive ${item.title}`}
+                          onClick={(event) => { event.stopPropagation(); archiveThread(item.threadId); }}
+                          className="flex size-5 items-center justify-center rounded text-muted-foreground outline-none hover:bg-state-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                        >
+                          <Icon name="Archive" className="size-3.5" />
+                        </button>
+                      </Tooltip>
+                      <DropdownMenu open={menuOpen} onOpenChange={(open) => setOpenMenuId(open ? menuKey : null)}>
+                        <Tooltip label="More actions" side="top">
+                          <DropdownMenuTrigger asChild>
+                            <button
+                              type="button"
+                              aria-label={`More actions for ${item.title}`}
+                              onClick={(event) => event.stopPropagation()}
+                              className="flex size-5 items-center justify-center rounded text-muted-foreground outline-none hover:bg-state-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                            >
+                              <Icon name="MoreHorizontal" className="size-3.5" />
+                            </button>
+                          </DropdownMenuTrigger>
+                        </Tooltip>
+                        <DropdownMenuContent align="end">
+                          {activeProjects.length > 0 ? (
+                            <DropdownMenuSub>
+                              <DropdownMenuSubTrigger>Attach to Project</DropdownMenuSubTrigger>
+                              <DropdownMenuSubContent>
+                                {activeProjects.map((project) => (
+                                  <DropdownMenuItem
+                                    key={project.id}
+                                    onSelect={() => {
+                                      void call("studio_projects_attach_thread", { projectId: project.id, threadId: item.threadId })
+                                        .then(() => {
+                                          onRefreshProjects?.();
+                                          toast.success(`Attached to "${project.name}".`);
+                                        })
+                                        .catch((err) => toast.error(errorMessage(err)));
+                                    }}
+                                  >
+                                    {project.name}
+                                  </DropdownMenuItem>
+                                ))}
+                              </DropdownMenuSubContent>
+                            </DropdownMenuSub>
+                          ) : null}
+                          {activeProjects.length > 0 ? <DropdownMenuSeparator /> : null}
+                          <DropdownMenuItem onSelect={() => archiveThread(item.threadId)}>Archive</DropdownMenuItem>
+                          <DropdownMenuItem variant="destructive" onSelect={() => deleteThread(item.threadId)}>Delete</DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    </span>
                   </div>
                 </ContextMenuTrigger>
                 <ContextMenuContent>
@@ -519,19 +593,19 @@ export function UnassignedThreadsSection({
                             onSelect={() => {
                               void call("studio_projects_attach_thread", { projectId: project.id, threadId: item.threadId })
                                 .then(() => {
-                                  projectsLive.refresh();
+                                  onRefreshProjects?.();
                                   toast.success(`Attached to "${project.name}".`);
                                 })
                                 .catch((err) => toast.error(errorMessage(err)));
                             }}
                           >
-                            {project.icon ? `${project.icon} ` : ""}{project.name}
+                            {project.name}
                           </ContextMenuItem>
                         ))}
                       </ContextMenuSubContent>
                     </ContextMenuSub>
                   ) : null}
-                  <ContextMenuSeparator />
+                  {activeProjects.length > 0 ? <ContextMenuSeparator /> : null}
                   <ContextMenuItem onSelect={() => archiveThread(item.threadId)}>Archive</ContextMenuItem>
                   <ContextMenuItem
                     onSelect={() => deleteThread(item.threadId)}

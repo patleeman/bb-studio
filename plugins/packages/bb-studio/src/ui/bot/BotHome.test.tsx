@@ -391,7 +391,7 @@ test("quiet: one line instead of Working now and Needs you, and the last run", a
 test("Needs you: a failed run with Open and Dismiss, a pending question, and maintenance's call; a later success clears the failure", async () => {
   const { maintenanceDefaults } = await import("../../bot/maintenance");
   const now = Date.now();
-  const security = { id: "security", kind: "runner", name: "Security", original: false, instruction: "", schedule: { type: "times", days: [0, 1, 2, 3, 4, 5, 6], times: ["13:00"] }, scheduleText: "Every day at 1:00 PM", state: "active", nextRunAt: null, lastRunAt: null, lastOutcome: null, model: null, script: null, target: "own", targetName: "Security", threadId: "thr_sec" };
+  const security = { id: "security", kind: "checkin", name: "Security", original: false, instruction: "", schedule: { type: "times", days: [0, 1, 2, 3, 4, 5, 6], times: ["13:00"] }, scheduleText: "Every day at 1:00 PM", state: "active", nextRunAt: null, lastRunAt: null, lastOutcome: null, model: null, script: null, target: "main", targetName: "Security", threadId: "thr_sec" };
   const failed = { runs: [{ id: "run_9", at: now - 3_600_000, status: "failed", manual: false, outcome: "Failed: couldn't sign in to Wyze", threadId: "thr_sec_run" }] };
   sdk.threads.interactions.list = (async () => [{ id: "q1", status: "pending", createdAt: now - 12 * 60_000, payload: { kind: "user_question", questions: [{ prompt: "Which vault holds the deploy key?" }] } }]) as never;
   state.data = {
@@ -405,7 +405,7 @@ test("Needs you: a failed run with Open and Dismiss, a pending question, and mai
     await show(<BotPanel />);
     const needs = container.querySelector('section[aria-label="Needs you"]')!;
     const row = needs.querySelector('[data-need="failed:security:run_9"]')!;
-    expect(row.textContent).toContain("Security check failed");
+    expect(row.textContent).toContain("Security failed");
     expect(row.textContent).toContain("Couldn't sign in to Wyze.");
     expect(row.textContent).not.toContain("It couldn't");
     // Open: the run itself, its thread at the message it sent.
@@ -450,9 +450,8 @@ test("Automations as a week: today first, dense jobs as a band, a failed past ru
   };
   state.data = {
     bot_get: { bot: dot, run: null }, bot_activity: empty,
-    bot_runners: { runners: [{ id: "triage", name: "Inbox triage", threadId: "thr_triage", state: "active", running: true, runningSince: at(11, 50), lastRunAt: at(10, 0), lastRunStatus: "succeeded", schedule: { cadence: "every2hours", time: "00:00" }, nextRunAt: at(14) }], adoptable: [] },
     bot_automations: { automations: [
-      job("triage", "runner", "Inbox triage", { type: "interval", every: 2, unit: "hours", days: all, from: "00:00", to: "23:59" }, { threadId: "thr_triage" }),
+      job("triage", "checkin", "Inbox triage", { type: "interval", every: 2, unit: "hours", days: all, from: "00:00", to: "23:59" }, { threadId: "thr_triage" }),
       job("lunch", "checkin", "Lunch check", { type: "times", days: all, times: ["13:00"] }, { threadId: "thr_bot" }),
       job("probe", "watcher", "Status probe", { type: "times", days: all, times: ["10:00"] }, { threadId: "thr_bot" }),
       job("remind", "reminder", "Call Dana", { type: "once", at: at(15, 30) }),
@@ -480,7 +479,6 @@ test("Automations as a week: today first, dense jobs as a band, a failed past ru
     expect(localStorage.getItem("studio.bot.showFrequent")).toBe("1");
     const band = calendar.querySelector('[data-band="triage"]')!;
     expect(band.querySelectorAll("[data-tick]").length).toBeGreaterThan(8);
-    expect(band.querySelector('[data-tick="running"]')).not.toBeNull();
     expect(calendar.querySelector("[data-testid=calendar-frequent]")?.textContent).toContain("Frequent:");
     // Status probe (10:00) and Backup check (10:05) start within 15 minutes: one group, red with the failure,
     // listing each run's result and the failure with Open thread and Run again.
@@ -797,7 +795,6 @@ test("several Bots: the selected one (from the route) is expanded and scoped; a 
   expect(dotRow.getAttribute("title")).toBe("Dot: 2");
   expect(state.inputs).toContainEqual(["bot_get", { botId: "bot_scout" }]);
   expect(state.inputs).toContainEqual(["bot_activity", { botId: "bot_scout" }]);
-  expect(state.inputs).toContainEqual(["bot_runners", { botId: "bot_scout" }]);
   const other = nav.querySelector('[data-testid=bot-row][data-bot="bot_main"]')!;
   expect(other.textContent).toContain("Dot");
   act(() => click(other));
@@ -1053,16 +1050,6 @@ test("a thread dragged from a bot's list onto Threads comes back; a Threads row 
 });
 
 
-test("adopts a suggested runner from maintenance without a confirmation dialog", async () => {
-  const { BotMaintenance } = await import("./BotMaintenance");
-  const { maintenanceDefaults } = await import("../../bot/maintenance");
-  state.data = { bot_maintenance_get: { settings: maintenanceDefaults(), liveAt: null, runs: [{ at: Date.now(), dryRun: true, summary: "Dry run", actions: [], needsCall: [], suggestions: [{ text: "Consider Report as a runner", threadId: "thr_adopt", automationId: "auto1" }] }] } };
-  await show(<BotMaintenance botId="bot_main" />);
-  await act(async () => button("Adopt").click());
-  expect(state.call).toHaveBeenCalledWith("bot_runner_adopt", { botId: "bot_main", threadId: "thr_adopt", automationId: "auto1" });
-  expect(container.querySelector('[role="dialog"]')).toBeNull();
-});
-
 test("Recent hides old idle threads and Show archived reveals them in one click", async () => {
   const old = { ...thread("old", "Earlier job"), updatedAt: Date.now() - 8 * 86_400_000 };
   state.data = {
@@ -1079,35 +1066,22 @@ test("Recent hides old idle threads and Show archived reveals them in one click"
 });
 
 
-test("the sidebar has Runners but no Schedule: jobs, BB schedules and done reminders stay in the Automations calendar; a runner row opens its thread", async () => {
+test("the sidebar has no Schedule or Runners section: jobs, BB schedules and done reminders stay in the Automations calendar", async () => {
   const now = Date.now();
-  const runner = { id: "security", name: "Dot · Security", threadId: "thr_security", providerId: "codex", state: "active", machineName: "homelab", machineOffline: true,
-    schedule: { cadence: "hourly", time: "09:00" }, nextRunAt: now + 120_000, lastRunAt: now - 60_000, lastReportAt: now - 60_000, lastLevel: "tell" };
   const automation = (id: string, kind: string, name: string, nextRunAt: number | null, status = "active") => ({ id, kind, name, nextRunAt, state: status, schedule: { type: "once" }, scheduleText: "Once" });
   state.data = {
-    bot_get: { bot: dot, run: null }, bot_runners: { runners: [runner], adoptable: [] },
-    bot_automations: { automations: [automation("security", "runner", runner.name, runner.nextRunAt), automation("check", "checkin", "Dot · Check-in", now + 60_000),
+    bot_get: { bot: dot, run: null },
+    bot_automations: { automations: [automation("check", "checkin", "Dot · Check-in", now + 60_000),
       automation("remind", "reminder", "Dot · Remind me", now + 90_000), automation("done", "reminder", "Dot · Finished", null, "done"), automation("paused", "watcher", "Dot · Paused watch", null, "paused")] },
     bot_activity: { ...empty, completed: [thread("t4", "Weekly digest")], scheduled: [{ id: "bb-inbox", kind: "automation", name: "Dot · Inbox sweep", cron: "0 * * * *", enabled: true, nextRunAt: now + 150_000 }] },
   };
   await show(<BotThreadList {...listProps} />);
   const nav = container.querySelector('nav[aria-label="Bots"]')!;
-  expect([...nav.querySelectorAll("section")].map((section) => section.getAttribute("aria-label"))).toEqual(["Runners", "Recent"]);
+  expect([...nav.querySelectorAll("section")].map((section) => section.getAttribute("aria-label"))).toEqual(["Recent"]);
+  expect(nav.querySelector('section[aria-label="Runners"]')).toBeNull();
   expect(nav.querySelector('section[aria-label="Schedule"]')).toBeNull();
   expect(nav.querySelector("[data-agenda]")).toBeNull();
   for (const text of ["Schedule", "Check-in", "Remind me", "Inbox sweep", "Paused watch", "done"]) expect(nav.textContent).not.toContain(text);
-  const runners = nav.querySelector('section[aria-label="Runners"]')!;
-  expect(runners.querySelectorAll("[data-runner]")).toHaveLength(1);
-  expect(runners.textContent).toContain("Security · homelab");
-  expect(runners.textContent).toContain("offline");
-  expect(runners.textContent).not.toContain("Dot · ");
-  expect(runners.querySelector('[data-runner] [data-logo="codex"]')).not.toBeNull();
-  await act(async () => click(runners.querySelector('[data-runner]')));
-  expect(state.toThread).toHaveBeenCalledWith("thr_security");
-  Object.assign(runner, { lastRunStatus: "failed", machineOffline: false });
-  await show(<BotThreadList {...listProps} />);
-  expect([...runners.querySelectorAll(".text-destructive")].some((each) => each.textContent?.includes("failed"))).toBe(true);
-  expect(runners.querySelector('[data-runner] [data-tone="failed"]')).not.toBeNull();
 });
 
 const loop = (id: string, title: string, extra: Record<string, unknown> = {}) => ({ id, title, why: "", source: null, kind: "do", options: [], owner: "patrick", trigger: { type: "none" }, priority: "normal", push: false, status: "surfaced", due: null, area: null, createdAt: 1, updatedAt: 1, closedAt: null, closedBy: null, ...extra });

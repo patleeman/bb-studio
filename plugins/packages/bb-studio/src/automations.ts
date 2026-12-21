@@ -60,7 +60,7 @@ import { isScheduleId, scheduleKey, type EngineScheduler } from "./triggers/sche
 import { threadModel } from "./thread-model";
 
 type Sdk = BbPluginApi["sdk"];
-export type AutomationKind = "checkin" | "runner" | "reminder" | "watcher";
+export type AutomationKind = "checkin" | "reminder" | "watcher";
 export type Interpreter = "bash" | "sh" | "node" | "python3";
 const PERSONAL = "proj_personal";
 /** The [PASS] rule every wake-up prompt carries (docs/silent-output.md). */
@@ -89,6 +89,7 @@ type Row = {
   script: string | null; interpreter: string | null; timeout_ms: number | null; env_json: string | null; working_dir: string | null;
   target: string; schedule_json: string; provider_id: string | null; model: string | null; reasoning: string | null; router_role?: string | null;
   state: "active" | "paused" | "done" | "ended"; project_id: string; bb_ids: string; target_thread_id: string | null;
+  studio_project_id?: string | null;
   resources: string | null; provision_pending: number; cleanup_pending: number; seen_ids: string; seen_until: number; last_fired_at: number | null; last_fire: string | null; created_at: number; updated_at: number;
 };
 
@@ -115,13 +116,11 @@ export function reminderPrompt(name: string, instruction: string, setAt: number)
 }
 
 /** What a watcher's run with output posts: a visible line, and a note for the agent. */
-export function watcherMessage(name: string, output: string, instruction: string, toRunner: boolean): { text: string; note: string } {
+export function watcherMessage(name: string, output: string, instruction: string): { text: string; note: string } {
   const trimmed = output.trim();
   const text = markStudioLine(`Watcher ${name}: ${trimmed.length > OUTPUT_LIMIT ? `${trimmed.slice(0, OUTPUT_LIMIT - 1)}…` : trimmed}`);
   const what = instruction.trim() ? ` What to do with it: ${instruction.trim()}` : "";
-  const note = toRunner
-    ? `Your watcher's script found the output above.${what} Handle it as a run of your job and report through runner_report as usual.`
-    : `Your watcher's script found the output above; the user sees it as is.${what} Act on it or tell the user what matters in a line. ${PASS_RULE}`;
+  const note = `Your watcher's script found the output above; the user sees it as is.${what} Act on it or tell the user what matters in a line. ${PASS_RULE}`;
   return { text, note };
 }
 
@@ -145,12 +144,6 @@ export function runOutcome(kind: AutomationKind, run: BbRun): string {
 }
 
 export interface AutomationBot { id: string; name: string; threadId: string | null; state: string; primary: boolean; kind: string }
-export interface AutomationRunner {
-  machineName?: string | null; machineOffline?: boolean;
-  id: string; name: string; job: string; threadId: string | null; state: "active" | "paused";
-  schedule: { cadence: HeartbeatRun["cadence"]; time: string; cron?: string; timezone?: string }; nextRunAt: number | null; lastRunAt: number | null;
-  lastReport: string | null; lastLevel: string | null; lastReportAt: number | null;
-}
 export interface AutomationDeps {
   db: Database.Database;
   sdk: Sdk;
@@ -164,16 +157,6 @@ export interface AutomationDeps {
     get(botId: string): HeartbeatRun | null;
     set(botId: string, run: HeartbeatRun): Promise<void>;
     automation(botId: string): { id: string; projectId: string } | null;
-  };
-  runners: {
-    list(botId: string): Promise<AutomationRunner[]>;
-    get(id: string, botId: string): Promise<AutomationRunner>;
-    create(input: { name: string; job: string; schedule: { cadence: HeartbeatRun["cadence"]; time: string; cron?: string }; machine?: string | null; confirm?: boolean }, botId: string): Promise<AutomationRunner>;
-    update(input: { id: string; name?: string; job?: string; schedule?: { cadence: HeartbeatRun["cadence"]; time: string; cron?: string }; machine?: string | null; confirm?: boolean }, botId: string): Promise<AutomationRunner>;
-    setState(id: string, state: "active" | "paused", botId: string): Promise<AutomationRunner>;
-    runNow(id: string, botId: string): Promise<AutomationRunner>;
-    delete(id: string, botId: string): Promise<unknown>;
-    automation(id: string): { id: string; projectId: string } | null;
   };
   /** Whether bb's automations plugin is confirmed off; asks BB's plugin list when not given. */
   automationsOff?: () => Promise<boolean>;
@@ -201,11 +184,10 @@ export type CreateInput = {
   kind: AutomationKind; name: string; instruction?: string; schedule: Schedule;
   model?: { model?: string | null; reasoning?: string | null } | null;
   script?: ScriptInput | null;
-  /** A watcher's target ("main" or runner id), or a check-in/reminder's target ("main", thread id, or conversation title). */
+  /** Target ("main", thread id, or conversation title). */
   target?: string | null;
-  /** A runner's machine (host id/name, or null for server) and preflight confirm. */
-  machine?: string | null;
-  confirm?: boolean;
+  /** Optional Studio Project id (sproj_…) that owns this automation. */
+  studioProjectId?: string | null;
 };
 export type UpdateInput = Partial<Omit<CreateInput, "kind">> & { id: string };
 
@@ -406,20 +388,15 @@ export class Automations {
     return importedAt !== null && state === "paused" && createdAt <= importedAt;
   }
 
-  /** Whether a Studio automation or runner runs in bb (see inBb). */
+  /** Whether a Studio automation runs in bb (see inBb). */
   private rowInBb(id: string, botId: string): boolean {
-    const row = (this.deps.db.prepare("SELECT created_at, state FROM bot_automations WHERE id = ? AND bot_id = ?").get(id, botId)
-      ?? this.deps.db.prepare("SELECT created_at, state FROM bot_runners WHERE id = ? AND bot_id = ?").get(id, botId)) as { created_at: number; state: string } | undefined;
+    const row = this.deps.db.prepare("SELECT created_at, state FROM bot_automations WHERE id = ? AND bot_id = ?").get(id, botId) as { created_at: number; state: string } | undefined;
     return !!row && this.inBb(row.created_at, row.state);
   }
 
   /** Refuses a change to a row that runs in bb. */
   private guardInBb(id: string, botId: string): void {
     if (this.rowInBb(id, botId)) throw new Error("It runs in bb; this copy shows it read-only.");
-  }
-
-  guardRunner(id: string, botId?: string): void {
-    this.guardInBb(id, this.bot(botId).id);
   }
 
   /** Runs a Studio-run watcher's script and wakes its target with what it finds. Null when the watcher is gone. */
@@ -672,17 +649,6 @@ export class Automations {
     const rows = this.rows(bot.id).filter((row) => !onlyId || row.id === onlyId);
     const heartbeat = bot.kind === "external" && !this.deps.heartbeat.get(bot.id) ? null : this.deps.heartbeat.get(bot.id);
     const hbAutomation = !onlyId || onlyId === HEARTBEAT_ID ? this.deps.heartbeat.automation(bot.id) : null;
-    let runners: AutomationRunner[] = [];
-    if (bot.kind !== "external") {
-      if (!onlyId) runners = await this.deps.runners.list(bot.id);
-      else {
-        const target = rows[0]?.target;
-        const runnerId = rows[0]?.kind === "watcher"
-          ? (target && target !== "main" ? target : null)
-          : rows[0] ? null : ([HEARTBEAT_ID, MAINTENANCE_ID].includes(onlyId) ? null : onlyId);
-        if (runnerId) runners = [await this.deps.runners.get(runnerId, bot.id)];
-      }
-    }
     const bb = await this.bbList([...rows.flatMap((row) => this.resources(row)), ...(hbAutomation ? [hbAutomation] : [])]);
     const views: BotAutomationView[] = [];
     if (heartbeat) {
@@ -692,7 +658,7 @@ export class Automations {
         instruction: "What the Check-in section of your always-on skill says.",
         schedule: fromHeartbeat(heartbeat), scheduleText: describeSchedule(fromHeartbeat(heartbeat)),
         state: heartbeat.enabled ? "active" : "paused", nextRunAt: heartbeat.enabled ? automation?.nextRunAt ?? null : null, lastRunAt: automation?.lastRunAt ?? null,
-        lastOutcome: this.resumedSince(hbAutomation ? [hbAutomation.id] : [], automation?.lastRunAt) ?? automation?.lastRunStatus ?? null, model: null, script: null, target: "main", targetName: bot.name, threadId: bot.threadId,
+        lastOutcome: this.resumedSince(hbAutomation ? [hbAutomation.id] : [], automation?.lastRunAt) ?? automation?.lastRunStatus ?? null, model: null, script: null, target: "main", targetName: bot.name, threadId: bot.threadId, studioProjectId: null,
       });
     }
     const maintenance = bot.kind === "external" ? null : this.deps.maintenance?.get(bot.id) ?? null;
@@ -702,7 +668,7 @@ export class Automations {
         instruction: "Thread, automation, Memory and skill housekeeping.",
         schedule: MAINTENANCE_SCHEDULE, scheduleText: "Daily at 4 AM local", state: maintenance.paused ? "paused" : "active",
         nextRunAt: maintenance.paused ? null : maintenance.nextRunAt, lastRunAt: maintenance.lastRunAt, lastOutcome: maintenance.lastOutcome,
-        model: null, script: null, target: "main", targetName: bot.name, threadId: null,
+        model: null, script: null, target: "main", targetName: bot.name, threadId: null, studioProjectId: null,
       });
     }
     const convTitles = this.conversationTitles(bot.id);
@@ -715,12 +681,11 @@ export class Automations {
       if (!row.provision_pending && !row.cleanup_pending && row.kind === "reminder" && state === "active" && automations.length > 0 && automations.every((each) => isScheduleId(each.id) ? each.done === true : !!last && !each.nextRunAt)) { state = "done"; }
       const schedule = this.parseSchedule(row);
       if (!schedule) continue;
-      const runner = row.kind === "watcher" && row.target !== "main" ? runners.find((each) => each.id === row.target) : null;
       const targetThreadId = row.kind === "watcher"
-        ? (runner ? runner.threadId : bot.threadId)
+        ? bot.threadId
         : (row.target === "main" ? bot.threadId : (row.target_thread_id || row.target));
       const targetName = row.kind === "watcher"
-        ? (runner?.name ?? bot.name)
+        ? bot.name
         : (row.target === "main" ? bot.name : (convTitles.get(targetThreadId ?? row.target) ?? targetThreadId ?? row.target));
       views.push({
         id: row.id, kind: row.kind, name: row.name, original: false, inBb: this.inBb(row.created_at, row.state), bbIds: this.ids(row), instruction: row.instruction,
@@ -729,17 +694,7 @@ export class Automations {
         lastOutcome: this.pendingOutcome(row) ?? this.resumedSince(this.ids(row), Math.max(last, row.last_fired_at ?? 0)) ?? (row.kind === "watcher" && row.last_fire ? `Woke it: ${row.last_fire.split("\n")[0]!.slice(0, 200)}` : automations.find((each) => each.lastRunAt === last)?.lastRunStatus ?? null),
         model: row.kind === "watcher" ? null : { model: row.model, reasoning: row.reasoning },
         script: row.kind === "watcher" ? { body: row.script ?? "", interpreter: (row.interpreter ?? "bash") as Interpreter, timeoutMs: row.timeout_ms ?? 120_000, workingDirectory: row.working_dir ?? null, envKeys: Object.keys(this.parseEnv(row)) } : null,
-        target: row.target, targetName, threadId: targetThreadId,
-      });
-    }
-    for (const runner of runners) {
-      const schedule = fromHeartbeat(runner.schedule, runner.schedule.timezone);
-      views.push({
-        machineName: runner.machineName ?? null, machineOffline: runner.machineOffline ?? false,
-        id: runner.id, kind: "runner", name: runner.name, original: false, inBb: this.rowInBb(runner.id, bot.id), instruction: runner.job, schedule, scheduleText: describeSchedule(schedule),
-        state: runner.state, nextRunAt: runner.nextRunAt, lastRunAt: runner.lastRunAt,
-        lastOutcome: runner.lastReport ? `${runner.lastLevel === "urgent" ? "Urgent" : runner.lastLevel === "tell" ? "Told you" : "Logged"}: ${runner.lastReport}` : null,
-        model: null, script: null, target: "own", targetName: runner.name, threadId: runner.threadId,
+        target: row.target, targetName, threadId: targetThreadId, studioProjectId: row.studio_project_id ?? null,
       });
     }
     return views;
@@ -839,20 +794,12 @@ export class Automations {
     if (bot.state !== "active") throw new Error(`${bot.name} is ${bot.state}. Resume it first.`);
     const name = input.name.trim();
     automationName(this.deps.db, bot.id, name);
-    if (input.kind === "runner") {
-      const runner = await this.deps.runners.create({
-        name, job: (input.instruction ?? "").trim(), schedule: runnerSchedule(input.schedule),
-        ...(input.machine !== undefined ? { machine: input.machine } : {}),
-        ...(input.confirm !== undefined ? { confirm: input.confirm } : {}),
-      }, bot.id);
-      return this.one(runner.id, bot.id);
-    }
     if (input.kind === "reminder" && input.schedule.type !== "once") throw new Error("A reminder is one time (at or in); make a check-in for a repeating one.");
     if (input.kind !== "reminder" && input.schedule.type === "once") throw new Error("Use a reminder for one time.");
     if (input.kind !== "watcher" && !input.instruction?.trim()) throw new Error("Say what it should do.");
     if (input.kind === "watcher" && !input.script?.body.trim()) throw new Error("A watcher needs a script.");
     const target = input.kind === "watcher"
-      ? this.target(input.target, bot.id)
+      ? "main"
       : await this.conversationTarget(input.target, bot, fromThreadId);
     compileSchedule(input.schedule);
     // A new check-in or reminder says now when its target thread can't run it (no thread, no model), not at its first run.
@@ -863,11 +810,11 @@ export class Automations {
     }
     const id = `aut_${Math.random().toString(36).slice(2, 12)}`;
     const now = Date.now();
-    this.deps.db.prepare(`INSERT INTO bot_automations (id, bot_id, kind, name, instruction, script, interpreter, timeout_ms, env_json, working_dir, target, schedule_json, provider_id, model, reasoning, state, project_id, bb_ids, seen_until, created_at, updated_at)
-      VALUES (@id, @bot_id, @kind, @name, @instruction, @script, @interpreter, @timeout_ms, @env_json, @working_dir, @target, @schedule_json, NULL, @model, @reasoning, 'active', @project_id, '[]', @now, @now, @now)`).run({
+    this.deps.db.prepare(`INSERT INTO bot_automations (id, bot_id, kind, name, instruction, script, interpreter, timeout_ms, env_json, working_dir, target, schedule_json, provider_id, model, reasoning, state, project_id, bb_ids, studio_project_id, seen_until, created_at, updated_at)
+      VALUES (@id, @bot_id, @kind, @name, @instruction, @script, @interpreter, @timeout_ms, @env_json, @working_dir, @target, @schedule_json, NULL, @model, @reasoning, 'active', @project_id, '[]', @studio_project_id, @now, @now, @now)`).run({
       id, bot_id: bot.id, kind: input.kind, name, instruction: (input.instruction ?? "").trim(),
       ...this.scriptFields(input.script), target, schedule_json: JSON.stringify(input.schedule),
-      model: input.kind === "watcher" ? null : input.model?.model || null, reasoning: input.kind === "watcher" ? null : input.model?.reasoning || null, project_id: PERSONAL, now,
+      model: input.kind === "watcher" ? null : input.model?.model || null, reasoning: input.kind === "watcher" ? null : input.model?.reasoning || null, project_id: PERSONAL, studio_project_id: input.studioProjectId ?? null, now,
     });
     try {
       await this.provision(this.row(id, bot.id));
@@ -891,23 +838,10 @@ export class Automations {
     };
   }
 
-  private target(target: string | null | undefined, botId: string): string {
-    if (!target || target === "main") return "main";
-    const id = automationId(this.deps.db, botId, target);
-    const runner = this.deps.db.prepare("SELECT id FROM bot_runners WHERE bot_id = ? AND id = ?").get(botId, id) as { id: string } | undefined;
-    if (!runner) throw new Error(`No runner "${target}" to wake.`);
-    return runner.id;
-  }
-
   private async one(id: string, botId: string): Promise<BotAutomationView> {
     const found = (await this.list(botId, id)).find((each) => each.id === id);
     if (!found) throw new Error(`No automation "${id}".`);
     return found;
-  }
-
-  private isRunner(id: string, botId: string): string | null {
-    const row = this.deps.db.prepare("SELECT id FROM bot_runners WHERE bot_id = ? AND id = ?").get(botId, id) as { id: string } | undefined;
-    return row?.id ?? null;
   }
 
   async update(input: UpdateInput, botId?: string): Promise<BotAutomationView> {
@@ -923,20 +857,6 @@ export class Automations {
       if (input.schedule) await this.deps.heartbeat.set(bot.id, { ...run, ...runnerSchedule(input.schedule), enabled: run.enabled });
       return this.one(HEARTBEAT_ID, bot.id);
     }
-    const runnerId = this.isRunner(input.id, bot.id);
-    if (runnerId) {
-      const stored = this.deps.db.prepare("SELECT timezone FROM bot_runners WHERE id = ?").get(runnerId) as { timezone: string | null };
-      const timezone = stored.timezone ?? (await this.deps.runners.get(runnerId, bot.id)).schedule.timezone ?? localZone();
-      await this.deps.runners.update({
-        id: runnerId,
-        ...(input.name ? { name: input.name } : {}),
-        ...(input.instruction ? { job: input.instruction } : {}),
-        ...(input.schedule ? { schedule: runnerSchedule(input.schedule.type === "once" ? input.schedule : { ...input.schedule, timezone: input.schedule.timezone || timezone }, timezone) } : {}),
-        ...(input.machine !== undefined ? { machine: input.machine } : {}),
-        ...(input.confirm !== undefined ? { confirm: input.confirm } : {}),
-      }, bot.id);
-      return this.one(runnerId, bot.id);
-    }
     const row = this.row(input.id, bot.id);
     const name = input.name?.trim();
     if (input.schedule) {
@@ -944,7 +864,7 @@ export class Automations {
       if (row.kind !== "reminder" && input.schedule.type === "once") throw new Error("Use a reminder for one time.");
     }
     const nextTarget = input.target !== undefined
-      ? (row.kind === "watcher" ? this.target(input.target, bot.id) : await this.conversationTarget(input.target, bot))
+      ? (row.kind === "watcher" ? "main" : await this.conversationTarget(input.target, bot))
       : row.target;
     const next: Row = {
       ...row,
@@ -953,6 +873,7 @@ export class Automations {
       ...(input.schedule ? { schedule_json: JSON.stringify(input.schedule) } : {}),
       ...(input.model !== undefined && row.kind !== "watcher" ? { model: input.model?.model || null, reasoning: input.model?.reasoning || null } : {}),
       ...(input.script && row.kind === "watcher" ? this.scriptFields(input.script) : {}),
+      ...(input.studioProjectId !== undefined ? { studio_project_id: input.studioProjectId } : {}),
       target: nextTarget,
       ...(row.kind !== "watcher" ? { target_thread_id: nextTarget === "main" ? bot.threadId : nextTarget } : {}),
       // A new time brings a done reminder or an ended schedule back.
@@ -968,7 +889,7 @@ export class Automations {
       if (!targetThreadId) throw new Error(`${bot.name} has no Main conversation. Pick one in Bot settings (or start a new one), then try again.`);
       await this.requireAgentModel(targetThreadId, next.model, next.target === "main");
     }
-    this.save(row.id, { name: next.name, instruction: next.instruction, schedule_json: next.schedule_json, model: next.model, reasoning: next.reasoning, script: next.script, interpreter: next.interpreter, timeout_ms: next.timeout_ms, env_json: next.env_json, working_dir: next.working_dir, target: next.target, target_thread_id: next.target_thread_id, state: next.state, provision_pending: 1 });
+    this.save(row.id, { name: next.name, instruction: next.instruction, schedule_json: next.schedule_json, model: next.model, reasoning: next.reasoning, script: next.script, interpreter: next.interpreter, timeout_ms: next.timeout_ms, env_json: next.env_json, working_dir: next.working_dir, target: next.target, target_thread_id: next.target_thread_id, studio_project_id: next.studio_project_id ?? null, state: next.state, provision_pending: 1 });
     await this.provision(this.row(row.id, bot.id));
     return this.one(row.id, bot.id);
   }
@@ -985,8 +906,6 @@ export class Automations {
       await this.deps.heartbeat.set(bot.id, { ...run, enabled: state === "active" });
       return this.one(HEARTBEAT_ID, bot.id);
     }
-    const runnerId = this.isRunner(id, bot.id);
-    if (runnerId) { await this.deps.runners.setState(runnerId, state, bot.id); return this.one(runnerId, bot.id); }
     const row = this.row(id, bot.id);
     if (row.state === "done" || row.state === "ended") throw new Error(state === "active" ? "It's over; give it a new time or end date to bring it back." : "It's already over.");
     this.save(row.id, { state, provision_pending: 1 });
@@ -1003,8 +922,6 @@ export class Automations {
     let target: { id: string; projectId: string } | null = null;
     if (id === HEARTBEAT_ID) target = this.deps.heartbeat.automation(bot.id);
     else {
-      const runnerId = this.isRunner(id, bot.id);
-      if (runnerId) { await this.deps.runners.runNow(runnerId, bot.id); return this.one(runnerId, bot.id); }
       const row = this.row(id, bot.id);
       target = this.resources(row)[0] ?? null;
     }
@@ -1015,7 +932,7 @@ export class Automations {
       await this.call("automations_run", { projectId: target.projectId, automationId: target.id, idempotencyKey: `studio-${id}-${Date.now()}` }, z.unknown());
       this.invalidateBbRuns(target.projectId, target.id);
     }
-    return this.one(id === HEARTBEAT_ID ? HEARTBEAT_ID : this.isRunner(id, bot.id) ?? this.row(id, bot.id).id, bot.id);
+    return this.one(id === HEARTBEAT_ID ? HEARTBEAT_ID : this.row(id, bot.id).id, bot.id);
   }
 
   async delete(id: string, botId?: string): Promise<{ deleted: true }> {
@@ -1028,8 +945,6 @@ export class Automations {
       if (run?.enabled) await this.deps.heartbeat.set(bot.id, { ...run, enabled: false });
       return { deleted: true };
     }
-    const runnerId = this.isRunner(id, bot.id);
-    if (runnerId) { await this.deps.runners.delete(runnerId, bot.id); return { deleted: true }; }
     const row = this.row(id, bot.id);
     this.save(row.id, { cleanup_pending: 1, provision_pending: 0 });
     const resources = this.resources(row);
@@ -1074,18 +989,15 @@ export class Automations {
   /** The schedules behind one of a Bot's jobs (Studio's own or BB automations), and its kind. */
   private targets(id: string, botId: string): { kind: AutomationKind; targets: { id: string; projectId: string }[] } {
     if (id === HEARTBEAT_ID) { const one = this.deps.heartbeat.automation(botId); return { kind: "checkin", targets: one ? [one] : [] }; }
-    const runnerId = this.isRunner(id, botId);
-    if (runnerId) { const one = this.deps.runners.automation(runnerId); return { kind: "runner", targets: one ? [one] : [] }; }
     const row = this.row(id, botId);
     return { kind: row.kind, targets: this.resources(row) };
   }
 
   /**
    * Where one run opens (the Bot page's Needs you): a run that sent a message
-   * opens its thread at that message (a runner's run, a check-in in the
-   * Bot's chat); one that ran in a thread without sending one opens that
-   * thread; a script's run opens its automation in the automations plugin,
-   * which shows its runs' output.
+   * opens its thread at that message (a check-in in the Bot's chat); one that
+   * ran in a thread without sending one opens that thread; a script's run opens
+   * its automation in the automations plugin, which shows its runs' output.
    */
   async runLink(id: string, runId: string, botId?: string): Promise<{ threadId: string | null; seq: number | null; path: string | null }> {
     const bot = this.bot(botId);
@@ -1096,10 +1008,9 @@ export class Automations {
     for (const target of targets) {
       const run = (await this.bbRuns(target, 50)).find((each) => each.id === runId);
       if (!run) continue;
-      // A check-in or reminder writes in its target thread and a runner's run in its thread, even when the run doesn't say so.
-      const runnerId = kind === "runner" ? this.isRunner(id, bot.id) : null;
+      // A check-in or reminder writes in its target thread, even when the run doesn't say so.
       const ownRow = (kind === "checkin" || kind === "reminder") && id !== HEARTBEAT_ID ? this.row(id, bot.id) : null;
-      const threadId = run.threadId ?? (kind === "checkin" || kind === "reminder" ? (ownRow?.target_thread_id ?? bot.threadId) : runnerId ? (await this.deps.runners.get(runnerId, bot.id).catch(() => null))?.threadId ?? null : null);
+      const threadId = run.threadId ?? (kind === "checkin" || kind === "reminder" ? (ownRow?.target_thread_id ?? bot.threadId) : null);
       if (!threadId) return { threadId: null, seq: null, path: page(target) };
       const seq = await this.messageAt(threadId, run.startedAt ?? run.scheduledFor ?? null).catch(() => null);
       // It sent nothing there (it failed first): its run's log says what happened.
@@ -1347,10 +1258,9 @@ export class Automations {
 
   private async fire(row: Row, output: string, extra: string | null = null, mode: "auto" | "steer-if-active" = "auto", to: string | null = null): Promise<boolean> {
     const bot = this.bot(row.bot_id);
-    const runner = row.target !== "main" ? this.deps.db.prepare("SELECT thread_id FROM bot_runners WHERE id = ?").get(row.target) as { thread_id: string | null } | undefined : undefined;
-    const threadId = to ?? runner?.thread_id ?? bot.threadId;
+    const threadId = to ?? bot.threadId;
     if (!threadId) return false;
-    const { text, note } = watcherMessage(row.name, output, row.instruction, !to && !!runner?.thread_id);
+    const { text, note } = watcherMessage(row.name, output, row.instruction);
     await this.deps.sdk.threads.send({
       threadId, mode,
       input: [{ type: "text", text, mentions: [] }, { type: "text", text: extra ? `${note} ${extra}` : note, mentions: [], visibility: "agent-only" }],

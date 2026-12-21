@@ -1,9 +1,8 @@
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it } from "vitest";
 import { MIGRATIONS } from "../migrations";
-import { TagStore } from "../tags";
 import { readMarkdown } from "./doc";
-import { draftToMarkdown, NOTES_TAG, noteTitle, Notes } from "./notes";
+import { draftToMarkdown, noteTitle, Notes } from "./notes";
 import { SEND_INLINE_LIMIT } from "./notes-contract";
 import { PagesService } from "./service";
 import { PageStore } from "./store";
@@ -25,14 +24,12 @@ function setup(db = new Database(":memory:"), migrate = true, threadOverrides?: 
   const events: unknown[] = [];
   const service = new PagesService({ realtime: { publish: (_channel: string, event: unknown) => events.push(event) } } as never, store);
   services.push(service);
-  const tags = new TagStore(db);
   const sent: { threadId: string; input: { text: string; agentOnly?: boolean }[] }[] = [];
   const links: [string, string, string][] = [];
   const published: [string, string][] = [];
   const notes = new Notes({
     db,
     service,
-    tags,
     threads: {
       get: (threadId) => threadOverrides?.get?.(threadId) ?? (threadId === "thr_gone" ? Promise.reject(new Error("Thread not found")) : Promise.resolve({ title: "Weekly sync", projectId: "proj_a" })),
       send: async (threadId, input) => { sent.push({ threadId, input }); await threadOverrides?.send?.(threadId, input); },
@@ -41,7 +38,7 @@ function setup(db = new Database(":memory:"), migrate = true, threadOverrides?: 
     publish: (pageId, threadId) => published.push([pageId, threadId]),
     now: () => AT,
   });
-  return { db, store, service, tags, notes, sent, links, published, events };
+  return { db, store, service, notes, sent, links, published, events };
 }
 
 describe("noteTitle", () => {
@@ -88,8 +85,8 @@ describe("Notes", () => {
     expect(store.list()).toHaveLength(1);
   });
 
-  it("makes a page from the draft, titled, tagged Notes and linked to the thread", async () => {
-    const { notes, store, service, tags, links, published } = setup();
+  it("makes a page from the draft, titled and linked to the thread", async () => {
+    const { notes, store, service, links, published } = setup();
     const { note, appended } = await notes.create({ threadId: "thr_1", text: "Ana: ship Friday\n- check CI", timeZone: "UTC" });
 
     expect(appended).toBe(false);
@@ -100,8 +97,6 @@ describe("Notes", () => {
     // Saved to BB as it's made, not on the next autosave.
     expect(store.get(note.pageId)!.markdown).toBe("Ana: ship Friday\n\n- check CI\n");
 
-    const notesTag = tags.byName(NOTES_TAG)!;
-    expect(tags.assignments().get(`pages:${note.pageId}`)).toEqual([notesTag.id]);
     expect(links).toEqual([[note.pageId, "thr_1", "open"]]);
     expect(published).toContainEqual([note.pageId, "thr_1"]);
     expect(notes.forThread("thr_1")).toMatchObject({ pageId: note.pageId });
@@ -143,7 +138,7 @@ describe("Notes", () => {
   });
 
   it("sends a short note as the message, then it's an ordinary page in Notes", async () => {
-    const { notes, sent, tags, links } = setup();
+    const { notes, sent, links } = setup();
     const { note } = await notes.create({ threadId: "thr_1", text: "- ship Friday", timeZone: "UTC" });
     const result = await notes.send(note.pageId);
     expect(result.sent).toBe("content");
@@ -151,7 +146,6 @@ describe("Notes", () => {
     expect(result.note.state).toBe("sent");
     expect(notes.forThread("thr_1")).toBeNull();
     expect(notes.forPage(note.pageId)).toMatchObject({ state: "sent" });
-    expect(tags.assignments().get(`pages:${note.pageId}`)).toHaveLength(1);
     expect(links.at(-1)).toEqual([note.pageId, "thr_1", "sent"]);
     await expect(notes.send(note.pageId)).rejects.toThrow("already sent");
   });
@@ -199,22 +193,20 @@ describe("Notes", () => {
   });
 
   it("keeps a note with a new title, still in Notes", async () => {
-    const { notes, store, tags } = setup();
+    const { notes, store } = setup();
     const { note } = await notes.create({ threadId: "thr_1", text: "Notes", timeZone: "UTC" });
     const kept = notes.keep(note.pageId, "  Q4 planning  ");
     expect(kept).toMatchObject({ state: "kept", title: "Q4 planning" });
     expect(store.meta(note.pageId)!.title).toBe("Q4 planning");
     expect(notes.forThread("thr_1")).toBeNull();
-    expect(tags.assignments().get(`pages:${note.pageId}`)).toEqual([tags.byName(NOTES_TAG)!.id]);
     expect(() => notes.discard(note.pageId)).toThrow("already kept");
   });
 
-  it("discards a note: the page, its tag and its link go", async () => {
-    const { notes, store, tags, events } = setup();
+  it("discards a note: the page and its link go", async () => {
+    const { notes, store, events } = setup();
     const { note } = await notes.create({ threadId: "thr_1", text: "Scratch", timeZone: "UTC" });
     expect(notes.discard(note.pageId)).toBe(true);
     expect(store.meta(note.pageId)).toBeNull();
-    expect(tags.assignments().get(`pages:${note.pageId}`)).toBeUndefined();
     expect(notes.forThread("thr_1")).toBeNull();
     expect(notes.forPage(note.pageId)).toBeNull();
     expect(events).toContainEqual({ type: "deleted", pageIds: [note.pageId] });

@@ -100,19 +100,6 @@ export async function moveToScheduler(deps: MoveDeps): Promise<number> {
     moved++;
   }
 
-  const runners = db.prepare("SELECT * FROM bot_runners WHERE adopted = 0 AND automation_id IS NOT NULL AND automation_id NOT LIKE 'trg\\_%' ESCAPE '\\'").all() as { id: string; project_id: string; state: string; cadence: HeartbeatRun["cadence"]; time: string; cron: string | null; timezone: string | null; automation_id: string; automation_project_id: string | null; machine_offline: number; machine_suspended: number }[];
-  for (const row of runners) {
-    const schedule = fromHeartbeat({ cadence: row.cadence, time: row.time, ...(row.cron ? { cron: row.cron } : {}) });
-    if (!runnable(schedule, `Runner ${row.id}`)) continue;
-    const projectId = row.automation_project_id ?? row.project_id;
-    const old = await live(row.automation_id, projectId);
-    const on = (old?.enabled ?? true) && row.state === "active" && !row.machine_offline && !row.machine_suspended;
-    const id = scheduler.ensure({ owner: "runner", ownerId: row.id }, { schedule, timeZone: row.timezone ?? old?.trigger?.timezone ?? localZone() }, on);
-    db.prepare("UPDATE bot_runners SET automation_id = ? WHERE id = ?").run(id, row.id);
-    await drop(row.automation_id, projectId);
-    moved++;
-  }
-
   const automations = db.prepare("SELECT * FROM bot_automations WHERE kind IN ('checkin', 'reminder') AND cleanup_pending = 0").all() as { id: string; kind: "checkin" | "reminder"; state: string; project_id: string; schedule_json: string; bb_ids: string; resources: string | null }[];
   for (const row of automations) {
     const resources: { id: string; projectId: string }[] = row.resources ? JSON.parse(row.resources) : (JSON.parse(row.bb_ids) as string[]).map((id) => ({ id, projectId: row.project_id }));

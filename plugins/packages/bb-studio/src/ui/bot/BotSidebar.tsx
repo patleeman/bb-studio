@@ -28,7 +28,6 @@ import { EVERYTHING_LIST_PROVIDER, isBotPath, isStudioPath, nextListMode, noteBo
 import type { SidebarSectionProps } from "../../kit/app/host-sdk";
 import { forgetUnifiedSidebar, useUnifiedSidebarShown } from "../unified-sidebar-shown";
 import { ArchiveButton, BOT_THREAD_DRAG, RenameInput, THREAD_DRAG, ThreadsSection } from "./ThreadsSection";
-import { RunnerSidebarRow, useOpenRunner, useRunners } from "./Runners";
 import { BOT_INFO_PANEL, forgetThreadStrips, noteOpenThread, sidebarGroups, useOpenBotInfo, useOpenBotInfoOnChat, useOpenThread, type TreeNode } from "./workspace";
 
 import { botItemName } from "./sidebarAgenda";
@@ -370,8 +369,6 @@ function BotEntry({ view, onNavigate, active, onThread, providers }: { view: Bot
   const toggle = (id: string) => setLayout({ closed: layout.closed.includes(id) ? layout.closed.filter((each) => each !== id) : [...layout.closed, id] });
   const onOpen = (threadId: string) => { openThread(threadId); onNavigate(); };
   const sideThreads = useLive("bot_side_threads_for_bot", { botId: bot.id }, { pollMs: 60_000 });
-  const runners = useRunners(bot.id);
-  const openRunner = useOpenRunner(onOpen);
   const attention = activity.data?.attention ?? null;
   const { state } = useBotRowState(bot, { attention, running, refresh: activity.refresh });
   const loud = state === "needs-you" || state === "error" || state === "unread";
@@ -413,11 +410,6 @@ function BotEntry({ view, onNavigate, active, onThread, providers }: { view: Bot
       <div className="mt-2 ml-3 flex flex-col gap-2.5 border-l pl-1.5" style={{ borderColor: "color-mix(in oklab, var(--bot-accent) 35%, transparent)" }}>
         {groups.running.length ? <Group id="running" title="Running" closed={layout.closed} onToggle={toggle}>{tree(groups.running)}</Group> : null}
         {groups.waiting.length ? <Group id="waiting" title="Waiting to start" closed={layout.closed} onToggle={toggle}>{tree(groups.waiting)}</Group> : null}
-        {runners.data?.runners.length ? (
-          <Group id="runners" title="Runners" closed={layout.closed} onToggle={toggle}>
-            {runners.data.runners.map((runner) => <RunnerSidebarRow botName={bot.name} key={runner.id} runner={runner} active={!!runner.threadId && active === runner.threadId} onOpen={openRunner} providers={providers} fallbackProviderId={bot.providerId} />)}
-          </Group>
-        ) : null}
         {groups.recent.length ? <Group id="recent" title="Recent" closed={layout.closed} onToggle={toggle}>{tree(groups.recent)}</Group> : null}
         {bot.kind !== "external" ? (
           <div className="flex flex-col">

@@ -53,8 +53,6 @@ public struct StudioItem: Codable, Identifiable, Hashable, Sendable {
     /// App path that opens it in BB web.
     public var href: String?
     public var archived: Bool
-    /// Studio tag ids, from the Studio plugin's overview.
-    public var tags: [String]?
     /// When it was starred, in ms; nil when it isn't.
     public var starredAt: Double?
 
@@ -69,7 +67,7 @@ public struct StudioItem: Codable, Identifiable, Hashable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case pluginId, itemId = "id", kind, title, icon, projectId, parentId, createdAt, updatedAt
-        case preview, facts, badge, thumbnailUrl, href, archived, tags, starredAt
+        case preview, facts, badge, thumbnailUrl, href, archived, starredAt
     }
 
     public init(from decoder: Decoder) throws {
@@ -89,7 +87,6 @@ public struct StudioItem: Codable, Identifiable, Hashable, Sendable {
         thumbnailUrl = try? c.decode(String.self, forKey: .thumbnailUrl)
         href = try? c.decode(String.self, forKey: .href)
         archived = (try? c.decode(Bool.self, forKey: .archived)) ?? false
-        tags = try? c.decode([String].self, forKey: .tags)
         starredAt = try? c.decode(Double.self, forKey: .starredAt)
     }
 
@@ -213,21 +210,6 @@ public enum StudioStars {
     }
 }
 
-/// A label the user puts on Studio items from any add-on.
-public struct StudioTag: Codable, Identifiable, Hashable, Sendable {
-    public var id: String
-    public var name: String
-    /// `#rrggbb`.
-    public var color: String
-
-    public init(from decoder: Decoder) throws {
-        let c = try decoder.container(keyedBy: CodingKeys.self)
-        id = try c.decode(String.self, forKey: .id)
-        name = (try? c.decode(String.self, forKey: .name)) ?? id
-        color = (try? c.decode(String.self, forKey: .color)) ?? "#64748b"
-    }
-}
-
 /// The entries of a JSON array that decode; each one that doesn't is logged and
 /// skipped, so one malformed entry can't fail a whole list.
 struct LossyArray<Element: Decodable>: Decodable {
@@ -253,8 +235,6 @@ struct LossyArray<Element: Decodable>: Decodable {
 public struct StudioOverview: Sendable {
     public var items: [StudioItem]
     public var kinds: [StudioKindInfo]
-    /// Nil when the Studio plugin predates tags.
-    public var tags: [StudioTag]?
 }
 
 /// The last Studio list, for opening instantly and offline.
@@ -262,14 +242,12 @@ public struct StudioSnapshot: Codable, Sendable {
     public static let cacheKey = "studio-items"
     public var items: [StudioItem]
     public var kinds: [StudioKindInfo]?
-    public var tags: [StudioTag]?
     /// Nil when the Studio plugin predates stars.
     public var starred: [StudioItem]?
 
-    public init(items: [StudioItem], kinds: [StudioKindInfo]? = nil, tags: [StudioTag]? = nil, starred: [StudioItem]? = nil) {
+    public init(items: [StudioItem], kinds: [StudioKindInfo]? = nil, starred: [StudioItem]? = nil) {
         self.items = items
         self.kinds = kinds
-        self.tags = tags
         self.starred = starred
     }
 }
@@ -297,15 +275,13 @@ extension BBClient {
         struct Overview: Decodable {
             var items: [StudioItem]
             var providers: [Provider]?
-            var tags: [StudioTag]?
 
-            enum CodingKeys: String, CodingKey { case items, providers, tags }
+            enum CodingKeys: String, CodingKey { case items, providers }
 
             init(from decoder: Decoder) throws {
                 let c = try decoder.container(keyedBy: CodingKeys.self)
                 items = try c.decode(LossyArray<StudioItem>.self, forKey: .items).elements
                 providers = (try? c.decodeIfPresent(LossyArray<Provider>.self, forKey: .providers))?.elements
-                tags = (try? c.decodeIfPresent(LossyArray<StudioTag>.self, forKey: .tags))?.elements
             }
         }
         let overview: Overview = try await rpc("studio", "overview")
@@ -318,7 +294,7 @@ extension BBClient {
                     createMode: $0.create?.mode, background: $0.background)
             }
         }
-        return StudioOverview(items: overview.items, kinds: kinds, tags: overview.tags)
+        return StudioOverview(items: overview.items, kinds: kinds)
     }
 
     /// A new, empty item of a kind whose `createMode` is "rpc".
@@ -341,19 +317,6 @@ extension BBClient {
             projectId: projectId, createdAt: now, updatedAt: now, href: created.href)
     }
 
-    /// Makes a tag, or returns the one with this name.
-    public func createStudioTag(_ name: String) async throws -> StudioTag {
-        try await rpcField("studio", "createTag", ["name": .string(String(name.prefix(40)))], field: "tag")
-    }
-
-    public func renameStudioTag(_ id: String, name: String) async throws -> StudioTag {
-        try await rpcField("studio", "renameTag", ["id": .string(id), "name": .string(String(name.prefix(40)))], field: "tag")
-    }
-
-    public func deleteStudioTag(_ id: String) async throws {
-        try await rpcVoid("studio", "deleteTag", ["id": .string(id)])
-    }
-
     /// Starred items, newest-starred first: each one's id, title, icon, kind and href.
     public func studioStarred() async throws -> [StudioItem] {
         let items: LossyArray<StudioItem> = try await rpcField("studio", Studio.Method.starred, field: "items")
@@ -364,13 +327,6 @@ extension BBClient {
     public func starStudioItems(_ items: [StudioItem], starred: Bool) async throws {
         let refs: [JSONValue] = items.map { ["pluginId": .string($0.pluginId), "id": .string($0.itemId)] }
         try await rpcVoid("studio", Studio.Method.starItems, ["items": .array(refs), "starred": .bool(starred)])
-    }
-
-    public func tagStudioItems(_ items: [StudioItem], add: [String], remove: [String]) async throws {
-        let refs: [JSONValue] = items.map { ["pluginId": .string($0.pluginId), "id": .string($0.itemId)] }
-        try await rpcVoid(
-            "studio", "tagItems",
-            ["items": .array(refs), "add": .array(add.map { .string($0) }), "remove": .array(remove.map { .string($0) })])
     }
 
     /// Ids the add-on couldn't change, with why.

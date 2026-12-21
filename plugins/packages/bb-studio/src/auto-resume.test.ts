@@ -1,5 +1,5 @@
 import { createFakePluginHost, makeThreadResponse } from "@get-bb/plugin-sdk/testing";
-import { PushFailed } from "./runners";
+import { PushFailed } from "./bot/alert";
 import { afterEach, expect, it, vi } from "vitest";
 import { AutoResume, RESUME_CAP, resumedLine, resumeLog, transientReason, type ResumeTarget } from "./auto-resume";
 import { MIGRATIONS } from "./migrations";

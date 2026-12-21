@@ -37,7 +37,7 @@ export function registerBotProfileTools(bb: Pick<BbPluginApi, "agents">, deps: B
     parameters: profileUpdateParams,
     execute: async (input, ctx) => {
       const acting = await deps.acting(ctx.threadId);
-      if (acting?.via === "runner") return "A runner can't change its Bot's profile; tell the user instead (runner_report).";
+      if (acting?.via === "runner") return "A scheduled worker can't change its Bot's profile; tell the user instead.";
       // From a Bot's own thread or a thread it started, it's the Bot's edit:
       // recorded, for the user to see and revert (as bot_set did from those threads).
       if (acting) {

@@ -23,8 +23,6 @@ const id = z.string().min(1).max(300);
 const time = z.number().int();
 const nullable = <T extends z.ZodType>(schema: T) => schema.nullable();
 
-const tagRow = z.object({ id, name: z.string().min(1).max(100), color: z.string().max(50), created_at: time });
-const itemTagRow = z.object({ plugin_id: id, item_id: id, tag_id: id, created_at: time });
 const starRow = z.object({ plugin_id: id, item_id: id, starred_at: time });
 const runRow = z.object({ cadence: z.string().max(50), time: z.string().max(50), cron: nullable(z.string().max(200)) });
 const leadRow = z.object({ project_id: id, lead_thread_id: nullable(id), created_at: time, updated_at: time, run: nullable(runRow) });
@@ -38,9 +36,7 @@ const commentRow = z.object({ id, plugin_id: id, item_id: id, parent_id: nullabl
 const activityRow = z.object({ plugin_id: id, item_id: id, actor: text, verb: z.string().max(100), at: time, summary: text });
 
 const FILES = {
-  tags: ["tags.json", z.array(tagRow)],
-  itemTags: ["item-tags.json", z.array(itemTagRow)],
-  /** Starred items; older backups have none. */
+  /** Starred items; older backups have none. Legacy tags.json/item-tags.json are ignored on restore. */
   stars: ["stars.json", z.array(starRow)],
   leads: ["project-leads.json", z.array(leadRow)],
   /** Each Bot's conversation, provider identity and own skills. */
@@ -81,8 +77,6 @@ export function studioDataBackup(db: Database.Database, deps: StudioDataDeps): B
       const all = <T>(sql: string) => db.prepare(sql).all() as T[];
       const data = db.transaction(() => {
         const data: Data = {
-          tags: all("SELECT id, name, color, created_at FROM tags ORDER BY created_at, id"),
-          itemTags: all("SELECT plugin_id, item_id, tag_id, created_at FROM item_tags ORDER BY plugin_id, item_id, tag_id"),
           stars: all("SELECT plugin_id, item_id, starred_at FROM stars ORDER BY starred_at, plugin_id, item_id"),
           leads: all<{ project_id: string; lead_thread_id: string | null; created_at: number; updated_at: number }>("SELECT project_id, lead_thread_id, created_at, updated_at FROM project_leads ORDER BY project_id")
             .map((lead) => ({ ...lead, run: (db.prepare("SELECT cadence, time, cron FROM project_runs WHERE project_id = ?").get(lead.project_id) as Data["leads"][number]["run"] | undefined) ?? null })),
@@ -99,7 +93,7 @@ export function studioDataBackup(db: Database.Database, deps: StudioDataDeps): B
       })();
       for (const key of Object.keys(FILES) as (keyof Data)[]) await writer.json(FILES[key][0], data[key]);
       return {
-        counts: { tags: data.tags.length, taggings: data.itemTags.length, stars: data.stars.length, leads: data.leads.length, bots: data.bots.length, botSkills: data.botSkills.length, links: data.links.length, itemChats: data.threads.length, comments: data.comments.length, activity: data.activity.length },
+        counts: { stars: data.stars.length, leads: data.leads.length, bots: data.bots.length, botSkills: data.botSkills.length, links: data.links.length, itemChats: data.threads.length, comments: data.comments.length, activity: data.activity.length },
         notes: STUDIO_EXCLUDED,
       };
     },
@@ -153,25 +147,6 @@ function apply(
 ): void {
   const { projects, threads, tally } = context;
   const counted = (changes: number, item?: { id: string; title?: string }) => tally.record(changes ? "created" : "unchanged", item);
-
-  // Tags: the same id, else the same name, else a new tag with the backup's id.
-  const tagIds = new Map<string, string>();
-  for (const tag of data.tags) {
-    const local = (db.prepare("SELECT id FROM tags WHERE id = ?").get(tag.id) ?? db.prepare("SELECT id FROM tags WHERE name = ? COLLATE NOCASE").get(tag.name)) as { id: string } | undefined;
-    if (local) {
-      tagIds.set(tag.id, local.id);
-      tally.record("unchanged");
-      continue;
-    }
-    db.prepare("INSERT INTO tags (id, name, color, created_at) VALUES (?, ?, ?, ?)").run(tag.id, tag.name, tag.color, tag.created_at);
-    tagIds.set(tag.id, tag.id);
-    tally.record("created");
-  }
-  const tagItem = db.prepare("INSERT OR IGNORE INTO item_tags (plugin_id, item_id, tag_id, created_at) VALUES (?, ?, ?, ?)");
-  for (const row of data.itemTags) {
-    const tagId = tagIds.get(row.tag_id);
-    if (tagId) counted(tagItem.run(row.plugin_id, row.item_id, tagId, row.created_at).changes);
-  }
 
   // A star already here keeps when it was starred.
   const star = db.prepare("INSERT OR IGNORE INTO stars (plugin_id, item_id, starred_at) VALUES (?, ?, ?)");

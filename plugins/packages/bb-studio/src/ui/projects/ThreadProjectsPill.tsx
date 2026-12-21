@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Icon, openAppPath } from "../../kit/app/index";
 import { errorMessage } from "../../kit/format";
@@ -15,7 +15,7 @@ export function ThreadProjectsPill({ threadId }: { threadId: string }) {
   const containerRef = useRef<HTMLDivElement>(null);
 
   const attached = attachedLive.data?.projects ?? [];
-  const attachedIds = new Set(attached.map((p) => p.id));
+  const attachedIds = useMemo(() => new Set(attached.map((p) => p.id)), [attached]);
   const allProjects = allLive.data?.projects ?? [];
 
   useEffect(() => {
@@ -90,6 +90,8 @@ export function ThreadProjectsPill({ threadId }: { threadId: string }) {
       <button
         type="button"
         data-testid="thread-projects-trigger"
+        aria-expanded={open}
+        aria-haspopup="dialog"
         onClick={() => setOpen((v) => !v)}
         title={attached.length > 0 ? "Manage attached Projects" : "Attach this thread to a Studio Project"}
         className="inline-flex items-center gap-1 rounded-full border border-border/60 px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-state-hover hover:text-foreground"
@@ -100,6 +102,8 @@ export function ThreadProjectsPill({ threadId }: { threadId: string }) {
 
       {open ? (
         <div
+          role="dialog"
+          aria-label="Attach Projects"
           data-testid="thread-projects-popover"
           className="absolute right-0 bottom-full z-50 mb-1.5 w-60 rounded-xl border border-border bg-popover p-2 text-xs shadow-lg"
         >
@@ -134,6 +138,7 @@ export function ThreadProjectsPill({ threadId }: { threadId: string }) {
             })}
           </div>
           <form
+            data-vim-passthrough=""
             onSubmit={(e) => {
               e.preventDefault();
               void createAndAttach();

@@ -2,7 +2,7 @@
 // tab at the end; the user closes tabs. Pinned tabs come first and are never
 // closed to make room. Studio keeps them, so every window shows the same tabs.
 import type Database from "better-sqlite3";
-import type { ItemRef } from "./tags";
+import type { ItemRef } from "./ids";
 
 /** Older unpinned tabs are closed past this many. */
 export const MAX_TABS = 30;

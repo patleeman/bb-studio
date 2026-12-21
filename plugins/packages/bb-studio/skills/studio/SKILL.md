@@ -76,14 +76,6 @@ Not found tab.
 Then read or change the item with its add-on's own tools. Studio doesn't edit
 content itself.
 
-## Tags
-
-Tags group items across add-ons, like a "Launch" tag on a page, a drawing and
-a table. Studio keeps them; add-ons don't. Use `studio_tag_items` with
-`items` (item links, or `<plugin id>:<item id>`), `add` and `remove` (tag
-names). Adding a name that doesn't exist yet creates the tag. Tag when the
-user asks to group, file or label items; don't invent tags on your own.
-
 ## Deleting
 
 `studio_delete_items` with `items` (item links) permanently deletes pages,
@@ -264,11 +256,10 @@ File not found.
 
 ### Runs, findings and areas
 
-- Each check-in, runner and watcher is listed on the Scheduled page, with
+- Each check-in and watcher is listed on the Scheduled page, with
   its next run and last result. A run's wake-up says what to do
   when the user must act: tell them in the chat and call `bot_needs_you`.
-  Otherwise a run ends by itself ([PASS] reads as "Nothing new"). A runner's
-  `runner_report` lands on its run.
+  Otherwise a run ends by itself ([PASS] reads as "Nothing new").
 - An area is a part of the user's life or work an agent looks after (a
   runner's area, a lead's project, something the Bot keeps), with its status
   (ok, flagged, broken), where it stands, open items and recent runs. A runner writes `status.json` beside its
@@ -425,28 +416,6 @@ new), and focusing another tab or closing the panel is refused. What the
 user closed or moved after you opened it stays closed, and a layout setting
 they changed stays theirs. Pass `force: true` only when the user asks you to
 override that.
-
-
-### Runner machines
-
-`schedule (op: create)` (with `kind: "runner"`) and `schedule (op: update)` accept `machine`: a host id or unique host
-name, resolved and stored as a host id. Omit it (or use null) for the server.
-`runner_migrate({ id, machine, confirm? })` moves an existing runner; null moves
-it back to the server. Wait until its current run ends. The runner id, Bot,
-schedule, automation and reports stay; the new thread receives the last 3
-reports, and the old thread is archived after successful retargeting and handoff.
-
-On a remote host Studio uses its installed `personal-workspace` environment
-provider if available. Otherwise it requests that host's default working
-folder (an unmanaged environment with null path). The Mac's Personal folder
-never travels with the runner.
-
-Review returned path and Mac-only-tool warnings, then retry with `confirm: true`
-only after accepting them. Confirmation cannot bypass a missing CLI or sign-in.
-Use Bot Info → Runners to install the provider CLI on the selected machine.
-The user signs in directly there using the provider hint; never copy credentials.
-An offline machine skips due runs without falling back to the Mac. Studio
-reports once per outage, shows machine offline, and resumes when it reconnects.
 
 ### Main machine
 

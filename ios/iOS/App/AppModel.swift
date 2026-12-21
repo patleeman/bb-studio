@@ -34,6 +34,8 @@ enum Route: Hashable {
     case theme
     /// A multi-model Council room.
     case council(id: String)
+    /// A Studio Project detail screen.
+    case studioProject(id: String)
 }
 
 extension Route {
@@ -55,6 +57,7 @@ extension Route {
             case "recordings": self = .recording(id: parts[4])
             case "reviews": self = .datasetReview(id: parts[4])
             case "councils": self = .council(id: parts[4])
+            case "projects": self = .studioProject(id: parts[4])
             default: return nil
             }
             return

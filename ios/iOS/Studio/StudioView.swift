@@ -20,15 +20,9 @@ struct StudioView: View {
     @State var deleting: StudioItem?
     @State var showArchived = false
     @State var notice: String?
-    @State var tagFilter: String?
-    @State var tagging: StudioItem?
-    @State var newTag = ""
     @State var editMode: EditMode = .inactive
     @State var selection: Set<String> = []
     @State var deletingSelected = false
-    @State var taggingSelected = false
-    @State var renamingTag: StudioTag?
-    @State var deletingTag: StudioTag?
 
     init(selectsDetail: Bool = false) {
         self.selectsDetail = selectsDetail
@@ -148,7 +142,7 @@ struct StudioView: View {
     }
 
     private var showsFilter: Bool {
-        store.kinds.count > 1 || hasArchived || !usedTags.isEmpty
+        store.kinds.count > 1 || hasArchived
     }
 
     private func studioList(kind: String?, chips: Bool) -> some View {
@@ -294,18 +288,6 @@ struct StudioView: View {
                         .id(kind.id)
                         .accessibilityIdentifier("studio-kind-" + kind.id)
                     }
-                    ForEach(usedTags) { tag in
-                        chip(tag.name, "tag.fill", selected: tagFilter == tag.id, tint: Color(hex: tag.color)) {
-                            tagFilter = tagFilter == tag.id ? nil : tag.id
-                        }
-                        .contextMenu {
-                            Button {
-                                newTag = tag.name
-                                renamingTag = tag
-                            } label: { Label("Rename Tag…", systemImage: "pencil") }
-                            Button(role: .destructive) { deletingTag = tag } label: { Label("Delete Tag…", systemImage: "trash") }
-                        }
-                    }
                     if hasArchived {
                         chip("Archived", "archivebox", selected: showArchived) { showArchived.toggle() }
                     }
@@ -332,12 +314,6 @@ struct StudioView: View {
         .buttonStyle(.plain)
         .accessibilityAddTraits(selected ? .isSelected : [])
         .sensoryFeedback(.selection, trigger: selected)
-    }
-
-    /// Tags on at least one item, plus the one being filtered by.
-    private var usedTags: [StudioTag] {
-        let used = Set(store.items.flatMap { $0.tags ?? [] })
-        return store.tags.filter { used.contains($0.id) || $0.id == tagFilter }
     }
 
     private var projects: [(id: String, name: String)] {

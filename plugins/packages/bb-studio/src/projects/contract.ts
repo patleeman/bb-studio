@@ -242,12 +242,13 @@ export const studioProjectsSchemas = {
     input: z.object({ threadId, text: z.string().trim().min(1).max(20_000) }),
     output: z.object({ ok: z.literal(true) }),
   },
-  /** Returns a bounded activity digest + recent chat transcript for one thread in a Project. */
+  /** Returns a bounded activity digest + optional recent chat transcript for one thread in a Project. */
   studio_projects_thread_preview: {
     input: z.object({
       projectId,
       threadId,
       limit: z.number().int().min(1).max(40).optional(),
+      includeMessages: z.boolean().optional(),
     }),
     output: z.object({ preview: studioProjectThreadPreview }),
   },

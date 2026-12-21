@@ -16,7 +16,6 @@ import { CODE_TOOLS } from "../code/server";
 import { leanFor, LeanStore } from "../context-lean";
 import { contextLeanContract } from "../context-lean-contract";
 import { CONTINUE_TOOL } from "../continue-new";
-import { withTagHint } from "../create-tag-hint";
 import { sessionTitlePrefix } from "../decisions/server/classifier";
 import { DESIGN_TOOLS } from "../design/server";
 import { DRAW_TOOLS } from "../draw/server";
@@ -34,10 +33,8 @@ import { PRESENCE_TOOLS } from "../presence/agent-tools";
 import { MESSAGE_REACTION_TOOLS } from "../reactions/badges-server";
 import type { ProjectLeads } from "../project-lead";
 import { isAcpAgent, noteCatalog } from "../provider-family";
-import type { Runners } from "../runners";
 import { REVIEW_TOOLS, type SkillLearning } from "../skill-learning";
 import { slim, slimmedIfSmaller } from "../slim-schema";
-import { TagStore } from "../tags";
 import { TALK_TOOLS } from "../talk/server";
 import { THEME_TOOLS } from "../theme/agent-tools";
 import { ToolDeliveryStore } from "../tool-delivery";
@@ -59,7 +56,7 @@ const BOT_TOOLS = ["bot_get", "bot_profile_update", "bot_state", "bot_activity"]
 /** Every conversation of a Bot gets these, Main included: the Bot's skills, history and schedules (conversations make schedules too). */
 const BOT_OWN_TOOLS = [
   "bot_skill_list", "bot_skill_view", "bot_skill_edit", "bot_skill_lint",
-  "bot_history_search", "runner_migrate",
+  "bot_history_search",
   "automation_list", "automation_create", "automation_update", "automation_pause",
   "automation_resume", "automation_run_now", "automation_delete",
 ] as const;
@@ -74,8 +71,6 @@ const CONVERSATION_TOOLS = ["bot_conversations", "bot_needs_you", "bot_activity_
 const FLUID_THREAD_TOOLS = ["thread_assign_bot", "thread_reparent"] as const;
 /** Only a Bot's Main gets these: making a thread one of its conversations (src/bot/threads-server.ts). */
 const MAIN_TOOLS = ["conversation_adopt"] as const;
-/** Only a runner's thread gets this (src/runners.ts). */
-const RUNNER_TOOLS = ["runner_report"] as const;
 const CHATGPT_DOT_PROVIDER_ID = "chatgpt-dot";
 
 /**
@@ -104,12 +99,10 @@ const KIND_TOOLS: Record<string, readonly string[]> = {
 };
 
 /**
- * Wraps `bb.agents.registerTool` so every Studio tool gets tag hints, family
+ * Wraps `bb.agents.registerTool` so every Studio tool gets family
  * routing, toolBook indexing, and internal-only / merged-tool renaming.
  */
-export function installToolBook(bb: BbPluginApi, db: ReturnType<BbPluginApi["storage"]["database"]>) {
-  // Create tools nudge agents to tag what they make (src/create-tag-hint.ts).
-  const tagNames = new TagStore(db);
+export function installToolBook(bb: BbPluginApi, _db?: ReturnType<BbPluginApi["storage"]["database"]>) {
   // Tools by family (src/family-tools.ts): each type's tools keep their names
   // and say which family tool does the same; pages_* also take designs and
   // whiteboards. The book lets a family tool run a type's own handler.
@@ -121,7 +114,7 @@ export function installToolBook(bb: BbPluginApi, db: ReturnType<BbPluginApi["sto
   /** True while the merged tools register, so pages_read and code_comments register under their own names. */
   let mergedRegistration = false;
   bb.agents.registerTool = ((tool: Parameters<typeof registerTool>[0]) => {
-    const family = familyTool(withTagHint(tool as never, () => tagNames.list().map((tag) => tag.name)) as AgentTool, familyDeps);
+    const family = familyTool(tool as never as AgentTool, familyDeps);
     // pages_read and code_comments become merged tools (src/merged-tools.ts); their own handlers stay in the book under internal names.
     const internal = INTERNAL_RENAMES[family.name] && !mergedRegistration ? INTERNAL_RENAMES[family.name]! : null;
     const named = internal ? { ...family, name: internal } : family;
@@ -155,7 +148,6 @@ export interface AgentConfigDeps {
   getSideThreads: () => SideThreads;
   getBotThreads: () => ReturnType<typeof registerBotThreads>;
   getBots: () => Bots;
-  getRunners: () => Runners;
   getMemoryService: () => MemoryService;
   getSettingValues?: () => Pick<StudioSettingValues, "workerProviderId" | "workerModel" | "workerReasoning">;
 }
@@ -182,7 +174,6 @@ export async function setupAgentConfig({
   getSideThreads,
   getBotThreads,
   getBots,
-  getRunners,
   getMemoryService,
   getSettingValues,
 }: AgentConfigDeps) {
@@ -275,7 +266,6 @@ export async function setupAgentConfig({
     const sideThreads = getSideThreads();
     const botThreads = getBotThreads();
     const bots = getBots();
-    const runners = getRunners();
     // The Bot's own thread is told who it is; paused or stopped, it gets no Studio tools but its own.
     // Every conversation of a Bot (src/bot-threads.ts) is that Bot: Main, a fork
     // (a side thread from "Reply in thread" included) and a thread the user
@@ -297,16 +287,14 @@ export async function setupAgentConfig({
       const text = bots.instructions(bot);
       return { tools: fixedTools(context, names), skills: ["studio-code"], instructions: text, rescope: (extra: readonly string[]) => ({ tools: fixedTools(context, [...names, ...extra]), instructions: text }) };
     }
-    // A runner is told its job and how to report; it reports with runner_report only.
-    const runner = bot ? null : runners.forThread(context.thread.id, context.pluginMetadata);
     const which = bot ? conversationNote(context.thread.id, context.pluginMetadata, !!own) : "";
-    const full = [...tools, ...BOT_TOOLS, ...BOT_TELL_TOOLS, ...WORKER_SPAWN_TOOLS, ...COUNCIL_TOOLS, ...DATASET_REVIEW_TOOLS, ...AREA_TOOLS, ...FLUID_THREAD_TOOLS, ...MESSAGE_REACTION_TOOLS, ...IMAGE_GEN_TOOLS, ...(bot ? [...BOT_OWN_TOOLS, ...CONVERSATION_TOOLS, ...THEME_TOOLS, ...PRESENCE_TOOLS] : []), ...(own ? MAIN_TOOLS : []), ...(runner ? RUNNER_TOOLS : [])];
-    const kind: ScopeKind = own ? "main" : runner ? "runner" : bot ? "conversation" : isLead(context.thread.id) ? "lead" : conversation?.kind === "worker" ? "worker" : "conversation";
+    const full = [...tools, ...BOT_TOOLS, ...BOT_TELL_TOOLS, ...WORKER_SPAWN_TOOLS, ...COUNCIL_TOOLS, ...DATASET_REVIEW_TOOLS, ...AREA_TOOLS, ...FLUID_THREAD_TOOLS, ...MESSAGE_REACTION_TOOLS, ...IMAGE_GEN_TOOLS, ...(bot ? [...BOT_OWN_TOOLS, ...CONVERSATION_TOOLS, ...THEME_TOOLS, ...PRESENCE_TOOLS] : []), ...(own ? MAIN_TOOLS : [])];
+    const kind: ScopeKind = own ? "main" : bot ? "conversation" : isLead(context.thread.id) ? "lead" : conversation?.kind === "worker" ? "worker" : "conversation";
     const lean = leanFor(leanModes.current, context.provider.id, context.provider.model);
     if (context.provider.id === CHATGPT_DOT_PROVIDER_ID) {
       const dotInstructions = chatgptDotInstructions(bot?.name);
       const build = (extra: readonly string[]) => {
-        const scope = scopeTools({ kind, full: [...full, ...extra], providerId: context.provider.id, lean, deferSupported, extras: kind === "runner" ? [] : ON_DEMAND_EXTRAS, delivery: toolDelivery.modeFor(context.provider.id) });
+        const scope = scopeTools({ kind, full: [...full, ...extra], providerId: context.provider.id, lean, deferSupported, extras: ON_DEMAND_EXTRAS, delivery: toolDelivery.modeFor(context.provider.id) });
         scopes.remember(context.thread.id, scope, { providerId: context.provider.id, model: context.provider.model, ...(context.project.id ? { projectId: context.project.id } : {}) });
         const presented = presentedEntries(scope);
         return { tools: presented.entries as never, instructions: dotInstructions };
@@ -315,15 +303,15 @@ export async function setupAgentConfig({
     }
     // Short pointers for Pages, mini apps and the Next row; their long guidance is in the studio skill (src/agent-instructions.ts).
     // bot_needs_you is Main's and a conversation's; a lean session lists no Studio skill, so no pointer sends it to one.
-    const workerSpawn = kind !== "worker" && kind !== "runner" && !!getSettingValues && !!bots.resolveWorkerModel(bot?.id, getSettingValues());
+    const workerSpawn = kind !== "worker" && !!getSettingValues && !!bots.resolveWorkerModel(bot?.id, getSettingValues());
     const instructions = studioInstructions({
-      bot: bot ? bots.instructions(bot, { skillsSlot: true }) : "", conversation: which, runner: runner ? runners.instructions(runner) : "",
+      bot: bot ? bots.instructions(bot, { skillsSlot: true }) : "", conversation: which, runner: "",
       pages: !off.has("page"), minis: false, appCards: getAppCards(), endOfReply: explore.endOfReply(), routing: routingInstructions(getKindRoutes(), kindSettings.current),
       needsYou: kind === "main" || kind === "conversation", reactions: kind === "main" || kind === "conversation", skills: !lean, workerSpawn,
     });
     // `extra`: tools a wrapper adds to this session's scope (none today; src/memory/service.ts adds instructions only).
     const build = (extra: readonly string[]) => {
-      const scope = scopeTools({ kind, full: [...full, ...extra], providerId: context.provider.id, lean, deferSupported, extras: kind === "runner" ? [] : ON_DEMAND_EXTRAS, delivery: toolDelivery.modeFor(context.provider.id) });
+      const scope = scopeTools({ kind, full: [...full, ...extra], providerId: context.provider.id, lean, deferSupported, extras: ON_DEMAND_EXTRAS, delivery: toolDelivery.modeFor(context.provider.id) });
       scopes.remember(context.thread.id, scope, { providerId: context.provider.id, model: context.provider.model, ...(context.project.id ? { projectId: context.project.id } : {}) });
       const presented = presentedEntries(scope);
       const trio = scope.delivery === "trio" ? trioInstructions(presented.onDemand) : "";

@@ -82,13 +82,16 @@ export function stopImportedStudio(db: Database.Database, now = Date.now()): Sto
         }
         db.prepare("UPDATE bots SET state = 'paused', updated_at = ? WHERE id = ?").run(now, bot.id);
       }
-      // Stop (Bots.stop): its runners.
-      for (const row of db.prepare("SELECT id, state, adopted FROM bot_runners WHERE bot_id = ? ORDER BY created_at, id").all(bot.id) as RunnerRow[]) {
-        if (row.state !== "active") continue;
-        if (!row.adopted) triggerOff.run("runner", row.id);
-        db.prepare("UPDATE bot_runners SET state = 'paused', updated_at = ? WHERE id = ?").run(now, row.id);
-        remember.run(bot.id, "runner", row.id);
-        summary.runners += 1;
+      // Stop (Bots.stop): its runners (when migrating an older DB that still has bot_runners).
+      const hasRunners = !!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'bot_runners'").get();
+      if (hasRunners) {
+        for (const row of db.prepare("SELECT id, state, adopted FROM bot_runners WHERE bot_id = ? ORDER BY created_at, id").all(bot.id) as RunnerRow[]) {
+          if (row.state !== "active") continue;
+          if (!row.adopted) triggerOff.run("runner", row.id);
+          db.prepare("UPDATE bot_runners SET state = 'paused', updated_at = ? WHERE id = ?").run(now, row.id);
+          remember.run(bot.id, "runner", row.id);
+          summary.runners += 1;
+        }
       }
       db.prepare("UPDATE bots SET state = 'stopped', updated_at = ? WHERE id = ?").run(now, bot.id);
     }

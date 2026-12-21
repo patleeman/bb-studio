@@ -1,11 +1,10 @@
 // Filter choices live above the collection, leaving its full width for items.
-import { Icon, TagDot } from "../kit/app/index";
+import { Icon } from "../kit/app/index";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, Popover, PopoverContent, PopoverTrigger } from "../kit/ui/index";
 import { useState, type ReactNode } from "react";
 import { useSearchEscape } from "../kit/ui/search-escape";
-import type { TagView } from "../contract";
 import { ITEM_TYPES } from "../item-model";
-import { fieldValues, resolveValue, toggleFilter, UNTAGGED, type FacetCounts, type FieldValue, type FilterField, type Query, type QueryVocabulary } from "../query";
+import { fieldValues, resolveValue, toggleFilter, type FacetCounts, type FieldValue, type FilterField, type Query, type QueryVocabulary } from "../query";
 
 const BUTTON = "flex h-8 shrink-0 items-center gap-1.5 rounded-md px-2 text-xs text-muted-foreground hover:bg-state-hover hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring";
 
@@ -90,17 +89,15 @@ export function withoutStrayAppTypes(previous: Query, query: Query, vocabulary: 
   return { ...query, filters: query.filters.filter((filter) => !(filter.field === "type" && !filter.negate && types.has(resolveValue(filter, vocabulary) ?? ""))) };
 }
 
-export function FilterToolbar({ query, vocabulary, counts, onChange, tags }: {
+export function FilterToolbar({ query, vocabulary, counts, onChange }: {
   query: Query;
   vocabulary: QueryVocabulary;
   counts: FacetCounts;
   onChange(query: Query): void;
-  tags: readonly TagView[];
 }) {
   const [moreOpen, setMoreOpen] = useState(false);
   const shared = { query, vocabulary, onChange };
   const idOf = (value: FieldValue) => resolveValue(value, vocabulary);
-  const tagColor = new Map(tags.map((tag) => [tag.name.toLowerCase(), tag.color]));
   return (
     <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1">
       <FilterPicker {...shared} field="project" label="Project" countOf={(value) => counts.project.get(idOf(value) ?? "") ?? 0} />
@@ -121,7 +118,6 @@ export function FilterToolbar({ query, vocabulary, counts, onChange, tags }: {
         <DialogContent className="max-h-[85vh] overflow-y-auto">
           <DialogHeader><DialogTitle>More filters</DialogTitle></DialogHeader>
           <div className="space-y-4">
-            {tags.length || query.filters.some((filter) => filter.field === "tag") ? <section aria-label="Tags"><h3 className="mb-1 text-xs font-medium text-muted-foreground">Tags</h3><FilterChoices {...shared} field="tag" label="Tags" countOf={(value) => counts.tag.get(idOf(value) ?? UNTAGGED) ?? 0} glyph={(value) => value.value === UNTAGGED ? null : <TagDot color={tagColor.get(value.value.toLowerCase()) ?? "currentColor"} />} /></section> : null}
             <section aria-label="Status"><h3 className="mb-1 text-xs font-medium text-muted-foreground">Status</h3><FilterChoices {...shared} field="is" label="Status" /></section>
           </div>
         </DialogContent>

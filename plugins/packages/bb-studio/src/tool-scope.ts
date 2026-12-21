@@ -30,7 +30,7 @@ const TRIO = new Set<string>(TRIO_TOOLS);
 const PAGES = ["pages_list", "pages_read", "pages_create", "pages_edit", "pages_comments"];
 const CONVERSATION = ["bot_conversations", "bot_needs_you", "bot_activity_lookup", "bot_finish_done", "conversation_continue_new", "studio_project"];
 const BOT = ["bot_get", "bot_profile_update", "bot_state", "bot_activity"];
-const BOT_OWN = ["bot_skill_list", "bot_skill_view", "bot_skill_edit", "bot_skill_lint", "bot_history_search", "runner_migrate", "automation_list", "automation_create", "automation_update", "automation_pause", "automation_resume", "automation_run_now", "automation_delete"];
+const BOT_OWN = ["bot_skill_list", "bot_skill_view", "bot_skill_edit", "bot_skill_lint", "bot_history_search", "automation_list", "automation_create", "automation_update", "automation_pause", "automation_resume", "automation_run_now", "automation_delete"];
 const AREA = ["area_update", "area_list", "area_get"];
 const DESIGN = ["design_save_style", "design_styles", "design_rename", "design_ask", "design_ready", "design_write_screen", "design_edit_screen", "design_capture_screen", "design_comments", "design_resolve_comments", "design_reply_comment"];
 const CODE = ["code_workspace_open", "code_editor_state", "code_show", "code_edit", "code_comments", "code_comment_reply"];
@@ -68,7 +68,7 @@ export const LOADED: Record<ScopeKind, readonly string[]> = {
   conversation: [...PAGES, ...CONVERSATION, "message_react"],
   lead: [...PAGES],
   worker: ["pages_read", "pages_create", "pages_edit"],
-  runner: ["runner_report", "pages_read", "pages_edit"],
+  runner: ["pages_read", "pages_edit"],
   classifier: [],
   ask: ["pages_read", "studio_list_items"],
 };
@@ -79,7 +79,7 @@ export const LEAN_LOADED: Record<ScopeKind, readonly string[]> = {
   conversation: ["bot_needs_you"],
   lead: [],
   worker: [],
-  runner: ["runner_report"],
+  runner: [],
   classifier: [],
   ask: [],
 };
@@ -164,7 +164,7 @@ export function scopeEntries(scope: Scope, shown: { slim(name: string): Record<s
 
 const GROUP_LABELS: [RegExp, string][] = [
   [/^design(_|$)/, "designs"], [/^(apps|minis)(_|$)/, "apps"], [/^talk(_|$)/, "recordings"], [/^whiteboard(_|$)/, "whiteboards"],
-  [/^code(_|$)/, "VS Code"], [/^workbench(_|$)/, "the workbench"], [/^(schedule|automation_|runner_migrate)/, "schedules"], [/^(bot_skill|bot_history)/, "skills and history"],
+  [/^code(_|$)/, "VS Code"], [/^workbench(_|$)/, "the workbench"], [/^(schedule|automation_)/, "schedules"], [/^(bot_skill|bot_history)/, "skills and history"],
   [/^area(_|$)/, "areas"], [/^(theme|presence)$/, "themes"], [/^(bots_list|bot_tell)$/, "other Bots"], [/^dataset_review$/, "dataset reviews"], [/^bot_/, "the Bot"], [/^pages_/, "pages"], [/^studio_tag/, "tags"], [/^router_/, "model routing"], [/^message_react$/, "reactions"], [/^make_image$/, "images"],
 ];
 

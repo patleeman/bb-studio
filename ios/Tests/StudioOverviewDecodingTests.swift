@@ -31,7 +31,5 @@ final class StudioOverviewDecodingTests: XCTestCase {
         XCTAssertEqual(overview.kinds.first?.plural, "Artifacts")
         XCTAssertEqual(overview.kinds.first?.actions.map(\.id), ["copy"])
         XCTAssertEqual(overview.kinds.first?.actions.first?.result, "toast")
-        XCTAssertEqual(overview.tags?.map(\.id), ["t"])
-        XCTAssertEqual(overview.tags?.first?.color, "#64748b")
     }
 }

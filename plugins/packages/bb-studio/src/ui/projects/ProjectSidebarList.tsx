@@ -27,21 +27,14 @@ import { BotPresence } from "../../presence/ui/BotPresence";
 import type { ProviderCatalogEntry } from "../bot/ProviderStatusMark";
 import { shortAge, type LiveThread } from "../conversations/model";
 import { ProviderMark } from "../conversations/ProviderMark";
-import { useCall, useLive } from "../live";
+import { useCall } from "../live";
+import { cleanText, IDLE_FADE_MS, isLiveRunning } from "./helpers";
 
 export const PROJECTS_SUBPATH = "projects";
 export const projectPath = (projectId: string) =>
   `/plugins/studio/studio/${PROJECTS_SUBPATH}/${encodeURIComponent(projectId)}`;
 
 const EXPANDED_KEY = "bb.studio.expandedProjects";
-const BUSY_LIVE = new Set(["starting", "active", "stopping", "provisioning", "running", "working"]);
-
-function isLiveRunning(t: LiveThread | undefined): boolean {
-  if (!t) return false;
-  if (t.status && BUSY_LIVE.has(t.status)) return true;
-  if (t.runtimeStatus && BUSY_LIVE.has(t.runtimeStatus)) return true;
-  return (t.activeBackgroundAgentCount ?? 0) > 0;
-}
 
 function readExpandedProjects(): Set<string> {
   try {
@@ -64,6 +57,9 @@ function writeExpandedProjects(ids: Set<string>): void {
 
 export interface ProjectSidebarListProps {
   bots: readonly BotSpace[];
+  projects: readonly StudioProjectSummary[];
+  councils: readonly CouncilSummary[];
+  onRefreshProjects: () => void;
   live: ReadonlyMap<string, LiveThread>;
   providers: readonly ProviderCatalogEntry[];
   now: number;
@@ -84,6 +80,9 @@ export interface ProjectSidebarListProps {
  */
 export function ProjectSidebarList({
   bots,
+  projects,
+  councils,
+  onRefreshProjects,
   live: liveThreads,
   providers,
   now,
@@ -96,8 +95,6 @@ export function ProjectSidebarList({
 }: ProjectSidebarListProps) {
   const pathname = usePathname();
   const call = useCall();
-  const projectsLive = useLive("studio_projects_list", { includeArchived: false }, { pollMs: 15_000 });
-  const councilsLive = useLive("councils.list", {}, { pollMs: 15_000 });
   const [expanded, setExpanded] = useState<Set<string>>(readExpandedProjects);
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState("");
@@ -106,7 +103,6 @@ export function ProjectSidebarList({
   const [openMenuId, setOpenMenuId] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
-  const projects = projectsLive.data?.projects ?? [];
   const botsById = useMemo(() => new Map(bots.map((b) => [b.id, b])), [bots]);
   const primaryBotId = useMemo(() => bots.find((b) => b.primary)?.id ?? bots[0]?.id ?? null, [bots]);
 
@@ -125,7 +121,7 @@ export function ProjectSidebarList({
   }, [activeThreadId, projects]);
 
   const groupsByProject = useMemo(() => {
-    const byId = new Map((councilsLive.data?.councils ?? []).map((g) => [g.id, g]));
+    const byId = new Map(councils.map((g) => [g.id, g]));
     const map = new Map<string, CouncilSummary[]>();
     for (const project of projects) {
       const list = (project.groupIds ?? [])
@@ -134,7 +130,7 @@ export function ProjectSidebarList({
       if (list.length > 0) map.set(project.id, list);
     }
     return map;
-  }, [projects, councilsLive.data?.councils]);
+  }, [projects, councils]);
 
   const toggleExpand = useCallback((projectId: string) => {
     setExpanded((prev) => {
@@ -159,14 +155,14 @@ export function ProjectSidebarList({
       const res = await call("studio_projects_create", { name: trimmed });
       setNewName("");
       setCreating(false);
-      projectsLive.refresh();
+      onRefreshProjects();
       openAppPath(projectPath(res.project.id));
     } catch (err) {
       toast.error(errorMessage(err));
     } finally {
       setBusy(false);
     }
-  }, [newName, busy, call, projectsLive]);
+  }, [newName, busy, call, onRefreshProjects]);
 
   const handleRenameSubmit = useCallback(async () => {
     const trimmed = renameDraft.trim();
@@ -178,50 +174,50 @@ export function ProjectSidebarList({
     try {
       await call("studio_projects_update", { projectId: renamingId, name: trimmed });
       setRenamingId(null);
-      projectsLive.refresh();
+      onRefreshProjects();
     } catch (err) {
       toast.error(errorMessage(err));
     } finally {
       setBusy(false);
     }
-  }, [renamingId, renameDraft, busy, call, projectsLive]);
+  }, [renamingId, renameDraft, busy, call, onRefreshProjects]);
 
   const handleArchiveProject = useCallback(
     async (project: StudioProjectSummary) => {
       try {
         await call("studio_projects_archive", { projectId: project.id, archived: true });
-        projectsLive.refresh();
+        onRefreshProjects();
         toast.success(`Archived "${project.name}".`);
       } catch (err) {
         toast.error(errorMessage(err));
       }
     },
-    [call, projectsLive],
+    [call, onRefreshProjects],
   );
 
   const handleDeleteProject = useCallback(
     async (project: StudioProjectSummary) => {
       try {
         await call("studio_projects_delete", { projectId: project.id });
-        projectsLive.refresh();
+        onRefreshProjects();
         toast.success(`Deleted "${project.name}".`);
       } catch (err) {
         toast.error(errorMessage(err));
       }
     },
-    [call, projectsLive],
+    [call, onRefreshProjects],
   );
 
   const handleDetachThread = useCallback(
     async (projectId: string, threadId: string) => {
       try {
         await call("studio_projects_detach_thread", { projectId, threadId });
-        projectsLive.refresh();
+        onRefreshProjects();
       } catch (err) {
         toast.error(errorMessage(err));
       }
     },
-    [call, projectsLive],
+    [call, onRefreshProjects],
   );
 
   const handleMoveThread = useCallback(
@@ -229,12 +225,12 @@ export function ProjectSidebarList({
       try {
         await call("studio_projects_attach_thread", { projectId: toProjectId, threadId });
         await call("studio_projects_detach_thread", { projectId: fromProjectId, threadId });
-        projectsLive.refresh();
+        onRefreshProjects();
       } catch (err) {
         toast.error(errorMessage(err));
       }
     },
-    [call, projectsLive],
+    [call, onRefreshProjects],
   );
 
   return (
@@ -310,7 +306,6 @@ export function ProjectSidebarList({
         const anyRunning = project.runningCount > 0 || activeProjectThreads.some((t) => isLiveRunning(liveThreads.get(t.threadId)));
         const anyNeedsYou = project.needsYouCount > 0 || activeProjectThreads.some((t) => liveThreads.get(t.threadId)?.hasPendingInteraction);
         const anyUnread = project.unreadCount > 0 || activeProjectThreads.some((t) => liveThreads.get(t.threadId)?.isUnread);
-        const IDLE_FADE_MS = 12 * 3_600_000;
         const latestActivity = activeProjectThreads.reduce((max, t) => Math.max(max, t.updatedAt, liveThreads.get(t.threadId)?.updatedAt ?? 0), project.updatedAt);
         const projectIdle = !isSelected && !anyRunning && !anyNeedsYou && !anyUnread && latestActivity > 0 && now - latestActivity > IDLE_FADE_MS;
 
@@ -355,8 +350,9 @@ export function ProjectSidebarList({
                     <>
                       <button
                         type="button"
+                        data-sidebar-nav-item=""
                         onClick={() => openAppPath(href)}
-                        className="flex min-w-0 flex-1 items-center gap-2 text-left"
+                        className="flex min-w-0 flex-1 items-center gap-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring rounded"
                       >
                         <span
                           className={`size-1.5 shrink-0 rounded-full ${
@@ -406,7 +402,7 @@ export function ProjectSidebarList({
                 <ContextMenuItem onSelect={() => openAppPath(href)}>Open project</ContextMenuItem>
                 <ContextMenuItem
                   onSelect={() => {
-                    if (onNewThreadInProject) onNewThreadInProject(project.id, primaryBotId);
+                    if (onNewThreadInProject) onNewThreadInProject(project.id, project.defaultBotId ?? primaryBotId);
                     else openAppPath(href);
                   }}
                 >
@@ -445,8 +441,9 @@ export function ProjectSidebarList({
                     <button
                       key={group.id}
                       type="button"
+                      data-sidebar-nav-item=""
                       onClick={() => openAppPath(groupHref)}
-                      className={`flex h-7 items-center gap-1.5 rounded-md px-1.5 text-left text-[12.5px] transition-colors ${
+                      className={`flex h-7 items-center gap-1.5 rounded-md px-1.5 text-left text-[12.5px] outline-none transition-colors focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring ${
                         active ? "bg-accent text-foreground" : "text-foreground/85 hover:bg-state-hover hover:text-foreground"
                       }`}
                     >
@@ -484,6 +481,7 @@ export function ProjectSidebarList({
                             type="button"
                             data-sidebar-nav-item=""
                             data-thread-id={thread.threadId}
+                            data-needs-you={needsYou ? "" : undefined}
                             data-idle={isIdle ? "" : undefined}
                             data-unread={unread ? "" : undefined}
                             aria-current={active ? "page" : undefined}
@@ -540,15 +538,15 @@ export function ProjectSidebarList({
                             </div>
                             {running ? (
                               <span className="truncate pl-[22px] text-[11px] leading-[15px] text-success">
-                                {thread.latest ? `Working · ${thread.latest.replace(/[#*_`>]+/g, "").replace(/\s+/g, " ").trim()}` : "Working…"}
+                                {thread.latest ? `Working · ${cleanText(thread.latest)}` : "Working…"}
                               </span>
                             ) : needsYou ? (
                               <span className="truncate pl-[22px] text-[11px] leading-[15px] text-warning">
-                                {thread.latest ? `Needs you · ${thread.latest.replace(/[#*_`>]+/g, "").replace(/\s+/g, " ").trim()}` : "Needs you"}
+                                {thread.latest ? `Needs you · ${cleanText(thread.latest)}` : "Needs you"}
                               </span>
                             ) : thread.latest ? (
                               <span className="truncate pl-[22px] text-[11px] leading-[15px] text-muted-foreground/70">
-                                {thread.latest.replace(/[#*_`>]+/g, "").replace(/\s+/g, " ").trim()}
+                                {cleanText(thread.latest)}
                               </span>
                             ) : null}
                           </button>
@@ -652,6 +650,15 @@ export function ProjectSidebarList({
                     </ContextMenu>
                   );
                 })}
+                {activeProjectThreads.length > 10 ? (
+                  <button
+                    type="button"
+                    onClick={() => openAppPath(href)}
+                    className="flex h-6 items-center px-1.5 text-left text-[11px] text-muted-foreground hover:text-foreground"
+                  >
+                    +{activeProjectThreads.length - 10} more
+                  </button>
+                ) : null}
               </div>
             ) : null}
           </div>

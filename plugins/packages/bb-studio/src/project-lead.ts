@@ -22,7 +22,7 @@ import { rpcErrorStatus } from "./kit/server/index";
 import { PERSONAL_LEAD_PROJECT, storedLeadThread } from "./primary-thread";
 import type Database from "better-sqlite3";
 import { z } from "zod";
-import type { ChiefOfStaffView, HeartbeatRun, NewThreadRequestInput, ProjectLeadView } from "./contract";
+import type { HeartbeatRun, NewThreadRequestInput, ProjectLeadView } from "./contract";
 import { heartbeatRunSchema } from "./contract";
 import { fromHeartbeat, localZone } from "./schedule";
 import { threadModel } from "./thread-model";
@@ -191,54 +191,6 @@ export class ProjectLeads {
     return this.storedLead(PERSONAL_PROJECT_ID);
   }
 
-  private chiefView(view: ProjectLeadView): ChiefOfStaffView {
-    return { threadId: view.leadThreadId, run: view.run };
-  }
-
-  /** The personal project's lead, in the Chief of Staff shape. */
-  async chief(): Promise<ChiefOfStaffView> {
-    return this.chiefView(await this.get(PERSONAL_PROJECT_ID));
-  }
-
-  async setChief(threadId: string | null): Promise<ChiefOfStaffView> {
-    return this.chiefView(await this.setLead(PERSONAL_PROJECT_ID, threadId));
-  }
-
-  async setChiefRun(input: { enabled: boolean; cadence: HeartbeatRun["cadence"]; time?: string; cron?: string }): Promise<ChiefOfStaffView> {
-    return this.chiefView(await this.setRun(PERSONAL_PROJECT_ID, input));
-  }
-
-  /**
-   * Puts each Space's lead and heartbeat, queued by the migration, on the
-   * Space's main project: the personal project for the default Space;
-   * otherwise the project the lead thread is in, or the Space's own pick
-   * (`fallback_project_id`) when it has no lead or the lead is gone. A project
-   * that already has a lead keeps it. An enabled heartbeat is provisioned
-   * again by ProjectRuns.repair. A transport error stops here; the next
-   * startup retries the rest.
-   */
-  async finishMoves(): Promise<void> {
-    const db = this.deps.db;
-    const moves = db.prepare("SELECT * FROM space_lead_moves ORDER BY is_default DESC, lead_updated_at DESC, space_id").all() as MoveRow[];
-    for (const move of moves) {
-      const thread = move.lead_thread_id ? await this.thread(move.lead_thread_id) : null;
-      const projectId = move.is_default ? PERSONAL_PROJECT_ID : thread?.projectId ?? move.fallback_project_id;
-      db.transaction(() => {
-        db.prepare("DELETE FROM space_lead_moves WHERE space_id = ?").run(move.space_id);
-        if (!projectId || this.storedLead(projectId) || db.prepare("SELECT 1 FROM project_runs WHERE project_id = ?").get(projectId)) return;
-        const lead = thread && !this.ledBy(thread.id) ? thread.id : null;
-        if (lead) {
-          db.prepare("INSERT INTO project_leads (project_id, lead_thread_id, created_at, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT (project_id) DO UPDATE SET lead_thread_id = excluded.lead_thread_id")
-            .run(projectId, lead, move.lead_updated_at, move.lead_updated_at);
-        }
-        if (move.cadence) {
-          db.prepare("INSERT INTO project_runs (project_id, enabled, cadence, time, cron, automation_id, automation_project_id) VALUES (?, ?, ?, ?, ?, NULL, NULL)")
-            .run(projectId, lead && move.enabled ? 1 : 0, move.cadence, move.time, move.cron);
-        }
-      })();
-    }
-  }
-
   handoff(threadId: string, request: NewThreadRequestInput): Promise<{ threadId: string }> {
     const db = this.deps.db;
     const ledProject = (db.prepare("SELECT project_id FROM project_leads WHERE lead_thread_id = ? UNION SELECT project_id FROM project_thread_handoffs WHERE old_thread_id = ? AND lead = 1 AND project_id IS NOT NULL").get(threadId, threadId) as { project_id: string } | undefined)?.project_id ?? null;
@@ -283,10 +235,6 @@ export class ProjectLeads {
   }
 }
 
-type MoveRow = {
-  space_id: string; is_default: number; lead_thread_id: string | null; lead_updated_at: number; fallback_project_id: string | null;
-  enabled: number | null; cadence: HeartbeatRun["cadence"] | null; time: string | null; cron: string | null;
-};
 type RunRow = Omit<HeartbeatRun, "cron"> & { cron: string | null; project_id: string; enabled: number | boolean; automation_id: string | null; automation_project_id: string | null; lead_thread_id: string | null };
 
 /** A heartbeat's settings and identity; Studio's scheduler owns when it runs. */

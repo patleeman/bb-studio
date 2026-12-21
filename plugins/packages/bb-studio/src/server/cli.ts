@@ -31,7 +31,7 @@ import { runThemeCli } from "../theme/cli";
 import type { ForestWeather } from "../theme/forest/weather";
 import type { ThemeService } from "../theme/service";
 import { readPreview, readView, writePreview, writeView } from "../theme/tonight/contract";
-import { botCli, BOT_USAGE, moveProviderCli, MOVE_USAGE, runnerCli, RUNNER_USAGE, toolDeliveryCli, TOOL_DELIVERY_USAGE } from "../provider-move/cli";
+import { botCli, BOT_USAGE, moveProviderCli, MOVE_USAGE, toolDeliveryCli, TOOL_DELIVERY_USAGE } from "../provider-move/cli";
 import type { MoveProviderService } from "../provider-move/service";
 import type { ToolDeliveryStore } from "../tool-delivery";
 import { MAIN_MIGRATE_USAGE, mainMigrateCli, type MainMoves } from "../bot/main-move";
@@ -76,7 +76,6 @@ export interface StudioCliDeps {
   themeBot: (ref: string | null | undefined, fallback: string | undefined) => { id: string; name: string } | string;
   listItems: (options: { projectId: string | null; threadId?: string; all: boolean; kind?: string; tag?: string; query?: string }) => Promise<{ picked: unknown[] } & Record<string, unknown>>;
   formatList: (result: never) => string;
-  overview: () => Promise<{ items: { tags: string[] }[]; tags: { id: string; name: string }[] }>;
   starredItems: () => Promise<StarredItemView[]>;
   resolveProject: (ref: string) => Promise<string | null>;
   moveItemsReport: (refs: readonly string[], target: { projectId: string | null }, label: string) => Promise<string[]>;
@@ -109,7 +108,6 @@ export function registerStudioCli({
   themeBot,
   listItems,
   formatList,
-  overview,
   starredItems,
   resolveProject,
   moveItemsReport,
@@ -121,8 +119,7 @@ export function registerStudioCli({
     commands: [
       { name: "settings", summary: "List, read and change Studio's settings (API keys: bb plugin config studio)", usage: SETTINGS_USAGE },
       { name: "decisions", summary: "Jev, fallback model and Smart Queue", usage: "bb studio decisions <status|recent|classify|check|fallback>" },
-      { name: "list", summary: "List items in the current project and global ones", usage: "bb studio list [query…] [--all] [--json], e.g. bb studio list kind:page -tag:draft pricing, or family:app for every app" },
-      { name: "tags", summary: "List tags and how many items have each", usage: "bb studio tags" },
+      { name: "list", summary: "List items in the current project and global ones", usage: "bb studio list [query…] [--all] [--json], e.g. bb studio list kind:page pricing, or family:app for every app" },
       { name: "starred", summary: "List starred items, newest-starred first", usage: "bb studio starred [--json]" },
       { name: "move", summary: "Move items to a project", usage: "bb studio move <item-link|plugin:id>… --project <name|id|global>" },
       { name: "providers", summary: "Show which Studio add-ons are installed and ready", usage: "bb studio providers" },
@@ -142,7 +139,6 @@ export function registerStudioCli({
       { name: "presence", summary: "List, show, check, create, update, apply and delete Bot presences", usage: "bb studio presence <list|show|create|update|apply|check|delete|template> …" },
       { name: "move-provider", summary: "Move threads to another provider with their history; status and verify", usage: MOVE_USAGE },
       { name: "bot", summary: "A Bot's default model for new conversations", usage: BOT_USAGE },
-      { name: "runner", summary: "Move runners' threads to another provider", usage: RUNNER_USAGE },
       { name: "main-migrate", summary: "Move a Bot's Main (and conversations) to another machine; status and rollback", usage: MAIN_MIGRATE_USAGE },
       { name: "tool-delivery", summary: "How each provider's sessions get Studio's on-demand tools", usage: TOOL_DELIVERY_USAGE },
     ],
@@ -160,23 +156,22 @@ export function registerStudioCli({
       if (argv[0] === "presence") return runPresenceCli(argv.slice(1), { service: presenceService, readFile: (path) => readTextFile(cliPath(path, ctx.cwd), "utf8"), resolveBot: async (ref) => themeBot(ref, await selfBot(ctx.threadId ?? undefined)) });
       if (argv[0] === "theme") return runThemeCli(argv.slice(1), { service: themeService, readFile: (path) => readTextFile(cliPath(path, ctx.cwd), "utf8"), resolveBot: async (ref) => themeBot(ref, await selfBot(ctx.threadId ?? undefined)), weather: { sky: () => forestWeather.sky(Intl.DateTimeFormat().resolvedOptions().timeZone ?? null), setCity: (city) => forestWeather.setCity(city) }, sky: { place: () => forestWeather.place(Intl.DateTimeFormat().resolvedOptions().timeZone ?? null), preview: () => readPreview(bb.storage.kv), setPreview: (at) => writePreview(bb.storage.kv, at), view: () => readView(bb.storage.kv), setView: (view) => writeView(bb.storage.kv, view), now: () => Date.now(), zoneOffsetMinutes: () => -new Date().getTimezoneOffset() } });
       if (argv[0] === "main-migrate") return mainMoves ? mainMigrateCli(argv.slice(1), mainMoves, ctx.threadId ?? null) : { exitCode: 1, stderr: "Main moves aren't loaded.\n" };
-      if (argv[0] === "move-provider" || argv[0] === "bot" || argv[0] === "runner" || argv[0] === "tool-delivery") {
+      if (argv[0] === "move-provider" || argv[0] === "bot" || argv[0] === "tool-delivery") {
         const moveDeps = { service: moveProvider, toolDelivery, callerThreadId: ctx.threadId ?? null };
         if (argv[0] === "move-provider") return moveProviderCli(argv.slice(1), moveDeps);
         if (argv[0] === "bot") return botCli(argv.slice(1), moveDeps);
-        if (argv[0] === "tool-delivery") return toolDeliveryCli(argv.slice(1), moveDeps);
-        return runnerCli(argv.slice(1), { ...moveDeps, runners: (botRef) => moveProvider.runners(botRef) });
+        return toolDeliveryCli(argv.slice(1), moveDeps);
       }
       if (argv[0] === "pages") return argv[1] === "explore" ? explore.cli(argv.slice(2), ctx) : pages.cli(argv.slice(1), ctx);
       const { command, rest: raw } = subcommand(argv);
       const USAGE: Record<string, string> = {
-        list: "bb studio list [query…] [--all] [--json] [--kind <kind>] [--tag <tag>] [--query <text>]",
+        list: "bb studio list [query…] [--all] [--json] [--kind <kind>] [--query <text>]",
         move: "bb studio move <item-link|plugin:id>… --project <name|id|global>",
         backup: "bb studio backup [--out <file|folder>]",
         restore: "bb studio restore <file> [--dry-run | --yes]",
       };
       const SPECS: Record<string, CliSpec> = {
-        list: { flags: ["--json", "--all"], options: ["--kind", "--tag", "--query"] },
+        list: { flags: ["--json", "--all"], options: ["--kind", "--query"] },
         starred: { flags: ["--json"] },
         health: { flags: ["--json"] },
         setup: { flags: ["--json"] },
@@ -185,7 +180,7 @@ export function registerStudioCli({
         restore: { flags: ["--dry-run", "--yes"] },
       };
       const parsed = parseCliArgs(raw, SPECS[command ?? ""] ?? {});
-      const known = ["list", "tags", "starred", "move", "providers", "health", "setup", "reindex", "backup", "restore"].includes(command ?? "");
+      const known = ["list", "starred", "move", "providers", "health", "setup", "reindex", "backup", "restore"].includes(command ?? "");
       if (!parsed.ok && known) return usage(`${USAGE[command!] ?? `bb studio ${command}`}\n${parsed.error}`);
       const rest = parsed.ok ? parsed.positional : [];
       const flag = (name: string) => parsed.ok && parsed.flags.has(name);
@@ -194,17 +189,11 @@ export function registerStudioCli({
         switch (command) {
           case "list": {
             const json = flag("--json");
-            const options = { all: flag("--all"), kind: option("--kind"), tag: option("--tag"), query: option("--query") };
+            const options = { all: flag("--all"), kind: option("--kind"), query: option("--query") };
             const query = [options.query, ...rest.map(queryArg)].filter(Boolean).join(" ");
             const result = await listItems({ projectId: ctx.projectId ?? null, threadId: ctx.threadId ?? undefined, ...options, query });
             if (json) return { exitCode: 0, stdout: `${JSON.stringify(result.picked.slice(0, MAX_LISTED), null, 2)}\n` };
             return { exitCode: 0, stdout: `${formatList(result as never)}\n` };
-          }
-          case "tags": {
-            const { items, tags: allTags } = await overview();
-            if (!allTags.length) return { exitCode: 0, stdout: "No tags yet.\n" };
-            const lines = allTags.map((tag) => `#${tag.name}\t${items.filter((item) => item.tags.includes(tag.id)).length}`);
-            return { exitCode: 0, stdout: `${lines.join("\n")}\n` };
           }
           case "starred": {
             const starred = await starredItems();
@@ -265,7 +254,7 @@ export function registerStudioCli({
             return { exitCode: 0, stdout: `Indexed ${count} Studio items.\n` };
           }
           default:
-            return usage("bb studio <list|tags|starred|move|providers|health|setup|reindex|backup|restore|pages|artifacts|whiteboards|designs|recordings|theme|presence|decisions> …");
+            return usage("bb studio <list|starred|move|providers|health|setup|reindex|backup|restore|pages|artifacts|whiteboards|designs|recordings|theme|presence|decisions> …");
         }
       } catch (error) {
         return { exitCode: 1, stderr: `${errorText(error)}\n` };

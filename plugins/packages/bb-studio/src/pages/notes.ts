@@ -13,7 +13,7 @@ import type Database from "better-sqlite3";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { untitled } from "../kit/format";
 import { actorColor } from "./actors";
-import { HUMAN_USER_ID, pagePath, PLUGIN_ID } from "./constants";
+import { HUMAN_USER_ID, pagePath } from "./constants";
 import { readMarkdown } from "./doc";
 import { rpcContract, SEND_INLINE_LIMIT, type NoteSendMode, type NoteState, type NoteView } from "./notes-contract";
 import { truncate, type PagesService } from "./service";
@@ -92,11 +92,6 @@ export function draftToMarkdown(text: string): string {
 export interface NotesDeps {
   db: Database.Database;
   service: PagesService;
-  tags: {
-    ensure(name: string): { id: string };
-    apply(items: readonly { pluginId: string; id: string }[], add: readonly string[], remove: readonly string[]): void;
-    forget(pluginId: string, ids: readonly string[]): void;
-  };
   threads: {
     get(threadId: string): Promise<{ title?: string | null; projectId?: string | null }>;
     send(threadId: string, input: { text: string; agentOnly?: boolean }[]): Promise<void>;
@@ -242,11 +237,6 @@ export class Notes {
       if (winner) return this.append(winner, markdown);
       throw error;
     }
-    try {
-      this.deps.tags.apply([{ pluginId: PLUGIN_ID, id: page.id }], [this.deps.tags.ensure(NOTES_TAG).id], []);
-    } catch {
-      // The note works untagged.
-    }
     this.deps.linkThread?.(page.id, input.threadId, "open");
     this.changed(row);
     return { note: this.view(row)!, appended: false };
@@ -336,13 +326,8 @@ export class Notes {
   discard(pageId: string): boolean {
     if (this.sending.has(pageId)) throw new Error("This note is being sent; wait for it to finish.");
     const row = this.requireOpen(pageId);
-    const ids = this.deps.service.deletePage(pageId);
+    this.deps.service.deletePage(pageId);
     this.deps.db.prepare("DELETE FROM page_notes WHERE page_id = ?").run(pageId);
-    try {
-      this.deps.tags.forget(PLUGIN_ID, ids);
-    } catch {
-      // Studio prunes tags of items its providers stop listing.
-    }
     this.changed(row);
     return true;
   }

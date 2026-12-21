@@ -7,7 +7,6 @@ import { restoreDecision, mapProject } from "../kit/backup";
 import { backupSectionDir, runBackup, runRestore, type BackupHandlers } from "../kit/server/index";
 import { zipFiles } from "../export-zip";
 import { MIGRATIONS } from "../migrations";
-import { TagStore } from "../tags";
 import { StudioServices } from "../services";
 import { BackupService, formatRestore, mapProjects, restoreFailed } from "./service";
 import { studioDataBackup } from "./studio-data";
@@ -90,12 +89,10 @@ it("maps projects by id, Personal, path, then a unique name", () => {
 it("backs up every add-on and Studio's data, then restores it on another BB without duplicates", async () => {
   const sourceDir = await temp();
   const sourceDb = studioDb();
-  const tags = new TagStore(sourceDb);
   const services = new StudioServices(sourceDb);
   sourceDb.prepare("INSERT INTO project_leads (project_id, lead_thread_id, created_at, updated_at) VALUES ('p_old', 'thr_lead', 1, 1)").run();
   sourceDb.prepare("INSERT INTO project_runs (project_id, enabled, cadence, time, cron, automation_id, automation_project_id) VALUES ('p_old', 1, 'daily', '09:00', NULL, 'a1', 'p_old')").run();
-  const tag = tags.ensure("draft");
-  tags.apply([{ pluginId: "notes", id: "n1" }], [tag.id], []);
+  sourceDb.prepare("INSERT INTO stars (plugin_id, item_id, starred_at) VALUES ('notes', 'n1', 100)").run();
   services.addComment({ ref: { pluginId: "notes", id: "n1" }, parentId: null, anchor: null, actor: { kind: "user" }, body: "Check this" });
   services.linkThread({ threadId: "thr_saved", ref: { pluginId: "notes", id: "n1" }, role: "created", state: "idle", createdAt: 1, updatedAt: 1, metadata: {} });
   services.replaceLinks({ pluginId: "notes", id: "n1" }, "notes", [{ from: { pluginId: "notes", id: "n1" }, to: { pluginId: "notes", id: "n2" }, kind: "related", source: "notes" }]);
@@ -143,7 +140,7 @@ it("backs up every add-on and Studio's data, then restores it on another BB with
 
   const plan = await target.restore(file, { dryRun: true });
   expect(targetNotes.size).toBe(0);
-  expect(new TagStore(targetDb).list()).toEqual([]);
+  expect(targetDb.prepare("SELECT * FROM stars").all()).toEqual([]);
   expect(plan.sections.find((section) => section.pluginId === "notes")?.report).toMatchObject({ created: 2, unmapped: 1 });
   expect(plan.projects.unmapped).toEqual([{ name: "Gone", path: "/gone" }]);
   expect(formatRestore(plan)).toMatch(/Dry run/);
@@ -152,8 +149,7 @@ it("backs up every add-on and Studio's data, then restores it on another BB with
   expect(restoreFailed(done)).toBe(false);
   expect(targetNotes.get("n1")?.projectId).toBe("p_new");
   expect(targetNotes.get("n2")?.projectId).toBeNull();
-  const restoredTag = new TagStore(targetDb).list().find((each) => each.name === "draft")!;
-  expect(new TagStore(targetDb).assignments().get("notes:n1")).toEqual([restoredTag.id]);
+  expect(targetDb.prepare("SELECT plugin_id, item_id FROM stars").all()).toEqual([{ plugin_id: "notes", item_id: "n1" }]);
   // The lead's thread isn't on this BB; its heartbeat settings come back, off.
   expect(targetDb.prepare("SELECT * FROM project_leads").all()).toEqual([]);
   expect(targetDb.prepare("SELECT project_id, enabled, cadence, automation_id FROM project_runs").all()).toEqual([{ project_id: "p_new", enabled: 0, cadence: "daily", automation_id: null }]);
@@ -164,7 +160,7 @@ it("backs up every add-on and Studio's data, then restores it on another BB with
   const again = await target.restore(file, { dryRun: false });
   for (const section of again.sections.filter((each) => each.report)) expect(section.report).toMatchObject({ created: 0, updated: 0, failed: 0 });
   expect(targetNotes.size).toBe(2);
-  expect(new TagStore(targetDb).list()).toHaveLength(1);
+  expect(targetDb.prepare("SELECT * FROM stars").all()).toHaveLength(1);
   expect(targetServices.comments({ pluginId: "notes", id: "n1" })).toHaveLength(1);
 });
 

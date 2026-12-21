@@ -3,7 +3,6 @@
 // next, and the area colours the calendar, Runners and Paused share. Pure, so
 // it's tested without a browser. Plain language only: no cron strings, ids or
 // token counts.
-import type { RunnerView } from "../../contract";
 import { chainGroups, clockWords, groupName, isGroup, minuteOfDay, plainError, runStatus, startOfDay, type CalendarEvent, type CalendarSource } from "./calendar";
 
 const MINUTE = 60_000;
@@ -259,7 +258,7 @@ export function agoWords(at: number, now = Date.now()): string {
   return new Date(at).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 /** Runner rows' right side on the page: working now, failed, paused, or "Quiet · 9 h ago". */
-export function runnerState(runner: RunnerView, now = Date.now()): { text: string; tone?: "failed" | "working" } {
+export function runnerState(runner: { running?: boolean; state: string; lastRunStatus?: string | null; lastRunAt: number | null; nextRunAt: number | null; lastReportAt: number | null }, now = Date.now()): { text: string; tone?: "failed" | "working" } {
   if (runner.running) return { text: "Working now", tone: "working" };
   if (runner.state === "paused") return { text: "Paused" };
   const failed = /fail|error/i.test(runner.lastRunStatus ?? "");

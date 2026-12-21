@@ -1,9 +1,9 @@
 // What the Studio sidebar lists, from Studio's overview and its tabs: the
 // starred count, the kinds (with item counts; artifacts and mini apps are one
-// Apps row), tags, pinned items and recent ones.
+// Apps row), pinned items and recent ones.
 // Pure, so the grouping is tested directly.
 import type { CollectionItem } from "../kit/app/index";
-import type { ProviderView, TabView, TagView } from "../contract";
+import type { ProviderView, TabView } from "../contract";
 import { formatQuery } from "../query";
 import { typeOfKind } from "../item-model";
 import { ARTIFACT_ICON } from "../artifacts/shared";
@@ -12,13 +12,11 @@ const STUDIO_PLUGIN = "studio";
 export const APPS_QUERY = formatQuery({ filters: [{ field: "family", value: "app" }], text: "" });
 
 export interface SidebarKind { pluginId: string; id: string; label: string; icon: string; count: number; query: string }
-export interface SidebarTag { id: string; name: string; color: string; count: number; query: string }
 export interface SidebarItem { key: string; title: string; icon: string | null; kindIcon: string; href: string }
 export interface StudioSidebarModel {
   /** How many live items are starred. */
   starred: number;
   kinds: SidebarKind[];
-  tags: SidebarTag[];
   pinned: SidebarItem[];
   recent: SidebarItem[];
 }
@@ -33,7 +31,6 @@ export const IN_PAGE_KINDS: ReadonlySet<string> = new Set<string>();
 export const RECENT_LIMIT = 15;
 
 const kindQuery = (id: string) => formatQuery({ filters: [{ field: "kind", value: id }], text: "" });
-const tagQuery = (name: string) => formatQuery({ filters: [{ field: "tag", value: name }], text: "" });
 
 function mergeApps(kinds: readonly SidebarKind[]): SidebarKind[] {
   const apps = kinds.filter((kind) => typeOfKind(kind.pluginId, kind.id)?.family === "app");
@@ -43,7 +40,7 @@ function mergeApps(kinds: readonly SidebarKind[]): SidebarKind[] {
 }
 
 export function studioSidebarModel(
-  data: { providers: ProviderView[]; items: CollectionItem[]; tags: TagView[] },
+  data: { providers: ProviderView[]; items: CollectionItem[] },
   tabs: TabView[],
   off: ReadonlySet<string> = new Set(),
 ): StudioSidebarModel {
@@ -65,7 +62,6 @@ export function studioSidebarModel(
     .map(({ kind }) => kind);
   const kinds = mergeApps(allKinds.filter((kind) => !IN_PAGE_KINDS.has(kind.id)));
   const iconOf = new Map(allKinds.map((kind) => [`${kind.pluginId}:${kind.id}`, kind.icon]));
-  const tags = data.tags.map((tag) => ({ ...tag, count: count((item) => (item.tags ?? []).includes(tag.id)), query: tagQuery(tag.name) }));
   const pinned = tabs.filter((tab) => tab.pinned).map((tab) => ({ key: `${tab.pluginId}:${tab.id}`, title: tab.title, icon: tab.icon, kindIcon: tab.kindIcon, href: tab.href }));
   const pinnedKeys = new Set(pinned.map((item) => item.key));
   const recent = live
@@ -73,5 +69,5 @@ export function studioSidebarModel(
     .sort((a, b) => b.updatedAt - a.updatedAt)
     .slice(0, RECENT_LIMIT)
     .map((item) => ({ key: `${item.pluginId}:${item.id}`, title: item.title, icon: item.icon, kindIcon: iconOf.get(`${item.pluginId}:${item.kind}`)!, href: item.href }));
-  return { starred: count((item) => item.starredAt != null), kinds, tags, pinned, recent };
+  return { starred: count((item) => item.starredAt != null), kinds, pinned, recent };
 }

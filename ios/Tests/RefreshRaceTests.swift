@@ -7,7 +7,7 @@ final class RefreshRaceTests: XCTestCase {
     private let server = URL(string: "https://refresh-race.invalid")!
 
     @MainActor
-    func testCancelledStudioReloadKeepsTagsInsteadOfFallingBack() async {
+    func testCancelledStudioReloadKeepsViaStudioInsteadOfFallingBack() async {
         let original = BBClient.storedServerURL
         defer { BBClient.storedServerURL = original }
         BBClient.storedServerURL = server
@@ -21,8 +21,7 @@ final class RefreshRaceTests: XCTestCase {
             if path.hasSuffix("/studio/rpc/overview") {
                 if cancelOverview.value { throw URLError(.cancelled) }
                 return (200, Data(#"""
-                    {"ok":true,"result":{"items":[{"pluginId":"pages","id":"p1","kind":"page","title":"Plan","createdAt":1,"updatedAt":2}],
-                    "tags":[{"id":"t1","name":"Work","color":"#ff0000"}]}}
+                    {"ok":true,"result":{"items":[{"pluginId":"pages","id":"p1","kind":"page","title":"Plan","createdAt":1,"updatedAt":2}]}}
                     """#.utf8))
             }
             // The fallback would list pages directly; it must not be reached.
@@ -30,13 +29,10 @@ final class RefreshRaceTests: XCTestCase {
             return (404, Data())
         }
         await store.load(client)
-        XCTAssertEqual(store.tags.map(\.id), ["t1"])
         XCTAssertTrue(store.viaStudio)
 
         cancelOverview.value = true
         await store.load(client)
-        XCTAssertEqual(store.tags.map(\.id), ["t1"])
-        XCTAssertTrue(store.supportsTags)
         XCTAssertTrue(store.viaStudio)
         XCTAssertEqual(store.items.map(\.itemId), ["p1"])
     }

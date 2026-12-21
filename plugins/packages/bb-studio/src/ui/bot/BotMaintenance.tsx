@@ -91,7 +91,6 @@ export function BotMaintenance({ botId, heading = true }: { botId: string; headi
                   {last.suggestions.map((suggestion, i) => (
                     <li key={i} className="flex min-w-0 items-center gap-2">
                       <span className="min-w-0 flex-1 text-sm">{suggestion.text}</span>
-                      {suggestion.threadId && suggestion.automationId ? <button type="button" className={GHOST_BUTTON} disabled={busy} onClick={() => void act("bot_runner_adopt", { threadId: suggestion.threadId!, automationId: suggestion.automationId! })}>Adopt</button> : null}
                     </li>
                   ))}
                 </Group>

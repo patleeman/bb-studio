@@ -180,21 +180,42 @@ export class StudioProjectStore {
     // Reassigning a Project's Bot proxies all Project-owned automations & output to the new Bot.
     if (nextDefaultBot && nextDefaultBot !== cur.default_bot_id) {
       try {
-        const botRow = this.db.prepare("SELECT thread_id FROM bots WHERE id = ?").get(nextDefaultBot) as { thread_id: string | null } | undefined;
+        const nextBotRow = this.db.prepare("SELECT thread_id FROM bots WHERE id = ?").get(nextDefaultBot) as { thread_id: string | null } | undefined;
+        const prevBotRow = cur.default_bot_id
+          ? (this.db.prepare("SELECT thread_id FROM bots WHERE id = ?").get(cur.default_bot_id) as { thread_id: string | null } | undefined)
+          : undefined;
         this.db
           .prepare("UPDATE bot_automations SET bot_id = ?, updated_at = ? WHERE studio_project_id = ?")
           .run(nextDefaultBot, ts, cur.id);
-        if (botRow?.thread_id) {
-          this.db
-            .prepare("UPDATE bot_automations SET target_thread_id = ?, updated_at = ? WHERE studio_project_id = ? AND target = 'main'")
-            .run(botRow.thread_id, ts, cur.id);
+        if (nextBotRow?.thread_id) {
+          if (prevBotRow?.thread_id) {
+            this.db
+              .prepare(
+                "UPDATE bot_automations SET target_thread_id = ?, updated_at = ? WHERE studio_project_id = ? AND (target = 'main' OR target_thread_id = ?)",
+              )
+              .run(nextBotRow.thread_id, ts, cur.id, prevBotRow.thread_id);
+          } else {
+            this.db
+              .prepare("UPDATE bot_automations SET target_thread_id = ?, updated_at = ? WHERE studio_project_id = ? AND target = 'main'")
+              .run(nextBotRow.thread_id, ts, cur.id);
+          }
         }
-      } catch {
-        // ignore if bot_automations table absent in isolated unit tests
+      } catch (err) {
+        console.warn(`[studio] Failed to proxy project ${cur.id} automations to bot ${nextDefaultBot}:`, err);
       }
     }
     this.changed();
     return this.getRow(cur.id)!;
+  }
+
+  /** Updates only `status_summary` without bumping `updated_at` (used by background status refresh). */
+  updateStatusSummary(projectId: string, statusSummary: string): void {
+    const cur = this.getRow(projectId);
+    if (!cur) throw new Error(`Project not found: ${projectId}`);
+    this.db
+      .prepare("UPDATE studio_projects SET status_summary = ? WHERE id = ?")
+      .run(statusSummary.trim(), cur.id);
+    this.changed();
   }
 
   setArchived(projectId: string, archived: boolean): void {
@@ -210,7 +231,15 @@ export class StudioProjectStore {
   delete(projectId: string): void {
     const cur = this.getRow(projectId);
     if (!cur) throw new Error(`Project not found: ${projectId}`);
-    this.db.prepare("DELETE FROM studio_projects WHERE id = ?").run(cur.id);
+    this.db.transaction(() => {
+      this.db.prepare("DELETE FROM studio_project_threads WHERE project_id = ?").run(cur.id);
+      this.db.prepare("DELETE FROM studio_project_items WHERE project_id = ?").run(cur.id);
+      this.db.prepare("DELETE FROM studio_project_repos WHERE project_id = ?").run(cur.id);
+      this.db.prepare("DELETE FROM studio_project_worklog WHERE project_id = ?").run(cur.id);
+      this.db.prepare("DELETE FROM studio_project_notes WHERE project_id = ?").run(cur.id);
+      this.db.prepare("UPDATE bot_automations SET studio_project_id = NULL WHERE studio_project_id = ?").run(cur.id);
+      this.db.prepare("DELETE FROM studio_projects WHERE id = ?").run(cur.id);
+    })();
     this.changed();
   }
 
@@ -547,8 +576,17 @@ export class StudioProjectStore {
     this.changed();
   }
 
-  private async buildSummary(row: ProjectRow, threadFacts: Map<string, LiveThreadFact>): Promise<StudioProjectSummary> {
-    const threadLinks = this.threadIdsForProject(row.id);
+  private buildSummary(
+    row: ProjectRow,
+    threadFacts: Map<string, LiveThreadFact>,
+    preloaded?: {
+      threadLinks?: Array<{ threadId: string; attachedAt: number }>;
+      itemCount?: number;
+      repoCount?: number;
+      groupIds?: string[];
+    },
+  ): StudioProjectSummary {
+    const threadLinks = preloaded?.threadLinks ?? this.threadIdsForProject(row.id);
     const threads: StudioProjectThreadView[] = threadLinks
       .map((link) => {
         const fact = threadFacts.get(link.threadId);
@@ -572,18 +610,19 @@ export class StudioProjectStore {
         return rank(a.status) - rank(b.status) || b.updatedAt - a.updatedAt;
       });
     const activeThreads = threads.filter((t) => !t.archived);
-    const itemCount = (
-      this.db.prepare("SELECT COUNT(*) AS c FROM studio_project_items WHERE project_id = ?").get(row.id) as { c: number }
-    ).c;
-    const repoCount = (
-      this.db.prepare("SELECT COUNT(*) AS c FROM studio_project_repos WHERE project_id = ?").get(row.id) as { c: number }
-    ).c;
-
-    const groupIds = (
-      this.db
-        .prepare("SELECT item_key FROM studio_project_items WHERE project_id = ? AND item_key LIKE 'councils:%' ORDER BY attached_at DESC")
-        .all(row.id) as Array<{ item_key: string }>
-    ).map((r) => r.item_key.slice("councils:".length));
+    const itemCount =
+      preloaded?.itemCount ??
+      (this.db.prepare("SELECT COUNT(*) AS c FROM studio_project_items WHERE project_id = ?").get(row.id) as { c: number }).c;
+    const repoCount =
+      preloaded?.repoCount ??
+      (this.db.prepare("SELECT COUNT(*) AS c FROM studio_project_repos WHERE project_id = ?").get(row.id) as { c: number }).c;
+    const groupIds =
+      preloaded?.groupIds ??
+      (
+        this.db
+          .prepare("SELECT item_key FROM studio_project_items WHERE project_id = ? AND item_key LIKE 'councils:%' ORDER BY attached_at DESC")
+          .all(row.id) as Array<{ item_key: string }>
+      ).map((r) => r.item_key.slice("councils:".length));
 
     return {
       id: row.id,
@@ -611,14 +650,66 @@ export class StudioProjectStore {
 
   async listViews(includeArchived = false): Promise<{ projects: StudioProjectSummary[] }> {
     const rows = this.listRows(includeArchived);
+    if (rows.length === 0) return { projects: [] };
+
+    // Batch-load threads, item counts, group IDs, and repo counts across all projects in O(1) SQL queries.
+    const threadsByProject = new Map<string, Array<{ threadId: string; attachedAt: number }>>();
     const allThreadIds = new Set<string>();
-    for (const row of rows) {
-      for (const link of this.threadIdsForProject(row.id)) allThreadIds.add(link.threadId);
+    const projectIds = new Set(rows.map((r) => r.id));
+    const allThreadRows = this.db
+      .prepare("SELECT project_id, thread_id AS threadId, attached_at AS attachedAt FROM studio_project_threads ORDER BY attached_at DESC")
+      .all() as Array<{ project_id: string; threadId: string; attachedAt: number }>;
+    for (const r of allThreadRows) {
+      if (!projectIds.has(r.project_id)) continue;
+      let list = threadsByProject.get(r.project_id);
+      if (!list) {
+        list = [];
+        threadsByProject.set(r.project_id, list);
+      }
+      list.push({ threadId: r.threadId, attachedAt: r.attachedAt });
+      allThreadIds.add(r.threadId);
     }
-    const threadFacts = allThreadIds.size > 0 && this.deps.resolveThreads
-      ? await this.deps.resolveThreads([...allThreadIds])
-      : new Map<string, LiveThreadFact>();
-    const projects = await Promise.all(rows.map((row) => this.buildSummary(row, threadFacts)));
+
+    const itemCounts = new Map<string, number>();
+    for (const r of this.db
+      .prepare("SELECT project_id, COUNT(*) AS c FROM studio_project_items GROUP BY project_id")
+      .all() as Array<{ project_id: string; c: number }>) {
+      itemCounts.set(r.project_id, r.c);
+    }
+
+    const groupIdsByProject = new Map<string, string[]>();
+    for (const r of this.db
+      .prepare("SELECT project_id, item_key FROM studio_project_items WHERE item_key LIKE 'councils:%' ORDER BY attached_at DESC")
+      .all() as Array<{ project_id: string; item_key: string }>) {
+      if (!projectIds.has(r.project_id)) continue;
+      let list = groupIdsByProject.get(r.project_id);
+      if (!list) {
+        list = [];
+        groupIdsByProject.set(r.project_id, list);
+      }
+      list.push(r.item_key.slice("councils:".length));
+    }
+
+    const repoCounts = new Map<string, number>();
+    for (const r of this.db
+      .prepare("SELECT project_id, COUNT(*) AS c FROM studio_project_repos GROUP BY project_id")
+      .all() as Array<{ project_id: string; c: number }>) {
+      repoCounts.set(r.project_id, r.c);
+    }
+
+    const threadFacts =
+      allThreadIds.size > 0 && this.deps.resolveThreads
+        ? await this.deps.resolveThreads([...allThreadIds])
+        : new Map<string, LiveThreadFact>();
+
+    const projects = rows.map((row) =>
+      this.buildSummary(row, threadFacts, {
+        threadLinks: threadsByProject.get(row.id) ?? [],
+        itemCount: itemCounts.get(row.id) ?? 0,
+        repoCount: repoCounts.get(row.id) ?? 0,
+        groupIds: groupIdsByProject.get(row.id) ?? [],
+      }),
+    );
     projects.sort(
       (a, b) =>
         Number(b.needsYouCount > 0) - Number(a.needsYouCount > 0) ||
@@ -632,10 +723,11 @@ export class StudioProjectStore {
     const row = this.getRow(idOrSlug);
     if (!row) return null;
     const threadLinks = this.threadIdsForProject(row.id);
-    const threadFacts = threadLinks.length > 0 && this.deps.resolveThreads
-      ? await this.deps.resolveThreads(threadLinks.map((t) => t.threadId))
-      : new Map<string, LiveThreadFact>();
-    const summary = await this.buildSummary(row, threadFacts);
+    const threadFacts =
+      threadLinks.length > 0 && this.deps.resolveThreads
+        ? await this.deps.resolveThreads(threadLinks.map((t) => t.threadId))
+        : new Map<string, LiveThreadFact>();
+    const summary = this.buildSummary(row, threadFacts, { threadLinks });
     const itemLinks = this.db
       .prepare("SELECT item_key AS itemKey, attached_at AS attachedAt FROM studio_project_items WHERE project_id = ? ORDER BY attached_at DESC")
       .all(row.id) as Array<{ itemKey: string; attachedAt: number }>;

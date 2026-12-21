@@ -47,7 +47,14 @@ import {
 import { hideBlockCaret, scheduleBlockCaretUpdate, updateBlockCaret } from "./vim-caret";
 
 export type VimMode = "normal" | "insert" | "visual" | "visual-line" | "command" | "search";
-export type VimPane = "sidebar" | "chat" | "composer" | "workbench";
+export type VimPane =
+  | "sidebar"
+  | "chat"
+  | "composer"
+  | "workbench"
+  | "project-threads"
+  | "project-notes"
+  | "project-automations";
 
 export interface VimState {
   enabled: boolean;
@@ -334,6 +341,60 @@ const DIM_ATTR = "data-studio-vim-dim";
 const ROW_ATTR = "data-studio-vim-row";
 const CARET_ATTR = "data-studio-vim-caret";
 
+type ProjectSubPane = "threads" | "chat" | "notes" | "automations";
+
+function isProjectOverviewActive(): boolean {
+  return typeof document !== "undefined" && Boolean(document.querySelector('[data-testid="project-overview"]'));
+}
+
+function findProjectPaneElement(sub: ProjectSubPane): HTMLElement | null {
+  if (typeof document === "undefined") return null;
+  return document.querySelector<HTMLElement>(`[data-vim-project-pane="${sub}"]`);
+}
+
+function detectProjectPane(target: EventTarget | null): VimPane | null {
+  if (!(target instanceof HTMLElement)) return null;
+  const host = target.closest<HTMLElement>("[data-vim-project-pane]");
+  const kind = host?.getAttribute("data-vim-project-pane");
+  if (kind === "threads") return "project-threads";
+  if (kind === "notes") return "project-notes";
+  if (kind === "automations") return "project-automations";
+  if (kind === "chat") return isComposerTarget(target) ? "composer" : "chat";
+  return null;
+}
+
+function isProjectListPane(pane: VimPane): pane is "project-threads" | "project-notes" | "project-automations" {
+  return pane === "project-threads" || pane === "project-notes" || pane === "project-automations";
+}
+
+function projectSubForPane(pane: "project-threads" | "project-notes" | "project-automations"): ProjectSubPane {
+  return pane === "project-threads" ? "threads" : pane === "project-notes" ? "notes" : "automations";
+}
+
+function moveProjectPaneRow(pane: "project-threads" | "project-notes" | "project-automations", delta: 1 | -1): boolean {
+  const container = findProjectPaneElement(projectSubForPane(pane));
+  if (!container) return false;
+  const rows = Array.from(container.querySelectorAll<HTMLElement>("[data-vim-row]"));
+  if (rows.length === 0) return false;
+  const active = document.activeElement instanceof HTMLElement ? document.activeElement.closest<HTMLElement>("[data-vim-row]") : null;
+  let idx = active ? rows.indexOf(active) : -1;
+  if (idx === -1 && pane === "project-threads") {
+    idx = rows.findIndex((r) => r.getAttribute("aria-selected") === "true");
+  }
+  const nextIdx = idx === -1 ? (delta > 0 ? 0 : rows.length - 1) : Math.min(rows.length - 1, Math.max(0, idx + delta));
+  const target = rows[nextIdx];
+  if (!target) return false;
+  target.focus();
+  target.scrollIntoView?.({ block: "nearest" });
+  if (pane === "project-threads") target.click();
+  return true;
+}
+
+function dispatchProjectVimAction(action: "new-thread" | "focus-note-input" | "focus-chat-composer"): void {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent("studio:project-vim-action", { detail: { action } }));
+}
+
 function findPaneElement(pane: VimPane): HTMLElement | null {
   if (typeof document === "undefined") return null;
   if (pane === "sidebar") {
@@ -345,7 +406,11 @@ function findPaneElement(pane: VimPane): HTMLElement | null {
     // Prefer the outer split pane wrapper if present so the entire workbench pane highlights/dims cleanly as its own pane.
     return wb.closest<HTMLElement>('[data-sidebar-split-tab-group], [data-testid="secondary-panel-shelf"]') ?? wb;
   }
-  const threadWin = document.querySelector<HTMLElement>("[data-thread-window]");
+  if (isProjectListPane(pane)) {
+    return findProjectPaneElement(projectSubForPane(pane));
+  }
+  const projectChat = isProjectOverviewActive() ? findProjectPaneElement("chat") : null;
+  const threadWin = (projectChat ?? document).querySelector<HTMLElement>("[data-thread-window]");
   const scrollFooter = threadWin?.querySelector<HTMLElement>("[data-scroll-footer]") ?? null;
   if (pane === "composer") {
     const comp = findComposerElement();
@@ -356,6 +421,7 @@ function findPaneElement(pane: VimPane): HTMLElement | null {
     if (scrollFooter) return scrollFooter;
     return comp;
   }
+  if (projectChat) return projectChat;
   // Transcript pane ("chat"): if BB's BottomAnchoredScrollBody has a sibling [data-scroll-footer],
   // target the transcript sibling so dimming Chat never dims the Composer (and vice versa)!
   if (scrollFooter?.previousElementSibling instanceof HTMLElement) {
@@ -469,7 +535,9 @@ function syncPaneVisuals(): void {
     return;
   }
   clearMarkedPaneAndCaret();
-  const panes: VimPane[] = ["sidebar", "chat", "composer", "workbench"];
+  const panes: VimPane[] = isProjectOverviewActive()
+    ? ["sidebar", "project-threads", "chat", "composer", "project-notes", "project-automations", "workbench"]
+    : ["sidebar", "chat", "composer", "workbench"];
   const activeEl = findPaneElement(state.pane);
   if (activeEl) {
     activeEl.setAttribute(ACTIVE_ATTR, "true");
@@ -682,6 +750,8 @@ export function executeVimCommand(raw: string): void {
       findComposerElement()?.focus({ preventScroll: true });
     } else if (state.pane === "workbench") {
       focusWorkbenchElement();
+    } else if (isProjectListPane(state.pane)) {
+      findProjectPaneElement(projectSubForPane(state.pane))?.focus({ preventScroll: true });
     } else {
       focusChatBrowseElement();
     }
@@ -851,6 +921,8 @@ export function cancelVimPrompt(restoreFocus = true): void {
       findComposerElement()?.focus({ preventScroll: true });
     } else if (state.pane === "workbench") {
       focusWorkbenchElement();
+    } else if (isProjectListPane(state.pane)) {
+      findProjectPaneElement(projectSubForPane(state.pane))?.focus({ preventScroll: true });
     } else {
       focusChatBrowseElement();
     }
@@ -1059,6 +1131,17 @@ function activatePane(pane: VimPane): void {
   if (pane === "sidebar") {
     setState({ mode: "normal", pane: "sidebar", inComposer: false, emojiPickerOpen: false, pendingCmd: "" });
     getSidebarShortcutActions()?.focusSidebar();
+  } else if (isProjectListPane(pane)) {
+    const el = findProjectPaneElement(projectSubForPane(pane));
+    if (!el) return;
+    setState({ mode: "normal", pane, inComposer: false, emojiPickerOpen: false, pendingCmd: "" });
+    const rows = Array.from(el.querySelectorAll<HTMLElement>("[data-vim-row]"));
+    const preferred =
+      (pane === "project-threads" ? rows.find((r) => r.getAttribute("aria-selected") === "true") : null) ??
+      rows[0] ??
+      el;
+    preferred.focus();
+    preferred.scrollIntoView?.({ block: "nearest" });
   } else if (pane === "composer") {
     const comp = findComposerElement();
     if (!comp) return;
@@ -1071,7 +1154,16 @@ function activatePane(pane: VimPane): void {
     focusWorkbenchElement();
   } else {
     setState({ mode: "normal", pane: "chat", inComposer: false, emojiPickerOpen: false, pendingCmd: "" });
-    focusChatBrowseElement();
+    if (isProjectOverviewActive()) {
+      const chatPane = findProjectPaneElement("chat");
+      if (chatPane) {
+        chatPane.focus();
+      } else {
+        focusChatBrowseElement();
+      }
+    } else {
+      focusChatBrowseElement();
+    }
   }
   if (shouldCloseEmptyWorkbench) {
     dispatchHostChord("j", "KeyJ");
@@ -1091,17 +1183,19 @@ export function installVimMode(): () => void {
   const initialEditable = isTextField(document.activeElement);
   const initialZone = detectFocusZone(document.activeElement);
   const initialInComposer = isComposerTarget(document.activeElement);
+  const initialProjectPane = detectProjectPane(document.activeElement);
   setState({
     enabled: true,
     mode: initialEditable ? "insert" : "normal",
     pane:
-      initialZone === "sidebar"
+      initialProjectPane ??
+      (initialZone === "sidebar"
         ? "sidebar"
         : initialZone === "workbench"
           ? "workbench"
           : initialZone === "composer" || initialInComposer
             ? "composer"
-            : "chat",
+            : "chat"),
     inComposer: initialInComposer,
     emojiPickerOpen: false,
     promptPrefix: "",
@@ -1130,14 +1224,16 @@ export function installVimMode(): () => void {
     };
     const zone = detectFocusZone(target);
     const inEd = isMultiLineEditorTarget(target);
+    const projectPane = detectProjectPane(target);
     const pane: VimPane =
-      zone === "sidebar"
+      projectPane ??
+      (zone === "sidebar"
         ? "sidebar"
         : zone === "workbench"
           ? "workbench"
           : zone === "composer" || isComposerTarget(target)
             ? "composer"
-            : "chat";
+            : "chat");
     if (isTextField(target)) {
       if (inEd && (state.mode === "normal" || state.mode === "visual" || state.mode === "visual-line") && state.inComposer) {
         setState({ ...promptClear, pane, inComposer: true });
@@ -1172,7 +1268,8 @@ export function installVimMode(): () => void {
     // Clicking non-focusable areas (e.g. Chat transcript text while Sidebar or Composer is active) updates active pane!
     if (!isTextField(target) && !target.closest('[data-slot="composer"], [data-promptbox], [data-promptbox-shell]')) {
       const zone = detectFocusZone(target);
-      const pane: VimPane = zone === "sidebar" ? "sidebar" : zone === "workbench" ? "workbench" : "chat";
+      const projectPane = detectProjectPane(target);
+      const pane: VimPane = projectPane ?? (zone === "sidebar" ? "sidebar" : zone === "workbench" ? "workbench" : "chat");
       if (document.activeElement instanceof HTMLElement && isTextField(document.activeElement)) {
         document.activeElement.blur();
       }
@@ -1227,25 +1324,48 @@ export function installVimMode(): () => void {
         const wk = event.key;
         event.preventDefault();
         event.stopPropagation();
+        const projectActive = isProjectOverviewActive();
         if (wk === "h" || wk === "ArrowLeft") {
           if (state.pane === "workbench") activatePane("chat");
-          else if (state.pane === "chat" || state.pane === "composer") activatePane("sidebar");
+          else if (projectActive && (state.pane === "chat" || state.pane === "composer")) activatePane("project-threads");
+          else if (projectActive && state.pane === "project-automations") activatePane("project-notes");
+          else if (state.pane === "project-threads" || state.pane === "project-notes" || state.pane === "chat" || state.pane === "composer") activatePane("sidebar");
           return;
         }
         if (wk === "l" || wk === "ArrowRight") {
-          if (state.pane === "sidebar") activatePane("chat");
-          else if (state.pane === "chat" || state.pane === "composer") openAndFocusWorkbench();
+          if (state.pane === "sidebar") activatePane(projectActive ? "project-threads" : "chat");
+          else if (projectActive && state.pane === "project-threads") activatePane("chat");
+          else if (projectActive && state.pane === "project-notes") activatePane("project-automations");
+          else if (state.pane === "chat" || state.pane === "composer" || state.pane === "project-automations") openAndFocusWorkbench();
           return;
         }
         if (wk === "k" || wk === "ArrowUp") {
           if (state.pane === "composer") activatePane("chat");
+          else if (projectActive && state.pane === "project-notes") activatePane("project-threads");
+          else if (projectActive && state.pane === "project-automations") activatePane("chat");
           return;
         }
         if (wk === "j" || wk === "ArrowDown") {
-          if (state.pane === "chat") activatePane("composer");
+          if (projectActive && state.pane === "project-threads") activatePane("project-notes");
+          else if (state.pane === "chat") activatePane(findComposerElement() ? "composer" : projectActive ? "project-notes" : "chat");
+          else if (projectActive && state.pane === "composer") activatePane("project-notes");
           return;
         }
         if (wk === "w") {
+          if (projectActive) {
+            const order: VimPane[] = [
+              "sidebar",
+              "project-threads",
+              "chat",
+              ...(findComposerElement() ? (["composer"] as const) : []),
+              "project-notes",
+              "project-automations",
+              ...(findWorkbenchContainer() ? (["workbench"] as const) : []),
+            ];
+            const idx = order.indexOf(state.pane);
+            activatePane(order[(idx + 1) % order.length]!);
+            return;
+          }
           if (state.pane === "sidebar") activatePane("chat");
           else if (state.pane === "chat") activatePane(findComposerElement() ? "composer" : findWorkbenchContainer() ? "workbench" : "sidebar");
           else if (state.pane === "composer") activatePane(findWorkbenchContainer() ? "workbench" : "sidebar");
@@ -1363,19 +1483,29 @@ export function installVimMode(): () => void {
           return;
         }
         // Universal LazyVim 2D pane hopping from ANY mode (Normal, Insert, Visual):
-        //   Ctrl+h / Ctrl+l (and Ctrl+← / Ctrl+→): horizontal (Sidebar ↔ Chat/Composer ↔ Workbench)
-        //   Ctrl+k / Ctrl+j (macOS) and Ctrl+↑ / Ctrl+↓ (all): vertical (Transcript ↕ Composer)
+        //   Ctrl+h / Ctrl+l (and Ctrl+← / Ctrl+→): horizontal (Sidebar ↔ Project Threads ↔ Chat/Composer ↔ Workbench; Notes ↔ Automations)
+        //   Ctrl+k / Ctrl+j (macOS) and Ctrl+↑ / Ctrl+↓ (all): vertical (Threads/Chat/Composer ↕ Notes/Automations)
         const isMac = typeof navigator !== "undefined" && /mac/i.test(navigator.platform || navigator.userAgent);
+        const projectActive = isProjectOverviewActive();
         if (event.key === "ArrowLeft" || event.key === "h") {
           if (state.pane === "workbench") { activatePane("chat"); event.preventDefault(); event.stopPropagation(); return; }
-          if (state.pane === "chat" || state.pane === "composer") { activatePane("sidebar"); event.preventDefault(); event.stopPropagation(); return; }
+          if (projectActive && (state.pane === "chat" || state.pane === "composer")) { activatePane("project-threads"); event.preventDefault(); event.stopPropagation(); return; }
+          if (projectActive && state.pane === "project-automations") { activatePane("project-notes"); event.preventDefault(); event.stopPropagation(); return; }
+          if (state.pane === "project-threads" || state.pane === "project-notes" || state.pane === "chat" || state.pane === "composer") {
+            activatePane("sidebar");
+            event.preventDefault();
+            event.stopPropagation();
+            return;
+          }
           event.preventDefault();
           event.stopPropagation();
           return;
         }
         if (event.key === "ArrowRight" || event.key === "l") {
-          if (state.pane === "sidebar") { activatePane("chat"); event.preventDefault(); event.stopPropagation(); return; }
-          if (state.pane === "chat" || state.pane === "composer") {
+          if (state.pane === "sidebar") { activatePane(projectActive ? "project-threads" : "chat"); event.preventDefault(); event.stopPropagation(); return; }
+          if (projectActive && state.pane === "project-threads") { activatePane("chat"); event.preventDefault(); event.stopPropagation(); return; }
+          if (projectActive && state.pane === "project-notes") { activatePane("project-automations"); event.preventDefault(); event.stopPropagation(); return; }
+          if (state.pane === "chat" || state.pane === "composer" || state.pane === "project-automations") {
             event.preventDefault();
             event.stopPropagation();
             openAndFocusWorkbench();
@@ -1392,10 +1522,42 @@ export function installVimMode(): () => void {
             event.stopPropagation();
             return;
           }
+          if (projectActive && state.pane === "project-notes") {
+            activatePane("project-threads");
+            event.preventDefault();
+            event.stopPropagation();
+            return;
+          }
+          if (projectActive && state.pane === "project-automations") {
+            activatePane("chat");
+            event.preventDefault();
+            event.stopPropagation();
+            return;
+          }
         }
         if (event.key === "ArrowDown" || (isMac && event.key === "j")) {
-          if (state.pane === "chat" && findComposerElement()) {
-            activatePane("composer");
+          if (projectActive && state.pane === "project-threads") {
+            activatePane("project-notes");
+            event.preventDefault();
+            event.stopPropagation();
+            return;
+          }
+          if (state.pane === "chat") {
+            if (findComposerElement()) {
+              activatePane("composer");
+              event.preventDefault();
+              event.stopPropagation();
+              return;
+            }
+            if (projectActive) {
+              activatePane("project-notes");
+              event.preventDefault();
+              event.stopPropagation();
+              return;
+            }
+          }
+          if (projectActive && state.pane === "composer") {
+            activatePane("project-notes");
             event.preventDefault();
             event.stopPropagation();
             return;
@@ -1441,9 +1603,10 @@ export function installVimMode(): () => void {
       if (state.mode === "insert" || (editable && !inEd)) {
         event.preventDefault();
         event.stopPropagation();
+        const projectPane = detectProjectPane(event.target);
         if (event.target instanceof HTMLElement) event.target.blur();
         const zone = detectFocusZone(event.target);
-        activatePane(zone === "workbench" ? "workbench" : "chat");
+        activatePane(projectPane ?? (zone === "workbench" ? "workbench" : "chat"));
         return;
       }
       if (state.inComposer && (state.pane === "workbench" || isPageEditorTarget(event.target))) {
@@ -1586,8 +1749,26 @@ export function installVimMode(): () => void {
       return;
     }
 
-    // Insert mode entry: i
+    // Insert mode entry: i (or n for quick-create inside Project panes)
+    if (key === "n" && !event.shiftKey && isProjectListPane(state.pane)) {
+      if (state.pane === "project-threads") {
+        dispatchProjectVimAction("new-thread");
+        event.preventDefault();
+        return;
+      }
+      if (state.pane === "project-notes") {
+        dispatchProjectVimAction("focus-note-input");
+        event.preventDefault();
+        return;
+      }
+    }
+
     if (key === "i" && !event.shiftKey) {
+      if (state.pane === "project-notes") {
+        dispatchProjectVimAction("focus-note-input");
+        event.preventDefault();
+        return;
+      }
       if (state.pane === "workbench") {
         const input = findVisibleWorkbenchInput();
         if (input) {
@@ -1661,10 +1842,14 @@ export function installVimMode(): () => void {
       }
     }
 
-    // Vertical navigation: j / k (in Sidebar steps items; in Chat & Workbench scrolls smoothly)
+    // Vertical navigation: j / k (in Sidebar & Project list panes steps items; in Chat & Workbench scrolls smoothly)
     if (key === "j" || key === "k") {
       if (state.pane === "sidebar") {
         if (moveSidebarItem(key === "j" ? 1 : -1)) event.preventDefault();
+        return;
+      }
+      if (isProjectListPane(state.pane)) {
+        if (moveProjectPaneRow(state.pane, key === "j" ? 1 : -1)) event.preventDefault();
         return;
       }
       if (scrollPane(state.pane, key === "j" ? 120 : -120)) {
@@ -1673,8 +1858,18 @@ export function installVimMode(): () => void {
       return;
     }
 
-    // Half-page scroll u / d (and U / D), bottom G, top gg (works in Sidebar too!)
+    // Half-page scroll u / d (and U / D), bottom G, top gg (works in Sidebar & Project panes too!)
     if ((key === "d" || key === "u" || key === "D" || key === "U") && state.pane !== "sidebar") {
+      if (isProjectListPane(state.pane)) {
+        const container = findProjectPaneElement(projectSubForPane(state.pane));
+        const scroller = container?.querySelector<HTMLElement>(".overflow-y-auto") ?? container;
+        if (scroller) {
+          const delta = Math.max(120, Math.round((scroller.clientHeight || 300) * 0.5));
+          scroller.scrollTop += key.toLowerCase() === "d" ? delta : -delta;
+          event.preventDefault();
+        }
+        return;
+      }
       if (scrollPane(state.pane, key.toLowerCase() === "d" ? "half-down" : "half-up")) event.preventDefault();
       return;
     }
@@ -1684,6 +1879,18 @@ export function installVimMode(): () => void {
         const items = visibleSidebarItems();
         const last = items[items.length - 1];
         if (last) { last.focus(); last.scrollIntoView?.({ block: "nearest" }); event.preventDefault(); }
+        return;
+      }
+      if (isProjectListPane(state.pane)) {
+        const container = findProjectPaneElement(projectSubForPane(state.pane));
+        const rows = container ? Array.from(container.querySelectorAll<HTMLElement>("[data-vim-row]")) : [];
+        const last = rows[rows.length - 1];
+        if (last) {
+          last.focus();
+          last.scrollIntoView?.({ block: "nearest" });
+          if (state.pane === "project-threads") last.click();
+          event.preventDefault();
+        }
         return;
       }
       if (state.pane === "chat") highlightRow(null);
@@ -1697,6 +1904,16 @@ export function installVimMode(): () => void {
         if (state.pane === "sidebar") {
           const first = visibleSidebarItems()[0];
           if (first) { first.focus(); first.scrollIntoView?.({ block: "nearest" }); }
+          return;
+        }
+        if (isProjectListPane(state.pane)) {
+          const container = findProjectPaneElement(projectSubForPane(state.pane));
+          const first = container?.querySelector<HTMLElement>("[data-vim-row]");
+          if (first) {
+            first.focus();
+            first.scrollIntoView?.({ block: "nearest" });
+            if (state.pane === "project-threads") first.click();
+          }
           return;
         }
         if (state.pane === "chat") highlightRow(null);

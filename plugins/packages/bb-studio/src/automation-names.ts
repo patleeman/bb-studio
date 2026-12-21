@@ -12,7 +12,7 @@ export function automationName(db: Database.Database, botId: string, name: strin
 }
 
 function stored(db: Database.Database, botId: string): { id: string; name: string }[] {
-  return db.prepare("SELECT id, name FROM bot_automations WHERE bot_id = ? UNION ALL SELECT id, name FROM bot_runners WHERE bot_id = ?").all(botId, botId) as { id: string; name: string }[];
+  return db.prepare("SELECT id, name FROM bot_automations WHERE bot_id = ?").all(botId) as { id: string; name: string }[];
 }
 
 /** Exact IDs win. Legacy duplicate names require the caller to supply an ID. */

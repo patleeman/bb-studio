@@ -400,7 +400,7 @@ describe("the title row under glass", () => {
 
 describe("no 1 px rules between rows under glass", () => {
   it("draws no divider in Studio's views in the main area and the side panel: every one-sided border and divide class loses its color", () => {
-    expect(RULES).toBe('html[data-studio-glass] [data-sidebar="inset"] .studio-root :is([class~="border-b"], [class~="border-t"], [class~="border-y"], [class~="border-l"], [class~="border-r"], [class~="border-x"], [class*="divide-y"] > *, [class*="divide-x"] > *)');
+    expect(RULES).toBe('html[data-studio-glass] [data-sidebar="inset"] .studio-root:not([data-testid="project-overview"]) :is([class~="border-b"], [class~="border-t"], [class~="border-y"], [class~="border-l"], [class~="border-r"], [class~="border-x"], [class*="divide-y"] > *, [class*="divide-x"] > *):not([data-testid="project-overview"], [data-testid="project-overview"] *)');
     expect(THEME_CSS).toContain(`${RULES} { border-top-color: transparent; border-bottom-color: transparent; border-left-color: transparent; border-right-color: transparent; }`);
   });
 

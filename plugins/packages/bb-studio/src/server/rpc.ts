@@ -30,7 +30,6 @@ import type { PresenceService } from "../presence/service";
 import { PERSONAL_PROJECT_ID, type ProjectLeads } from "../project-lead";
 import type { ProviderComments } from "../provider-comments";
 import { backgroundKinds } from "../query";
-import type { Runners } from "../runners";
 import { externalResults } from "../search-external";
 import type { SearchIndex } from "../search-index";
 import type { StudioServices } from "../services";
@@ -38,7 +37,6 @@ import { withPanelsVisible } from "../sidebar";
 import type { SkillLearning } from "../skill-learning";
 import type { StarStore } from "../stars";
 import type { TabStore } from "../tabs";
-import type { TagStore } from "../tags";
 import type { ThemeGpuRouter } from "../theme/gpu-server";
 import type { ThemeService } from "../theme/service";
 import type { ThemeStore } from "../theme/store";
@@ -58,7 +56,6 @@ export interface StudioRpcDeps {
   bb: BbPluginApi;
   hub: StudioHub;
   searchIndex: SearchIndex;
-  tags: TagStore;
   stars: StarStore;
   tabs: TabStore;
   changes: ChangeLog;
@@ -86,10 +83,9 @@ export interface StudioRpcDeps {
   onboarding: ReturnType<typeof registerOnboarding>;
   learning: SkillLearning;
   automations: Automations;
-  runners: Runners;
   newTabSources: NewTabSources;
   newTabSearchSources: NewTabSearchSources;
-  overview: () => Promise<{ providers: ProviderView[]; items: ListedItem[]; tags: ReturnType<TagStore["list"]> }>;
+  overview: () => Promise<{ providers: ProviderView[]; items: ListedItem[]; tags: { id: string; name: string; color: string }[] }>;
   contentSearch: (query: string) => Promise<{ keys: string[]; snippets: Record<string, string> }>;
   deleteItems: (pluginId: string, ids: string[]) => Promise<{ done: string[]; failed: { id: string; error: string }[] }>;
   tagsChanged: () => void;
@@ -119,7 +115,6 @@ export function registerStudioRpc({
   bb,
   hub,
   searchIndex,
-  tags,
   stars,
   tabs,
   changes,
@@ -147,7 +142,6 @@ export function registerStudioRpc({
   onboarding,
   learning,
   automations,
-  runners,
   newTabSources,
   newTabSearchSources,
   overview,
@@ -228,26 +222,6 @@ export function registerStudioRpc({
     remove: ({ pluginId, ids }) => deleteItems(pluginId, ids),
     rename: ({ pluginId, id, title }) => hub.call(pluginId, "studio_rename", { id, title }),
     action: ({ pluginId, action, ids }) => hub.call(pluginId, "studio_action", { action, ids }),
-    createTag: ({ name }) => {
-      const tag = tags.ensure(name);
-      tagsChanged();
-      return { tag };
-    },
-    renameTag: ({ id, name }) => {
-      const tag = tags.rename(id, name);
-      tagsChanged();
-      return { tag };
-    },
-    deleteTag: ({ id }) => {
-      tags.remove(id);
-      tagsChanged();
-      return { ok: true };
-    },
-    tagItems: ({ items, add, remove }) => {
-      tags.apply(items, add, remove);
-      tagsChanged();
-      return { ok: true };
-    },
     starItems: ({ items, starred }) => {
       stars.set(items, starred);
       tagsChanged();
@@ -360,7 +334,7 @@ export function registerStudioRpc({
     bot_side_threads_for_bot: async ({ botId }) => { const bot = bots.stored(botId); return { threads: bot ? await sideThreads.forBot(bot.id) : [] }; },
     bot_listed_threads: () => ({ threadIds: [...new Set([...ownedThreads.all(), ...sideThreads.threadIds()])] }),
     bot_side_thread_open: async ({ threadId, messageId }) => { const opened = await botThreads.messageThreads.reply({ threadId, messageId }); return { threadId: opened.threadId, created: opened.created }; },
-    bot_thread_owner: async ({ threadId }) => ({ botId: ownedThreads.ownerOf(threadId) ?? runners.forThread(threadId)?.bot_id ?? await botThreads.owner(threadId) }),
+    bot_thread_owner: async ({ threadId }) => ({ botId: ownedThreads.ownerOf(threadId) ?? await botThreads.owner(threadId) }),
     bot_conversation_owner: ({ threadId }) => ({ botId: botThreads.store.conversationBot(threadId) ?? bots.list().find((bot) => bot.threadId === threadId)?.id ?? null, workerOf: botThreads.store.workerOf(threadId) }),
     bot_thread_release: ({ threadId }) => ownedThreads.release(threadId),
     bot_welcome: onboarding.bot_welcome,
@@ -395,20 +369,8 @@ export function registerStudioRpc({
     bot_automation_delete: ({ botId, id }) => automations.delete(id, botId),
     bot_automation_runs: async ({ botId, id, limit }) => ({ runs: await automations.runs(id, botId, limit) }),
     bot_run_link: ({ botId, automationId, runId }) => automations.runLink(automationId, runId, botId),
-    bot_runners: async ({ botId }) => { const [list, adoptable] = await Promise.all([runners.list(botId), runners.adoptable(botId)]); return { runners: list, adoptable }; },
-    bot_runner_create: ({ botId, ...input }) => { bots.requireStudio(botId, "runners"); return runners.create(input, botId); },
-    bot_runner_update: async ({ botId, ...input }) => { automations.guardRunner(input.id, botId); return runners.update(input, botId); },
     // Only the user moves a Main (src/bot/main-move.ts): never another plugin.
     ...mainMoveRpc(mainMoves),
-    bot_runner_pause: async ({ botId, id }) => { automations.guardRunner(id, botId); return runners.setState(id, "paused", botId); },
-    bot_runner_resume: async ({ botId, id }) => { automations.guardRunner(id, botId); return runners.setState(id, "active", botId); },
-    bot_runner_run_now: async ({ botId, id }) => { automations.guardRunner(id, botId); return runners.runNow(id, botId); },
-    bot_runner_delete: async ({ botId, id }) => { automations.guardRunner(id, botId); return runners.delete(id, botId); },
-    bot_runner_adopt: ({ botId, ...input }) => { bots.requireStudio(botId, "runners"); return runners.adopt(input, botId); },
-    // Deprecated aliases of bot_get, bot_set_thread and bot_set_run, for one release.
-    chief_of_staff: () => projectLeads.chief(),
-    chief_of_staff_set: async ({ threadId }) => { if (threadId) await bots.setThread(threadId); else await projectLeads.setChief(null); return projectLeads.chief(); },
-    chief_of_staff_set_run: async (run) => { await bots.setRun(run); return projectLeads.chief(); },
     thread_handoff: async ({ threadId, request }) => {
       const result = await projectLeads.handoff(threadId, request);
       // An additional Bot's thread isn't a lead: it follows the handoff here.

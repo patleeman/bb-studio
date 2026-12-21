@@ -9,7 +9,7 @@ it("lets only a Bot's own chat pause or stop it; refuses runners, threads it sta
   expect(await check("thr_scout", "pause")).toBeNull();
   expect(await check("thr_main", "stop")).toBeNull();
   expect(await check("thr_child", "pause")).toMatch(/^Refused: A thread the Bot started can't pause its Bot\. .*Studio → Bot → Pause/);
-  expect(await check("thr_runner", "stop")).toMatch(/^Refused: A runner can't stop its Bot\. .*\(runner_report\)/);
+  expect(await check("thr_runner", "stop")).toMatch(/^Refused: A runner can't stop its Bot\. .*Tell the user instead\./);
   expect(await check("thr_loose", "stop")).toMatch(/^Refused: This thread isn't a Bot's chat, so it can't stop the Bot\./);
   expect(botControlRefusal(null, "pause")).toContain("Studio → Bot → Pause");
 });

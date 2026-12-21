@@ -6,6 +6,8 @@ import SwiftUI
 enum Destination: Hashable {
     /// A Bot's conversation, or any BB thread: pushed over Conversations.
     case conversation(String)
+    /// A Studio Project detail screen, pushed over Conversations.
+    case studioProject(id: String)
     /// A worker's thread, pushed over Conversations.
     case worker(String)
     /// One of the Bot's places (Memory, Library, Schedules, Archive).
@@ -157,6 +159,8 @@ final class Router: ObservableObject {
         case .conversation(let id):
             if let owner = store.botId(forThreadId: id) { shownBotId = owner }
             if Self.isConversation(id, store: store) { openConversation(id) } else { conversations([.thread(id: id)]) }
+        case .studioProject(let id):
+            openProject(id)
         case .worker(let id):
             if let owner = store.botId(forThreadId: id) { shownBotId = owner }
             conversations([.thread(id: id)])
@@ -200,6 +204,12 @@ final class Router: ObservableObject {
         landed = true
         conversation = threadId
         conversations([.conversation(id: threadId)])
+    }
+
+    /// A Studio Project over the Conversations list, which Back returns to.
+    func openProject(_ projectId: String) {
+        landed = true
+        conversations([.studioProject(id: projectId)])
     }
 
     /// Memory, Library, a worker…: from the list's rows and the Bot's pages.

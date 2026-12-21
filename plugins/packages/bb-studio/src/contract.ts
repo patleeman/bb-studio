@@ -47,7 +47,7 @@ const sidebar = z.object({
 export type SidebarView = z.infer<typeof sidebar>;
 
 const tagSchemas = studioTagSchemas(z);
-const { tag, tagId, tagName, itemRef } = tagSchemas;
+const { tag, itemRef } = tagSchemas;
 export type TagView = z.infer<typeof tag>;
 
 /** A thread to pick as a lead. */
@@ -125,12 +125,6 @@ const projectLead = z.object({
 });
 export type ProjectLeadView = z.infer<typeof projectLead>;
 const leadProjectId = z.string().min(1).max(200);
-/** Deprecated (chief_of_staff*): the Bot's thread and heartbeat. Same data as project_lead for proj_personal. */
-const chiefOfStaff = z.object({
-  threadId: z.string().nullable(),
-  run: heartbeatRunSchema.nullable(),
-});
-export type ChiefOfStaffView = z.infer<typeof chiefOfStaff>;
 /** The user's Bot (src/bot.ts): an always-on agent. Its thread is an implementation detail that handoffs rotate. */
 export const botStateSchema = z.enum(["active", "paused", "stopped"]);
 const reasoningLevel = z.enum(["none", "low", "medium", "high", "xhigh", "max", "ultra", "ultracode"]);
@@ -340,9 +334,6 @@ const botActivity = z.object({
 });
 export type BotActivityView = z.infer<typeof botActivity>;
 const botPageState = z.object({ groupNames: z.record(z.string(), z.string()), dismissed: z.array(z.string()) });
-/** A Bot's runner (src/runners.ts): a long-lived thread on its own schedule that reports only through runner_report. */
-const runnerSchedule = heartbeatRunSchema.omit({ enabled: true, time: true }).extend({ time: heartbeatRunSchema.shape.time.default("09:00") });
-const runnerLevel = z.enum(["log", "tell", "urgent"]);
 const mainMoveRecord = z.object({
   id: z.string(), botId: z.string(), kind: z.enum(["main", "conversation"]), oldThreadId: z.string(), newThreadId: z.string().nullable(),
   hostId: z.string().nullable(), hostName: z.string().nullable(), target: z.string(), fromHostId: z.string().nullable(),
@@ -352,33 +343,6 @@ const mainMoveRecord = z.object({
   warnings: z.array(z.string()), createdAt: z.number(), updatedAt: z.number(),
 });
 const mainMoveResult = z.object({ botId: z.string(), results: z.array(z.object({ kind: z.enum(["main", "conversation"]), oldThreadId: z.string(), newThreadId: z.string().nullable(), status: z.enum(["moved", "already-moved", "already-there"]), record: mainMoveRecord.nullable() })) });
-const runner = z.object({
-  machine: z.string().nullable().optional(), machineName: z.string().nullable().optional(), machineOffline: z.boolean().optional(),
-  id: z.string(),
-  name: z.string(),
-  job: z.string(),
-  threadId: z.string().nullable(),
-  /** Agent provider that owns the runner thread; used to draw its catalog icon. */
-  providerId: z.string().nullable().optional(),
-  state: z.enum(["active", "paused"]),
-  /** Adopted from a thread and automation the Bot had; deleting only lets it go. */
-  adopted: z.boolean(),
-  schedule: heartbeatRunSchema.omit({ enabled: true }).extend({ timezone: z.string().optional() }),
-  nextRunAt: z.number().nullable(),
-  lastRunAt: z.number().nullable(),
-  lastRunStatus: z.string().nullable().optional(),
-  lastLevel: runnerLevel.nullable(),
-  lastReport: z.string().nullable(),
-  lastReportAt: z.number().nullable(),
-  /** Its thread is working now: a run is going on. */
-  running: z.boolean().optional(),
-  /** Mid-run: when the run's turn started, for the elapsed time. */
-  runningSince: z.number().nullable().optional(),
-});
-export type RunnerView = z.infer<typeof runner>;
-/** A thread the Bot started that an automation wakes: it can be adopted as a runner. */
-const runnerAdoptable = z.object({ threadId: z.string(), title: z.string(), automationId: z.string(), automationName: z.string(), projectId: z.string(), cron: z.string().nullable(), enabled: z.boolean() });
-export type RunnerAdoptableView = z.infer<typeof runnerAdoptable>;
 /** A Bot automation's schedule (src/schedule.ts): times on days, an interval in a window, a raw cron, or once. */
 const hhmm = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/);
 const weekday = z.union([z.literal(0), z.literal(1), z.literal(2), z.literal(3), z.literal(4), z.literal(5), z.literal(6)]);
@@ -393,7 +357,7 @@ export const scheduleSchema = z.discriminatedUnion("type", [
   z.object({ type: z.literal("cron"), cron: z.string().trim().min(1).max(100), ...scheduleCommon }),
   z.object({ type: z.literal("once"), at: z.number() }),
 ]);
-const automationKind = z.enum(["checkin", "runner", "reminder", "watcher"]);
+const automationKind = z.enum(["checkin", "reminder", "watcher"]);
 const interpreter = z.enum(["bash", "sh", "node", "python3"]);
 /** One of a Bot's automations (src/automations.ts): check-in, runner, reminder or watcher. */
 const botAutomation = z.object({
@@ -420,10 +384,12 @@ const botAutomation = z.object({
   model: z.object({ model: z.string().nullable(), reasoning: z.string().nullable() }).nullable(),
   /** Watchers: the script (env values aren't sent back). */
   script: z.object({ body: z.string(), interpreter, timeoutMs: z.number(), workingDirectory: z.string().nullable(), envKeys: z.array(z.string()) }).nullable(),
-  /** Who it wakes: "main" (the Bot's thread), a runner id (watchers), or "own" (a runner's own thread). */
+  /** Who it wakes: "main" (the Bot's thread) or a conversation thread id. */
   target: z.string(),
   targetName: z.string(),
   threadId: z.string().nullable(),
+  /** Optional Studio Project id (sproj_…) that owns this automation. */
+  studioProjectId: z.string().max(120).nullable().optional(),
 });
 export type BotAutomationView = z.infer<typeof botAutomation>;
 const botAutomationRun = z.object({ id: z.string(), at: z.number(), status: z.string(), manual: z.boolean(), outcome: z.string(), threadId: z.string().nullable() });
@@ -433,9 +399,6 @@ const automationInstruction = z.string().trim().max(2000);
 const automationModel = z.object({ model: z.string().max(200).nullish(), reasoning: z.string().max(40).nullish() }).nullish();
 const automationScript = z.object({ body: z.string().min(1).max(262_144), interpreter, timeoutMs: z.number().int().min(1000).max(900_000).optional(), env: z.record(z.string(), z.string()).optional(), workingDirectory: z.string().max(4096).nullish() });
 const automationId = z.string().min(1).max(200);
-const runnerName = z.string().trim().min(1).max(60);
-const runnerJob = z.string().trim().min(1).max(2000);
-const runnerId = z.string().min(1).max(200);
 /** The full request from experimental_NewThreadComposer; Studio picks the project. */
 const newThreadRequest = conversationRequestSchema(z);
 export type NewThreadRequestInput = z.output<typeof newThreadRequest>;
@@ -494,12 +457,6 @@ export const rpcContract = defineRpcContract({
     input: z.object({ pluginId, action: z.string().min(1).max(100), ids }),
     output: z.object({ message: z.string().nullable(), text: z.string().nullable() }),
   },
-  /** Makes a tag, or returns the one with this name. */
-  createTag: tagSchemas.createTag,
-  renameTag: { input: z.object({ id: tagId, name: tagName }), output: z.object({ tag }) },
-  deleteTag: { input: z.object({ id: tagId }), output: z.object({ ok: z.boolean() }) },
-  /** Adds and removes tags on items from any add-on. */
-  tagItems: tagSchemas.tagItems,
   /** Stars or unstars items from any add-on; starring again keeps when it was first starred. */
   starItems: { input: z.object({ items: z.array(itemRef).min(1).max(500), starred: z.boolean() }), output: z.object({ ok: z.boolean() }) },
   /** Starred items, newest-starred first. Archived items stay starred and listed. */
@@ -514,12 +471,6 @@ export const rpcContract = defineRpcContract({
   project_set_lead: { input: z.object({ projectId: leadProjectId, threadId: z.string().min(1).max(200).nullable() }), output: projectLead },
   /** Turns the lead's heartbeat on or off; on needs a lead. */
   project_set_run: { input: heartbeatRunSchema.omit({ time: true }).extend({ projectId: leadProjectId, time: heartbeatRunSchema.shape.time.optional() }), output: projectLead },
-  /** Deprecated alias of bot_get (one release): the Bot's thread and heartbeat. Clears a thread that was deleted. */
-  chief_of_staff: { input: z.object({}), output: chiefOfStaff },
-  /** Deprecated alias of bot_set_thread (one release); null leaves the Bot without a thread. */
-  chief_of_staff_set: { input: z.object({ threadId: z.string().min(1).max(200).nullable() }), output: chiefOfStaff },
-  /** Deprecated alias of bot_set_run (one release). */
-  chief_of_staff_set_run: { input: heartbeatRunSchema.omit({ time: true }).extend({ time: heartbeatRunSchema.shape.time.optional() }), output: chiefOfStaff },
   /** Every Bot, in custom order when set, else the primary first. Archived Bots are omitted unless includeArchived is true. */
   bot_list: { input: z.object({ includeArchived: z.boolean().optional() }), output: z.object({ bots: z.array(bot) }) },
   /** Persists a custom order for the user's Bots; any Bot omitted follows in its previous order. */
@@ -722,28 +673,16 @@ export const rpcContract = defineRpcContract({
   bot_skill_history: { input: z.object({ botId, before: z.number().int().positive().optional(), name: z.string().min(1).max(100).optional() }), output: z.object({ versions: z.array(z.object({ id: z.number(), name: z.string(), description: z.string().nullable(), body: z.string().nullable(), diff: z.string(), warnings: z.array(z.string()), at: z.number() })) }) },
   /** Restores a version immediately, keeping the current content in history. */
   bot_skill_revert: { input: z.object({ botId, versionId: z.number().int().positive() }), output: z.object({ reverted: z.boolean() }) },
-  /** The Bot's runners, and threads it started that an automation wakes (Adopt as runner). */
-  bot_runners: { input: forBot, output: z.object({ runners: z.array(runner), adoptable: z.array(runnerAdoptable) }) },
-  /** Makes a runner: its thread (first run now) and its schedule. */
-  bot_runner_create: { input: z.object({ botId, name: runnerName, job: runnerJob, schedule: runnerSchedule, machine: z.string().nullable().optional(), confirm: z.boolean().optional() }), output: runner },
-  bot_runner_update: { input: z.object({ botId, id: runnerId, name: runnerName.optional(), job: runnerJob.optional(), schedule: runnerSchedule.optional(), machine: z.string().nullable().optional(), confirm: z.boolean().optional() }), output: runner },
   /** Moves the Bot's Main (and the conversations listed) to another machine with a handoff; the old threads are archived (src/bot/main-move.ts). machine null or "server": the server's own personal workspace. */
   bot_main_migrate: { input: z.object({ botId, machine: z.string().nullable().optional(), environmentId: z.string().optional(), includeConversations: z.array(z.string()).max(50).optional() }), output: mainMoveResult },
   /** Undoes the newest move of the Main (or of a moved thread, old or new id). */
   bot_main_migrate_rollback: { input: z.object({ botId, threadId: z.string().optional() }), output: mainMoveRecord },
   /** The Bot's Main and conversation moves. */
   bot_main_moves: { input: forBot, output: z.array(mainMoveRecord) },
-  bot_runner_pause: { input: z.object({ botId, id: runnerId }), output: runner },
-  bot_runner_resume: { input: z.object({ botId, id: runnerId }), output: runner },
-  bot_runner_run_now: { input: z.object({ botId, id: runnerId }), output: runner },
-  /** Deletes a runner Studio made (automation deleted, thread archived); an adopted one is only let go. */
-  bot_runner_delete: { input: z.object({ botId, id: runnerId }), output: z.object({ deleted: z.literal(true), kept: z.boolean() }) },
-  /** Adopt as runner: registers the thread, keeps its automation, switches it to runner_report. The user's choice only. */
-  bot_runner_adopt: { input: z.object({ botId, threadId: z.string().min(1).max(200), automationId: z.string().min(1).max(200), name: runnerName.optional(), job: runnerJob.optional() }), output: runner },
-  /** A Bot's automations: check-ins (its original one first), reminders, watchers and runners. */
+  /** A Bot's automations: check-ins (its original one first), reminders and watchers. */
   bot_automations: { input: forBot, output: z.object({ automations: z.array(botAutomation) }) },
-  bot_automation_create: { input: z.object({ botId, kind: automationKind, name: automationName, instruction: automationInstruction.optional(), schedule: scheduleSchema, model: automationModel, script: automationScript.nullish(), target: z.string().max(200).nullish() }), output: botAutomation },
-  bot_automation_update: { input: z.object({ botId, id: automationId, name: automationName.optional(), instruction: automationInstruction.optional(), schedule: scheduleSchema.optional(), model: automationModel, script: automationScript.nullish(), target: z.string().max(200).nullish() }), output: botAutomation },
+  bot_automation_create: { input: z.object({ botId, kind: automationKind, name: automationName, instruction: automationInstruction.optional(), schedule: scheduleSchema, model: automationModel, script: automationScript.nullish(), target: z.string().max(200).nullish(), studioProjectId: z.string().max(120).nullable().optional() }), output: botAutomation },
+  bot_automation_update: { input: z.object({ botId, id: automationId, name: automationName.optional(), instruction: automationInstruction.optional(), schedule: scheduleSchema.optional(), model: automationModel, script: automationScript.nullish(), target: z.string().max(200).nullish(), studioProjectId: z.string().max(120).nullable().optional() }), output: botAutomation },
   bot_automation_pause: { input: z.object({ botId, id: automationId }), output: botAutomation },
   bot_automation_resume: { input: z.object({ botId, id: automationId }), output: botAutomation },
   bot_automation_run_now: { input: z.object({ botId, id: automationId }), output: botAutomation },

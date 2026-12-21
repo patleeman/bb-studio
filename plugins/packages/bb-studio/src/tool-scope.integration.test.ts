@@ -44,10 +44,9 @@ beforeAll(async () => {
   db = () => database as never;
   if (!database.prepare("SELECT id FROM bots LIMIT 1").get()) database.prepare("INSERT INTO bots (id, name, avatar, state, created_at, updated_at) VALUES ('bot_main', 'Chief', 'C', 'active', 1, 1)").run();
   botId = database.prepare("SELECT id FROM bots LIMIT 1").get()!.id;
-  // One thread of each kind: a worker of the Bot, a project's lead, a runner.
+  // One thread of each kind: a worker of the Bot, a project's lead.
   database.prepare("INSERT INTO bot_threads (thread_id, bot_id, kind, is_main, source, created_at, updated_at) VALUES ('thr_kind_worker', ?, 'worker', 0, 'created', 1, 1)").run(botId);
   database.prepare("INSERT INTO project_leads (project_id, lead_thread_id, created_at, updated_at) VALUES ('proj_other', 'thr_kind_lead', 1, 1)").run();
-  database.prepare("INSERT INTO bot_runners (id, bot_id, name, job, thread_id, project_id, state, cadence, time, created_at, updated_at) VALUES ('run_t', ?, 'Inbox', 'Read the inbox.', 'thr_kind_runner', 'proj_personal', 'active', 'daily', '09:00', 1, 1)").run(botId);
   dispose = () => host.harness.lifecycle.dispose();
 });
 afterAll(() => dispose());
@@ -129,7 +128,6 @@ describe("every tool an instruction names is there", () => {
     { kind: "conversation", thread: "thr_kind_conv", metadata: () => ({ botConversation: botId }) },
     { kind: "lead", thread: "thr_kind_lead", metadata: () => ({}) },
     { kind: "worker", thread: "thr_kind_worker", metadata: () => ({}) },
-    { kind: "runner", thread: "thr_kind_runner", metadata: () => ({}) },
   ];
   const MODES = [
     { mode: "ACP", provider: "acp-opencode", model: "opencode-go/glm-5.3" },
@@ -175,7 +173,6 @@ describe("every tool an instruction names is there", () => {
         conversation: [["bot_needs_you", "bot_info"], ["schedule"]],
         lead: [["pages_edit"], ["bot_info", "bot_needs_you"]],
         worker: [["pages_create"], ["bot_needs_you", "bot_info", "memory"]],
-        runner: [["runner_report", "pages_read"], ["bot_needs_you", "pages_create", "memory"]],
       };
       const [has, lacks] = signature[kind]!;
       for (const name of has) expect(loaded.has(name), `${kind} loads ${name}`).toBe(true);

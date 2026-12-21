@@ -14,7 +14,6 @@ import { runOnboarding } from "../onboarding";
 import { PagesService } from "../pages/service";
 import { PageStore } from "../pages/store";
 import { PERSONAL_PROJECT_ID, ProjectLeads } from "../project-lead";
-import { Runners } from "../runners";
 import { fromHeartbeat, localZone } from "../schedule";
 import { SETTINGS_KV_KEY } from "../settings/store";
 import { SKILLS_REGISTRY_KV_KEY } from "../skills-registry";
@@ -67,12 +66,11 @@ function host() {
 
 type Host = ReturnType<typeof host>;
 
-/** Studio's real Bots, project leads, runners, check-ins and scheduler on a database, wired as server.ts wires them. */
+/** Studio's real Bots, project leads, check-ins and scheduler on a database, wired as server.ts wires them. */
 function studioOn(db: Database.Database, h: Host, clock = { now: Date.now() }) {
   const { engine, scheduler } = testScheduler(db, h.bb.sdk, clock);
   let bots!: Bots;
   const leads = new ProjectLeads({ db, sdk: h.bb.sdk, scheduler, changed: () => {}, personalPrompt: () => "Check in.", botPrompt: () => "Check in." });
-  const runners = new Runners({ db, sdk: h.bb.sdk, scheduler, changed: () => {}, bot: (botId) => bots.stored(botId), startedThreads: async () => [], chain: (botId) => bots.chain(botId) });
   const automationBot = (botId?: string) => { const bot = bots.stored(botId); return bot ? { id: bot.id, name: bot.name, threadId: bot.threadId, state: bot.state, primary: bot.primary !== false, kind: bot.kind ?? "studio" } : null; };
   const automations = new Automations({
     db, sdk: h.bb.sdk, scheduler, changed: () => {}, bot: automationBot, copiedReminder: () => false, importedAt: () => 1,
@@ -81,17 +79,12 @@ function studioOn(db: Database.Database, h: Host, clock = { now: Date.now() }) {
       set: async (botId, run) => { await bots.setRun({ botId, ...run }); },
       automation: (botId) => { const key = bots.heartbeatKey(botId); return key ? leads.runs.automation(key) : null; },
     },
-    runners: {
-      list: (botId) => runners.list(botId), get: (id, botId) => runners.get(id, botId), create: (input, botId) => runners.create(input, botId), update: (input, botId) => runners.update(input, botId),
-      setState: (id, state, botId) => runners.setState(id, state, botId), runNow: (id, botId) => runners.runNow(id, botId), delete: (id, botId) => runners.delete(id, botId), automation: (id) => runners.automation(id),
-    },
   });
   bots = new Bots({
     db, sdk: h.bb.sdk, leads, changed: () => {}, presenceChanged: () => {},
-    runners: { threads: (botId) => runners.threads(botId), pauseAll: (botId, onPaused) => runners.pauseAll(botId, onPaused), restore: (id) => runners.restore(id) },
     automations: { pauseAll: (botId, onPaused) => automations.pauseAll(botId, onPaused), restore: (id) => automations.restore(id), follow: async (botId) => { const bot = automationBot(botId); if (bot) await automations.follow(bot); } },
   });
-  return { engine, scheduler, leads, runners, automations, bots, clock };
+  return { engine, scheduler, leads, automations, bots, clock };
 }
 
 const daily = { cadence: "daily" as const, time: "09:00" };
@@ -113,8 +106,6 @@ async function bbStudio(path: string, h: Host) {
   await s.leads.runs.set(PERSONAL_PROJECT_ID, "thr_main1", { enabled: true, ...daily });
   await s.leads.runs.set("bot:bot_two", "thr_main2", { enabled: true, ...daily });
   await s.leads.runs.set("proj_code", "thr_lead", { enabled: true, ...daily });
-  db.prepare("INSERT INTO bot_runners (id, bot_id, name, job, thread_id, project_id, state, cadence, time, automation_id, adopted, created_at, updated_at) VALUES ('run_1', ?, 'Inbox', 'Read the inbox', 'thr_runner', ?, 'active', 'daily', '09:00', 'trg_runner_run_1', 0, ?, ?)").run(BOT_ID, PERSONAL_PROJECT_ID, T0, T0);
-  s.scheduler.ensure({ owner: "runner", ownerId: "run_1" }, { schedule: fromHeartbeat(daily), timeZone: localZone() }, true);
   const automation = db.prepare("INSERT INTO bot_automations (id, bot_id, kind, name, instruction, script, interpreter, env_json, schedule_json, state, project_id, bb_ids, resources, target_thread_id, created_at, updated_at) VALUES (?, ?, ?, ?, 'Do it', ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?)");
   const schedule = JSON.stringify({ type: "daily", time: "13:00" });
   for (const [id, kind, owner, script, env] of [["aut_1", "checkin", "automation", null, null], ["aut_2", "watcher", "watcher", "echo hi", '{"TOKEN":"x"}']] as const) {
@@ -137,7 +128,6 @@ const rows = (db: Database.Database, sql: string) => db.prepare(sql).all();
 function stopState(db: Database.Database) {
   return {
     bots: rows(db, "SELECT id, state, heartbeat_was_on FROM bots ORDER BY id"),
-    runners: rows(db, "SELECT id, state FROM bot_runners ORDER BY id"),
     automations: rows(db, "SELECT id, state FROM bot_automations ORDER BY id"),
     paused: rows(db, "SELECT bot_id, kind, item_id, project_id FROM bot_stop_paused ORDER BY bot_id, kind, item_id"),
     runs: rows(db, "SELECT project_id, enabled, cadence, time, cron, automation_id, lead_thread_id FROM project_runs WHERE project_id != 'proj_code' ORDER BY project_id"),
@@ -162,7 +152,7 @@ describe("stopping bb's Studio in the staged copy", () => {
     for (const bot of live.bots.list()) await live.bots.stop(bot.id);
     const summary = stopImportedStudio(staged, Date.now());
     expect(stopState(staged)).toEqual(stopState(real));
-    expect(summary).toMatchObject({ bots: 2, heartbeats: 2, runners: 1, automations: 2, leads: 1, approvals: 1 });
+    expect(summary).toMatchObject({ bots: 2, heartbeats: 2, runners: 0, automations: 2, leads: 1, approvals: 1 });
     // Beyond Stop: the project lead's heartbeat is off too, approvals are gone, the engine's own rows stay.
     expect(rows(staged, "SELECT enabled, lead_thread_id FROM project_runs WHERE project_id = 'proj_code'")).toEqual([{ enabled: 0, lead_thread_id: null }]);
     expect(rows(staged, "SELECT id, state FROM triggers WHERE state = 'on'")).toEqual([{ id: "thread-sweeps:tick", state: "on" }]);
@@ -192,7 +182,7 @@ describe("stopping bb's Studio in the staged copy", () => {
     db.close();
   });
 
-  it("lets Resume bring a Bot's heartbeat, runner, check-in and watcher back", async () => {
+  it("lets Resume bring a Bot's heartbeat, check-in and watcher back", async () => {
     const dir = temp("studio-resume-");
     const h = host();
     const { db } = await bbStudio(join(dir, "bb.db"), h);
@@ -201,7 +191,6 @@ describe("stopping bb's Studio in the staged copy", () => {
     await s.bots.resume(BOT_ID);
     expect(rows(db, "SELECT state, heartbeat_was_on FROM bots WHERE id = 'bot_main'")).toEqual([{ state: "active", heartbeat_was_on: 0 }]);
     expect(s.engine.get("heartbeat", PERSONAL_PROJECT_ID)?.state).toBe("on");
-    expect(s.engine.get("runner", "run_1")?.state).toBe("on");
     expect(s.engine.get("automation", "aut_1")?.state).toBe("on");
     expect(s.engine.get("watcher", "aut_2")?.state).toBe("on");
     expect(rows(db, "SELECT * FROM bot_stop_paused WHERE bot_id = 'bot_main'")).toEqual([]);
@@ -218,7 +207,7 @@ describe("the threads Studio's data needs", () => {
     const { db } = await bbStudio(join(dir, "bb.db"), host());
     const threads = studioThreads(db, [{ key: "link:pages:pg_1", value: JSON.stringify({ threadId: "thr_chat", at: 1 }) }, { key: "rail", value: "\"thr_notalink\"" }]);
     expect(threads.required).toEqual(["thr_main1", "thr_main2"]);
-    expect(threads.wanted).toEqual(expect.arrayContaining(["thr_main1", "thr_main2", "thr_worker", "thr_conv", "thr_runner", "thr_lead", "thr_taskworker", "thr_chat"]));
+    expect(threads.wanted).toEqual(expect.arrayContaining(["thr_main1", "thr_main2", "thr_worker", "thr_conv", "thr_lead", "thr_taskworker", "thr_chat"]));
     expect(threads.wanted).not.toContain("thr_unrelated");
     expect(threads.wanted).not.toContain("thr_notalink");
     db.close();
@@ -240,6 +229,12 @@ async function freshStudio(dataDir: string) {
     threads: {
       spawn: (async (args: Record<string, unknown>) => { const id = `thr_${++spawned}`; const thread = { ...makeThreadResponse({ id, projectId: String(args.projectId), title: String(args.title), status: "idle" }), providerId: String(args.providerId ?? "codex"), queuedMessageCount: 0 }; threads.set(id, thread as Thread); return thread; }) as never,
       send: (async () => ({})) as never,
+      update: (async ({ threadId, ...patch }: { threadId: string; title?: string; pluginMetadata?: Record<string, unknown> }) => {
+        const cur = threads.get(threadId);
+        if (cur) threads.set(threadId, { ...cur, ...patch } as Thread);
+        return threads.get(threadId) ?? {};
+      }) as never,
+      delete: (async ({ threadId }: { threadId: string }) => { threads.delete(threadId); return {}; }) as never,
       get: (async ({ threadId }: { threadId: string }) => { const thread = threads.get(threadId); if (!thread) throw Object.assign(new Error("Not found"), { status: 404 }); return thread; }) as never,
       list: (async () => [...threads.values()]) as never,
       defaultExecutionOptions: (async () => ({ model: "model" })) as never,
@@ -399,7 +394,7 @@ describe("applying bb's Studio data at Studio's start", () => {
   it("swaps the data, keeps this install's set aside and its secrets in place, and leaves every Bot stopped", async () => {
     const x = await staged();
     const journal = await x.start();
-    expect(journal).toMatchObject({ state: "applied", error: null, stopped: { bots: 2, runners: 1, automations: 2 } });
+    expect(journal).toMatchObject({ state: "applied", error: null, stopped: { bots: 2, runners: 0, automations: 2 } });
     const db = openStudio(x.dataDir);
     expect(rows(db, "SELECT id, state FROM bots ORDER BY id")).toEqual([{ id: "bot_main", state: "stopped" }, { id: "bot_two", state: "stopped" }]);
     expect(rows(db, "SELECT COUNT(*) AS n FROM triggers WHERE state = 'on' AND owner_id != 'tick'")).toEqual([{ n: 0 }]);

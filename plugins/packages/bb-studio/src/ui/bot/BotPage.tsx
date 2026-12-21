@@ -36,7 +36,6 @@ export const controlsPath = (botId: string, section?: string) => `${botPath(botI
 export const isControlsPath = (pathname: string) => /^\/plugins\/studio\/studio\/bot\/[^/]+\/controls\/?$/.test(pathname);
 export const isEditBotPath = (pathname: string) => /^\/plugins\/studio\/studio\/bot\/[^/]+\/edit\/?$/.test(pathname);
 
-const firstSentence = (text: string | null | undefined) => ((text ?? "").split(/(?<=[.!?])\s/)[0] ?? "").replace(/[.!]$/, "");
 const capitalize = (text: string) => text ? text[0]!.toUpperCase() + text.slice(1) : text;
 const sentence = (text: string) => /[.!?…]$/.test(text) ? text : `${text}.`;
 /** A thread at one message, as BB links it (`/threads/<id>#msg=<seq>`). */
@@ -68,23 +67,18 @@ export function useBotPageModel(view: BotView) {
   const now = useNow(30_000);
   const tz = zone();
   const names = page.data?.groupNames ?? {};
-  const { sources, runners, activity } = jobs;
+  const { sources, activity } = jobs;
 
-  // Working now: what's running, runners by name.
+  // Working now: what's running.
   const working: WorkItem[] = [];
   for (const thread of activity?.inProgress ?? []) {
     // Its own chat waiting on the user is a question in Needs you, not work.
     if (thread.relation === "self" && thread.waitingFor) continue;
-    const runner = runners.find((each) => each.threadId === thread.id);
     working.push({
       id: thread.id, threadId: thread.id, since: thread.runningSince ?? null, waiting: thread.waitingFor ?? null, providerId: thread.providerId ?? null,
-      name: runner?.name ?? (thread.relation === "self" ? bot.name : thread.title),
-      // A runner's thread is titled after it ("Comms · Runner"): its job says what it's doing.
-      detail: runner ? firstSentence(runner.job) : thread.relation === "self" ? "Working in its chat" : "A thread it started",
+      name: thread.relation === "self" ? bot.name : thread.title,
+      detail: thread.relation === "self" ? "Working in its chat" : "A thread it started",
     });
-  }
-  for (const runner of runners) if (runner.running && runner.threadId && !working.some((each) => each.threadId === runner.threadId)) {
-    working.push({ id: runner.id, threadId: runner.threadId, name: runner.name, detail: firstSentence(runner.job), since: runner.runningSince ?? null, waiting: null, providerId: runner.providerId ?? null });
   }
 
   // Needs you: questions, failures, maintenance.
@@ -132,9 +126,8 @@ export function useBotPageModel(view: BotView) {
     const last = items.at(-1)!;
     return isGroup(last) ? { name: groupName(last, tz, names), at: last.to } : { name: sources.find((each) => each.id === last.sourceId)?.name ?? "A job", at: last.at };
   })();
-  const reports = runners.filter((runner) => runner.lastReport && runner.lastReportAt).map((runner) => ({ sourceId: runner.id, at: runner.lastReportAt!, text: runner.lastReport! }));
-  const runnerThreads = new Set(runners.map((runner) => runner.threadId));
-  const finished = (activity?.completed ?? []).filter((thread) => thread.relation === "started" && !runnerThreads.has(thread.id) && now - thread.updatedAt < 2 * DAY).map((thread) => ({ id: thread.id, title: thread.title, at: thread.updatedAt }));
+  const reports: { sourceId: string; at: number; text: string }[] = [];
+  const finished = (activity?.completed ?? []).filter((thread) => thread.relation === "started" && now - thread.updatedAt < 2 * DAY).map((thread) => ({ id: thread.id, title: thread.title, at: thread.updatedAt }));
   // Maintenance's runs are "Daily cleanup" lines of their own.
   const recent = recentEntries({ events: events.filter((event) => event.sourceId !== "maintenance"), sources, frequent, reports, finished, maintenance: maintenance.data?.runs ?? [], names, now, zone: tz });
   const status = statusSentence({ state: bot.state, working: working.length, needs: needs.length, next: next[0] ? { name: next[0].name, at: next[0].at } : null, lastRunAt: lastItem?.at ?? null, now, zone: tz });

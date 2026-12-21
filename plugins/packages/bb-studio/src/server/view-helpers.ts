@@ -23,7 +23,7 @@ import { isPanelVisible } from "../sidebar";
 import type { StarStore } from "../stars";
 import { ITEM_KINDS, type TabKindId } from "../tab-kinds";
 import { itemAtPath, type TabStore } from "../tabs";
-import type { ItemRef } from "../tags";
+import type { ItemRef } from "../ids";
 import { taskTitle } from "../tasks/store";
 import type { ThreadTitles } from "../thread-titles";
 import { scheduleKey, type EngineScheduler } from "../triggers/scheduler";

@@ -16,10 +16,9 @@ import { GHOST_BUTTON, ICON_BUTTON, OUTLINE_BUTTON } from "../../kit/app/index";
 import { useNow } from "../../kit/app/visible-poll";
 import { Icon, Input, Popover, PopoverAnchor, PopoverContent, Tooltip } from "../../kit/ui/index";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
-import type { BotAutomationRunView, BotAutomationView, RunnerView } from "../../contract";
+import type { BotAutomationRunView, BotAutomationView } from "../../contract";
 import { describeCron } from "../../schedule";
 import { useCall, useLive } from "../live";
-import { useRunners } from "./Runners";
 import { sidebarAgenda } from "./sidebarAgenda";
 import { areaColor, areaColors, clockAt, inSentence, lastFailure, outcomeWords } from "./pageModel";
 import { calendarWeek, chainGroups, groupName, isGroup, minuteOfDay, pausedSources, placeBlocks, windowDays, windowStart, type CalendarBand, type CalendarEvent, type CalendarGroup, type CalendarItem, type CalendarSource, type FoldChip, RUNS_LIMIT } from "./calendar";
@@ -41,37 +40,27 @@ const dayTime = (at: number) => new Date(at).toLocaleString(undefined, { weekday
 const dayHeader = (at: number) => `${new Date(at).toLocaleDateString(undefined, { weekday: "short" })} ${new Date(at).getDate()}`;
 const hourLabel = (hour: number) => new Date(2026, 0, 1, hour).toLocaleTimeString(undefined, { hour: "numeric" });
 
-type RunnerLike = Pick<RunnerView, "id" | "name" | "threadId" | "lastRunAt"> & { lastRunStatus?: string | null; running?: boolean; runningSince?: number | null; lastReport?: string | null; lastReportAt?: number | null };
-
-/** A runner reports through the Bot, not its run: the run its last report came from (within 30 minutes before it) says what it found. */
-function withReport(runs: BotAutomationRunView[], runner: RunnerLike | undefined): BotAutomationRunView[] {
-  const at = runner?.lastReportAt, report = runner?.lastReport;
-  if (!at || !report) return runs;
-  const run = runs.filter((each) => each.at <= at && at - each.at < 30 * 60_000 && each.status !== "failed").sort((a, b) => b.at - a.at)[0];
-  return run ? runs.map((each) => each === run ? { ...each, outcome: `Woke it: ${report}` } : each) : runs;
-}
+type RunnerLike = { id: string; name: string; threadId: string | null; lastRunAt: number | null; lastRunStatus?: string | null; running?: boolean; runningSince?: number | null; lastReport?: string | null; lastReportAt?: number | null };
 
 /**
- * The Bot's jobs as calendar sources: Studio automations (runners included)
- * and the plain BB jobs only the Schedule knew. A runner is its own area; a
- * watcher that wakes a runner is that runner's.
+ * The Bot's jobs as calendar sources: Studio automations
+ * and the plain BB jobs only the Schedule knew.
  */
-export function calendarSources(automations: BotAutomationView[], scheduled: Parameters<typeof sidebarAgenda>[1], runs: Record<string, BotAutomationRunView[]>, runners: RunnerLike[]): CalendarSource[] {
+export function calendarSources(automations: BotAutomationView[], scheduled: Parameters<typeof sidebarAgenda>[1], runs: Record<string, BotAutomationRunView[]>, _runners: RunnerLike[] = []): CalendarSource[] {
   const agenda = sidebarAgenda(automations, scheduled);
   const byId = new Map(automations.map((each) => [each.id, each]));
   return [...agenda.upcoming, ...agenda.done].map((item): CalendarSource => {
     const studio = byId.get(item.id);
-    const runner = item.kind === "runner" ? runners.find((each) => each.id === item.id) : undefined;
     const woken = studio?.kind === "watcher" && studio.target !== "main" && studio.target !== "own" ? { id: studio.target, name: studio.targetName } : null;
     return {
       id: item.id, name: item.name, kind: item.kind, schedule: studio?.schedule ?? null, cron: studio ? null : item.scheduleText || null,
-      state: item.state, nextRunAt: item.nextRunAt, threadId: runner?.threadId ?? studio?.threadId ?? null,
+      state: item.state, nextRunAt: item.nextRunAt, threadId: studio?.threadId ?? null,
       // A plain BB job has only its cron: say it in words. A cron words can't say stays out of sight.
       scheduleText: plainSchedule(studio ? item.scheduleText : item.scheduleText ? describeCron(item.scheduleText) : ""),
-      runs: studio ? withReport(runs[item.id] ?? [], runner) : null,
-      lastRun: runner?.lastRunAt ? { at: runner.lastRunAt, status: runner.lastRunStatus ?? "succeeded" } : null,
-      runningSince: runner?.running ? runner.runningSince ?? null : null,
-      area: item.kind === "runner" ? { id: item.id, name: item.name } : woken,
+      runs: studio ? (runs[item.id] ?? []) : null,
+      lastRun: null,
+      runningSince: null,
+      area: woken,
     };
   });
 }
@@ -92,11 +81,10 @@ function RunsFeed({ botId, id, onRuns }: { botId: string; id: string; onRuns(id:
  * runs (one shared request per job, however many views read it).
  */
 export function useBotJobs(botId: string, automations: BotAutomationView[]) {
-  const runners = useRunners(botId);
   const activity = useLive("bot_activity", { botId }, { pollMs: 15_000 });
   const [runs, setRuns] = useState<Record<string, BotAutomationRunView[]>>({});
   const onRuns = useMemo(() => (id: string, list: BotAutomationRunView[]) => setRuns((all) => all[id] === list ? all : { ...all, [id]: list }), []);
-  const runnerList = runners.data?.runners ?? [];
+  const runnerList: RunnerLike[] = [];
   const sources = calendarSources(automations, activity.data?.scheduled ?? [], runs, runnerList);
   const colors = areaColors(runnerList);
   const feeds = automations.map((each) => <RunsFeed key={each.id} botId={botId} id={each.id} onRuns={onRuns} />);

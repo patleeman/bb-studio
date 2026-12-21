@@ -415,6 +415,7 @@ struct ShellDestination: View {
             }
         case .studio: StudioView()
         case .council(let id): CouncilView(councilId: id).id(id)
+        case .studioProject(let id): ProjectDetailView(projectId: id, bot: bot, store: store).id(id)
         case .settings: SettingsView()
         case .memorySkill(let botId, let name): MemorySkillRoute(botId: botId, name: name)
         case .memoryNewSkill(let botId): NewSkillScreen(store: MemoryStore.shared(botId: botId, client: app.client))

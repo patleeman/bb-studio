@@ -113,30 +113,24 @@ async function mount(activeThreadId: string | null = "fork") {
   await act(async () => { root.render(<BotSidebarPanel onNavigate={() => {}} activeThreadId={activeThreadId} />); });
 }
 
-it("draws the current Bot: its name, conversations in two lines with the needs-you one outlined, its workers, and a dot per Bot", async () => {
+it("renders Bots above Projects above Threads, marks the active and amber Bots, and focuses the shown Bot", async () => {
   await mount();
   expect($('[data-testid="bot-sidebar-name"]')?.textContent).toBe("Chief of Staff");
   // No Ask field: the header starts with the Bot.
   expect($('[data-testid="bot-sidebar-header"] input')).toBeNull();
-  const rows = $$('[data-testid="conversation-row"]');
-  expect(rows.map((row) => row.dataset.threadId)).toEqual(["main", "fork", "trunc"]);
-  // BB's live state: the fork is working right now, and it's the one on screen.
-  expect(rows[1]!.getAttribute("aria-current")).toBe("page");
-  expect(rows[1]!.querySelector('[data-testid="conversation-line"]')?.getAttribute("data-tone")).toBe("running");
-  expect(rows[2]!.hasAttribute("data-needs-you")).toBe(true);
-  expect(rows[2]!.querySelector('[data-testid="conversation-line"]')?.textContent).toBe("Needs you: cut titles at the end or the middle?");
-  expect(rows[2]!.querySelector('[data-testid="forked-from"]')).toBeNull();
-  expect(rows[0]!.textContent).toContain("4m");
-  // Workers sit under their conversations, closed: a toggle on each row that has some, none on the others, and no Workers section.
-  expect($$('[data-testid="worker-row"]')).toHaveLength(0);
-  expect($('[data-testid="workers"]')).toBeNull();
-  expect($('[data-testid="other-workers"]')).toBeNull();
-  const toggles = rows.map((row) => row.closest('[data-testid="conversation-item"]')!.querySelector<HTMLElement>('[data-testid="workers-toggle"]'));
-  expect(toggles.map((toggle) => toggle && [toggle.dataset.tone, toggle.textContent])).toEqual([["quiet", "1"], ["running", "1"], null]);
-  expect($('[data-testid="older-workers"]')).toBeNull();
-  expect($('[data-testid="older-conversations"]')).toBeNull();
   const groups = $$('[data-testid="bot-group"]');
   expect(groups.map((group) => [group.dataset.botId, group.hasAttribute("data-active"), group.hasAttribute("data-amber")])).toEqual([["cos", true, false], ["home", false, true]]);
+  // Section order: Bots above Projects above Threads.
+  const botGroup = groups[0]!;
+  const projectsSection = $('[data-testid="projects-sidebar-section"]')!;
+  const threadsSection = $('[data-testid="unassigned-threads-section"]')!;
+  expect(botGroup.compareDocumentPosition(projectsSection) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  expect(projectsSection.compareDocumentPosition(threadsSection) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+  // Non-main bot conversations surface in Threads.
+  const threadRows = $$('[data-testid="unassigned-threads-list"] [data-sidebar-nav-item][data-thread-id]');
+  expect(threadRows.map((row) => row.dataset.threadId)).toEqual(["fork", "trunc"]);
+  expect(threadRows[0]!.getAttribute("aria-current")).toBe("page");
+  expect(threadRows[1]!.hasAttribute("data-needs-you")).toBe(true);
   // No redundant bottom-left multi-bot switcher icons or New bot footer (moved into Cmd+K).
   expect($('[data-testid="space-dots"]')).toBeNull();
   expect($('[data-testid="space-new"]')).toBeNull();
@@ -160,7 +154,7 @@ it("switches Bots with Studio: Show Bot <n>, landing on that Bot's last conversa
   // Ctrl+2 (⌘2 on Mac) opens thread #2 in the sidebar, not a Bot switch.
   state.navigate.toThread.mockClear();
   await act(async () => { window.dispatchEvent(new KeyboardEvent("keydown", { key: "2", ctrlKey: true, bubbles: true })); });
-  expect(state.navigate.toThread).toHaveBeenCalledWith("fork");
+  expect(state.navigate.toThread).toHaveBeenCalledWith("trunc");
   expect($('[data-testid="bot-sidebar-name"]')?.textContent).toBe("Chief of Staff");
   act(() => root.unmount());
   expect(canShowBot(1)).toBe(false);
@@ -198,9 +192,8 @@ it("stays on the Bot it switched to while another Bot's thread is still on scree
 
 it("opens a row in the main view, and the New row opens New for this Bot in its Main's project, with the default profile", async () => {
   await mount(null);
-  await act(async () => { $$('[data-testid="workers-toggle"]')[1]!.click(); });
-  await act(async () => { $$('[data-testid="worker-row"]')[0]!.click(); });
-  expect(state.navigate.toThread).toHaveBeenCalledWith("lead");
+  await act(async () => { $('[data-sidebar-nav-item][data-thread-id="fork"]')!.click(); });
+  expect(state.navigate.toThread).toHaveBeenCalledWith("fork");
   const before = newRequest();
   await act(async () => { $('[data-testid="space-page-new"]')!.click(); });
   // A fresh request for the default profile: New resets to it even when it's already open.
@@ -229,13 +222,14 @@ it("keeps the header clickable in the desktop app, and with one Bot renders clea
   expect($('[data-testid="space-new"]')).toBeNull();
 });
 
-it("ends the list without an older row, and the menu has no Archive", async () => {
+it("ends the list without an older row, and the primary bot menu has no Archive", async () => {
   (state.live["bot_threads_view:cos"] as { olderConversations: number }).olderConversations = 41;
   await mount();
   expect($('[data-testid="older-conversations"]')).toBeNull();
-  expect($('[data-testid="conversations"]')!.textContent).not.toContain("older");
+  expect($('[data-testid="bot-groups"]')!.textContent).not.toContain("older");
   expect($('[data-testid="space-page-conversations"]')).toBeNull();
-  expect($$('[data-testid="context-menu"] [role="menuitem"]').map((item) => item.textContent)).not.toContain("Archive");
+  const cosMenu = $('[data-testid="bot-group"][data-bot-id="cos"] [data-testid="context-menu"]')!;
+  expect([...cosMenu.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent)).not.toContain("Archive");
 });
 
 it("grows the panel cleanly with a long list without a bottom footer", async () => {
@@ -245,7 +239,7 @@ it("grows the panel cleanly with a long list without a bottom footer", async () 
   const nav = $('[data-testid="bot-sidebar"]')!;
   expect(nav.className.split(" ")).toEqual(expect.arrayContaining(["shrink-0", "min-h-full", "flex-col"]));
   expect($("footer")).toBeNull();
-  expect($$('[data-testid="conversation-row"]')).toHaveLength(63);
+  expect($$('[data-testid="unassigned-threads-list"] [data-sidebar-nav-item][data-thread-id]')).toHaveLength(62);
 });
 
 it("at launch, opens the Bot's last conversation (Main by default) instead of BB's empty new-thread page, once", async () => {
@@ -303,27 +297,11 @@ it("leaves any other page alone at launch (a link, a reload on a page)", async (
   expect(hasLanded()).toBe(true);
 });
 
-it("draws titles at 13px/500 with the second line and time at 55% ink; a row with nothing to say has one line", async () => {
-  await mount();
-  const main = $$('[data-testid="conversation-row"]')[0]!;
-  expect(main.querySelector('[data-testid="conversation-title"]')?.className.split(" ")).toEqual(expect.arrayContaining(["text-[13px]", "font-medium"]));
-  expect(main.querySelector('[data-testid="conversation-time"]')?.className).toContain("var(--foreground)_55%");
-  expect(main.querySelector('[data-testid="conversation-line"]')?.className).toContain("var(--foreground)_55%");
-  const view = state.live["bot_threads_view:cos"] as { conversations: { latest: string | null }[] };
-  state.live["bot_threads_view:cos"] = { ...view, conversations: [{ ...view.conversations[0]!, latest: null }, ...view.conversations.slice(1)] };
-  await mount();
-  // Main still has a worker: its second line stays, holding the toggle.
-  expect($$('[data-testid="conversation-row"]')[0]!.querySelector('[data-testid="conversation-line"]')?.textContent).toBe("");
-  state.live["bot_threads_view:cos"] = { ...(state.live["bot_threads_view:cos"] as object), workers: [] };
-  await mount();
-  expect($$('[data-testid="conversation-row"]')[0]!.querySelector('[data-testid="conversation-line"]')).toBeNull();
-});
-
 it("keeps the shared nav header at the top while the list scrolls, and each bot's context menu lists its actions", async () => {
   await mount();
   expect($('[data-testid="bot-sidebar-header"]')?.className.split(" ")).toEqual(expect.arrayContaining(["sticky", "top-0"]));
   const cosMenu = $('[data-testid="bot-group"][data-bot-id="cos"] [data-testid="context-menu"]')!;
-  expect([...cosMenu.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent)).toEqual(["Edit Chief of Staff…", "Bot settings…", "Default model"]);
+  expect([...cosMenu.querySelectorAll('[role="menuitem"]')].map((item) => item.textContent)).toEqual(["Chief of Staff overview & activity", "Edit Chief of Staff…", "Bot settings…", "Default model"]);
 });
 
 it("has no + New beside Conversations; the New row shows BB's New conversation shortcut", async () => {
@@ -356,24 +334,8 @@ it("has the same Bot menu where BB has plugin windows", async () => {
     await mount();
     const cosMenu = $('[data-testid="bot-group"][data-bot-id="cos"] [data-testid="context-menu"]')!;
     const items = [...cosMenu.querySelectorAll('[role="menuitem"]')];
-    expect(items.map((item) => item.textContent)).toEqual(["Edit Chief of Staff…", "Bot settings…", "Default model"]);
+    expect(items.map((item) => item.textContent)).toEqual(["Chief of Staff overview & activity", "Edit Chief of Staff…", "Bot settings…", "Default model"]);
   } finally { state.windows = false; }
-});
-
-it("draws a worker row with a narrow tag, a short time, and ×N for a folded title", async () => {
-  const view = state.live["bot_threads_view:cos"] as { workers: { sameTitle: number }[] };
-  view.workers[1]!.sameTitle = 5;
-  await mount();
-  for (const toggle of $$('[data-testid="workers-toggle"]')) await act(async () => { toggle.click(); });
-  // One finished worker shows as it is: no "1 done" fold.
-  expect($('[data-testid="nest-done"]')).toBeNull();
-  const [ios, lead] = $$('[data-testid="worker-row"]');
-  expect(lead!.querySelector('[data-testid="worker-tag"]')?.className).toContain("max-w-[72px]");
-  expect(lead!.querySelector('[data-testid="worker-tag"]')?.className).toContain("shrink-0");
-  expect(lead!.querySelector('[data-testid="worker-time"]')?.textContent).toBe("now");
-  expect(ios!.querySelector('[data-testid="worker-time"]')?.textContent).toBe("3h");
-  expect(ios!.querySelector('[data-testid="worker-repeats"]')?.textContent).toBe("×5");
-  expect(lead!.querySelector('[data-testid="worker-repeats"]')).toBeNull();
 });
 
 it("lists no older-workers row however many there are; the Conversations row is selected while its page is open", async () => {
@@ -445,7 +407,7 @@ describe("the Bot's space (round 7)", () => {
     await mount();
     expect($('[data-testid="bot-group"][data-bot-id="cos"] [data-testid="bot-group-status"]')!.textContent).toBe("Stopped");
     expect($('[data-testid="bot-sidebar-resume"]')!.textContent).toBe("Resume");
-    expect(cosMenuItems().map((item) => item.textContent)).toEqual(["Resume Chief of Staff", "Edit Chief of Staff…", "Bot settings…", "Default model"]);
+    expect(cosMenuItems().map((item) => item.textContent)).toEqual(["Resume Chief of Staff", "Chief of Staff overview & activity", "Edit Chief of Staff…", "Bot settings…", "Default model"]);
     state.call.mockClear();
     await act(async () => { $('[data-testid="bot-sidebar-resume"]')!.click(); });
     expect(state.call).toHaveBeenCalledWith("bot_resume", { botId: "cos" });
@@ -561,10 +523,8 @@ describe("themes (round 8)", () => {
   });
   afterEach(() => resetSceneSignals());
 
-  it("gives a running worker the dot of its character in the scene, and hands the scene the Bot's workers and conversations", async () => {
+  it("hands the scene the active Bot's workers and conversations", async () => {
     await mount("lead");
-    const running = $('[data-testid="worker-row"][data-status="running"]')!;
-    expect(running.querySelector('[data-testid="worker-dot"]')?.getAttribute("data-worker-slot")).toBe("0");
     expect(sceneSignals()).toMatchObject({ botId: "cos", workers: [{ threadId: "lead", status: "running" }, { threadId: "ios", status: "failed" }] });
     expect(sceneSignals().conversations.find((row) => row.threadId === "trunc")).toEqual({ threadId: "trunc", running: false, needsYou: true });
   });
@@ -580,7 +540,7 @@ describe("themes (round 8)", () => {
     expect(rows.hasAttribute("data-fork-overlay-scroll")).toBe(true);
     expect(THEME_CSS).toContain('html[data-studio-glass] [data-sidebar="content"][data-studio-own-scroll] { overflow: hidden; scrollbar-gutter: auto; }');
     expect(sidebar.className.split(" ")).toEqual(expect.arrayContaining(["h-full", "min-h-0", "flex-col"]));
-    for (const id of ["conversations", "bot-sidebar-header"]) expect(rows.querySelector(`[data-testid="${id}"]`)).not.toBeNull();
+    for (const id of ["bot-groups", "bot-sidebar-header"]) expect(rows.querySelector(`[data-testid="${id}"]`)).not.toBeNull();
     const header = $('[data-testid="bot-sidebar-header"]')!;
     expect(header.style.background).toBe("");
     expect(header.className).not.toMatch(/border|sticky/);
@@ -591,13 +551,6 @@ describe("themes (round 8)", () => {
     await mount();
     expect($$("[data-fork-card]")).toHaveLength(0);
     expect($('[data-testid="bot-sidebar-header"]')!.className).toContain("border-b");
-  });
-
-  it("keeps the spinner when the Bot's workers aren't in the scene", async () => {
-    state.live.bot_spaces = { bots: [{ ...space("cos", "Chief of Staff", false, "main"), appearance: { ...grid, effects: { ...grid.effects, workers: false } } }], currentBotId: "cos" };
-    await mount("lead");
-    expect($('[data-testid="worker-dot"]')).toBeNull();
-    expect($('[data-testid="worker-row"] [data-status="running"]')).not.toBeNull();
   });
 
   it("has a Theme submenu on each Bot's icon: every theme in the picker's order with that Bot's checked, and a pick applies to that Bot at once", async () => {
@@ -640,213 +593,6 @@ it("shows No Bot yet only once first-run setup is over, not while it makes the s
   expect(host.textContent).toContain("No Bot yet");
 });
 
-describe("workers under their conversations", () => {
-  type Row = Record<string, unknown>;
-  const worker = (threadId: string, status: string, ownerConversationId: string | null, more: Row = {}): Row => ({
-    threadId, title: `Worker ${threadId}`, status, ownerConversationId, ownerTitle: null, projectId: "p", updatedAt: NOW - 60_000, tag: null, branch: null, mirrored: false, sameTitle: 1, ...more,
-  });
-  const setWorkers = (workers: Row[]) => { state.live["bot_threads_view:cos"] = { ...(state.live["bot_threads_view:cos"] as object), workers }; };
-  const item = (threadId: string) => $(`[data-testid="conversation-row"][data-thread-id="${threadId}"]`)!.closest<HTMLElement>('[data-testid="conversation-item"]')!;
-  const toggleOf = (threadId: string) => item(threadId).querySelector<HTMLElement>('[data-testid="workers-toggle"]');
-  const nestOf = (threadId: string) => item(threadId).querySelector<HTMLElement>('[data-testid="worker-nest"]');
-  const ids = (root: ParentNode) => [...root.querySelectorAll<HTMLElement>('[data-testid="worker-row"]')].map((row) => row.dataset.threadId);
-  afterEach(() => { localStorage.clear(); });
-
-  it("opens a conversation's workers under it from its toggle, without opening the conversation, and remembers it open", async () => {
-    await mount(null);
-    state.navigate.toThread.mockClear();
-    const toggle = toggleOf("fork")!;
-    expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    expect(toggle.getAttribute("aria-label")).toBe("Show Fork redesign's workers: 1 worker, 1 running");
-    expect(nestOf("fork")).toBeNull();
-    await act(async () => { toggle.click(); });
-    expect(state.navigate.toThread).not.toHaveBeenCalled();
-    expect(toggleOf("fork")!.getAttribute("aria-expanded")).toBe("true");
-    expect(ids(nestOf("fork")!)).toEqual(["lead"]);
-    expect(nestOf("fork")!.getAttribute("aria-label")).toBe("Fork redesign's workers");
-    await act(async () => { nestOf("fork")!.querySelector<HTMLElement>('[data-testid="worker-row"]')!.click(); });
-    expect(state.navigate.toThread).toHaveBeenLastCalledWith("lead");
-    // Remembered: a new sidebar opens it again; closing it is remembered too.
-    act(() => root.unmount());
-    root = createRoot(host);
-    await mount(null);
-    expect(ids(nestOf("fork")!)).toEqual(["lead"]);
-    await act(async () => { toggleOf("fork")!.click(); });
-    act(() => root.unmount());
-    root = createRoot(host);
-    await mount(null);
-    expect(nestOf("fork")).toBeNull();
-  });
-
-  it("nests a worker's own workers under it, folding each level's finished ones into N done", async () => {
-    setWorkers([
-      worker("ask", "needs-you", "main"),
-      worker("lead", "running", "main"),
-      worker("sub_run", "running", "main", { spawnedBy: "lead" }),
-      worker("sub_done", "done", "main", { spawnedBy: "lead" }),
-      worker("subsub", "done", "main", { spawnedBy: "sub_run" }),
-      worker("subsub2", "done", "main", { spawnedBy: "sub_run" }),
-      worker("old", "done", "main"),
-      worker("old_child", "failed", "main", { spawnedBy: "old" }),
-    ]);
-    await mount(null);
-    const toggle = toggleOf("main")!;
-    // Closed, it still says what goes on: amber while one needs the user, with every worker counted.
-    expect([toggle.dataset.tone, toggle.textContent]).toEqual(["needs-you", "8"]);
-    expect(toggle.querySelector('[data-testid="workers-toggle-amber"]')).not.toBeNull();
-    await act(async () => { toggle.click(); });
-    const nest = nestOf("main")!;
-    // lead's one finished worker shows as it is; sub_run's two fold, and so do the conversation's finished worker and its failed one.
-    expect(ids(nest)).toEqual(["ask", "lead", "sub_run", "sub_done"]);
-    const children = (threadId: string) => nest.querySelector(`[data-testid="worker-node"][data-thread-id="${threadId}"]`)!.querySelector<HTMLElement>(':scope > [data-testid="worker-children"]');
-    expect(ids(children("lead")!)).toEqual(["sub_run", "sub_done"]);
-    expect(children("lead")!.getAttribute("aria-label")).toBe("Started by Worker lead");
-    const folds = [...nest.querySelectorAll<HTMLElement>('[data-testid="nest-done"]')];
-    expect(folds.map((fold) => fold.textContent)).toEqual(["2 done", "2 done"]);
-    await act(async () => { folds[0]!.click(); });
-    expect(ids(children("sub_run")!)).toEqual(["subsub", "subsub2"]);
-    await act(async () => { folds[1]!.click(); });
-    expect(ids(nest)).toEqual(["ask", "lead", "sub_run", "subsub", "subsub2", "sub_done", "old", "old_child"]);
-    expect(ids(children("old")!)).toEqual(["old_child"]);
-    await act(async () => { nest.querySelectorAll<HTMLElement>('[data-testid="nest-done"]')[1]!.click(); });
-    expect(ids(nest)).toEqual(["ask", "lead", "sub_run", "subsub", "subsub2", "sub_done"]);
-  });
-
-  it("shows a spinner on a closed toggle while a worker runs, and plain once they're all done", async () => {
-    setWorkers([worker("w1", "running", "main"), worker("w2", "done", "main")]);
-    await mount(null);
-    expect([toggleOf("main")!.dataset.tone, toggleOf("main")!.textContent]).toEqual(["running", "2"]);
-    expect(toggleOf("main")!.querySelector('[data-testid="workers-toggle-spinner"]')).not.toBeNull();
-    setWorkers([worker("w1", "done", "main"), worker("w2", "failed", "main")]);
-    await mount(null);
-    expect(toggleOf("main")!.dataset.tone).toBe("quiet");
-    expect(toggleOf("main")!.querySelector('[data-testid="workers-toggle-spinner"]')).toBeNull();
-  });
-
-  it("puts a worker under the row the server names, and one with no listed conversation under Other workers at the bottom", async () => {
-    setWorkers([
-      worker("on_fork", "running", "fork_at_message", { nestUnder: "fork" }),
-      worker("orphan", "running", "archived_conv", { nestUnder: null }),
-      worker("orphan_child", "done", "archived_conv", { nestUnder: null, spawnedBy: "orphan" }),
-      // An older server says no nestUnder: its owner, when listed.
-      worker("legacy", "running", "trunc"),
-      worker("legacy_gone", "running", "gone"),
-    ]);
-    await mount(null);
-    expect(toggleOf("main")).toBeNull();
-    await act(async () => { toggleOf("fork")!.click(); });
-    await act(async () => { toggleOf("trunc")!.click(); });
-    expect(ids(nestOf("fork")!)).toEqual(["on_fork"]);
-    expect(ids(nestOf("trunc")!)).toEqual(["legacy"]);
-    const other = $('[data-testid="other-workers"]')!;
-    expect(other.querySelector("h3")?.textContent).toBe("Other workers");
-    expect(ids(other)).toEqual(["orphan", "orphan_child", "legacy_gone"]);
-    // It comes after the conversations.
-    expect($('[data-testid="conversations"]')!.compareDocumentPosition(other) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-  });
-
-  it("opens the nest and the fold that hold the worker on screen, and lets the user close them", async () => {
-    setWorkers([worker("lead", "running", "main"), worker("deep", "done", "main", { spawnedBy: "lead" }), worker("deep2", "done", "main", { spawnedBy: "lead" })]);
-    await mount("deep");
-    expect(ids(nestOf("main")!)).toEqual(["lead", "deep", "deep2"]);
-    expect($('[data-testid="worker-row"][data-thread-id="deep"]')!.getAttribute("aria-current")).toBe("page");
-    await act(async () => { $('[data-testid="nest-done"]')!.click(); });
-    expect(ids(nestOf("main")!)).toEqual(["lead"]);
-    await act(async () => { toggleOf("main")!.click(); });
-    expect(nestOf("main")).toBeNull();
-  });
-
-  it("has no toggles and no Other workers without workers", async () => {
-    setWorkers([]);
-    await mount(null);
-    expect($$('[data-testid="workers-toggle"]')).toHaveLength(0);
-    expect($('[data-testid="other-workers"]')).toBeNull();
-  });
-
-  it("lists the Bot's runners with its other workers as one list under Main, a schedule as a quiet badge with the next run on hover; no Runners group", async () => {
-    const nextRun = new Date(NOW + 26 * 60 * 60_000).setHours(13, 0, 0, 0);
-    setWorkers([
-      worker("task", "done", "main", { updatedAt: NOW - 30_000 }),
-      worker("security", "running", "old_main", { nestUnder: "main", title: "Security · Runner", schedule: { label: "every 2h", nextRunAt: NOW + 60 * 60_000 } }),
-      worker("comms", "needs-you", "old_main", { nestUnder: "main", title: "Comms · Runner" }),
-      worker("weekly", "done", "old_main", { nestUnder: "main", title: "Weekly review", updatedAt: NOW - 3 * 24 * 60 * 60_000, schedule: { label: "weekly", nextRunAt: nextRun } }),
-    ]);
-    await mount(null);
-    expect($('[data-testid="other-workers"]')).toBeNull();
-    expect([toggleOf("main")!.dataset.tone, toggleOf("main")!.textContent]).toEqual(["needs-you", "4"]);
-    await act(async () => { toggleOf("main")!.click(); });
-    const nest = nestOf("main")!;
-    expect(nest.querySelector('[data-testid="runners-fold"], [data-testid="runners"]')).toBeNull();
-    expect(nest.textContent).not.toContain("Runners");
-    // One list: needs you, running, then latest activity. The finished weekly worker stays: it has a next run.
-    expect(ids(nest)).toEqual(["comms", "security", "task", "weekly"]);
-    expect(nest.querySelector('[data-testid="nest-done"]')).toBeNull();
-    const badge = (threadId: string) => nest.querySelector<HTMLElement>(`[data-testid="worker-row"][data-thread-id="${threadId}"] [data-testid="worker-schedule"]`);
-    expect([badge("security")!.textContent, badge("weekly")!.textContent, badge("task"), badge("comms")]).toEqual(["every 2h", "weekly", null, null]);
-    expect(badge("weekly")!.title).toMatch(/^Next run (tomorrow|[A-Z][a-z]{2}) 1:00 PM$/);
-    expect(badge("security")!.getAttribute("aria-label")).toMatch(/^every 2h · Next run (today|tomorrow) \d{1,2}:\d{2} [AP]M$/);
-  });
-
-  it("folds only done workers into N done: a scheduled worker between runs stays in the list, one with no next run folds", async () => {
-    setWorkers([
-      worker("lead", "running", "main"),
-      worker("runner", "done", "main", { schedule: { label: "daily 1 PM", nextRunAt: NOW + 60 * 60_000 } }),
-      worker("old_a", "done", "main"),
-      worker("old_b", "failed", "main"),
-      worker("paused", "done", "main", { schedule: null }),
-    ]);
-    await mount(null);
-    await act(async () => { toggleOf("main")!.click(); });
-    const nest = nestOf("main")!;
-    expect(ids(nest)).toEqual(["lead", "runner"]);
-    expect(nest.querySelector('[data-testid="nest-done"]')!.textContent).toBe("3 done");
-  });
-});
-
-describe("Needs you: Mark handled on the row", () => {
-  afterEach(() => { state.call.mockImplementation(async () => ({ ok: true })); });
-  const item = (threadId: string) => $(`[data-testid="conversation-row"][data-thread-id="${threadId}"]`)!.closest<HTMLElement>('[data-testid="conversation-item"]')!;
-
-  it("puts a Mark handled check on the needs-you row only, which clears the row and the shown Bot's dot at once without opening it", async () => {
-    (state.live.bot_spaces as { bots: { needsYou: boolean }[] }).bots[0]!.needsYou = true;
-    let answer: (value: { ok: boolean }) => void = () => {};
-    state.call.mockImplementation(async (method: string) => (method === "needsYou.handled" ? new Promise((resolve) => { answer = resolve; }) : { ok: true }));
-    await mount();
-    expect($$('[data-testid="needs-you-dismiss"]').map((button) => button.closest<HTMLElement>('[data-testid="conversation-item"]')!.querySelector<HTMLElement>('[data-testid="conversation-row"]')!.dataset.threadId)).toEqual(["trunc"]);
-    const check = item("trunc").querySelector<HTMLElement>('[data-testid="needs-you-dismiss"]')!;
-    expect([check.dataset.tooltip, check.getAttribute("aria-label")]).toEqual(["Mark handled", "Mark handled: Tree truncation"]);
-    // Hidden until the row is hovered or focused; the line makes room for it then.
-    expect(check.className).toContain("opacity-0");
-    expect(check.className).toContain("group-hover/row:opacity-100");
-    expect(item("trunc").querySelector('[data-testid="conversation-line"]')!.className).toContain("group-hover/row:pr-5");
-    await act(async () => { check.click(); });
-    expect(state.call).toHaveBeenCalledWith("needsYou.handled", { threadId: "trunc" });
-    expect(state.navigate.toThread).not.toHaveBeenCalledWith("trunc");
-    // Cleared while the server works: no amber row, no check.
-    expect(item("trunc").querySelector('[data-testid="conversation-row"]')!.hasAttribute("data-needs-you")).toBe(false);
-    expect(item("trunc").querySelector('[data-testid="needs-you-dismiss"]')).toBeNull();
-    await act(async () => { answer({ ok: true }); });
-    expect(item("trunc").querySelector('[data-testid="conversation-row"]')!.hasAttribute("data-needs-you")).toBe(false);
-  });
-
-  it("shows the row again when the server says nothing was cleared", async () => {
-    state.call.mockImplementation(async (method: string) => (method === "needsYou.handled" ? { ok: false } : { ok: true }));
-    await mount();
-    await act(async () => { item("trunc").querySelector<HTMLElement>('[data-testid="needs-you-dismiss"]')!.click(); });
-    expect(item("trunc").querySelector('[data-testid="conversation-row"]')!.hasAttribute("data-needs-you")).toBe(true);
-  });
-
-  it("keeps BB's waiting question off a row the user set aside", async () => {
-    const view = state.live["bot_threads_view:cos"] as { conversations: Record<string, unknown>[] };
-    view.conversations = view.conversations.map((row) => (row.threadId === "main" ? { ...row, needsYouHeld: "aside" } : row.threadId === "trunc" ? { ...row, needsYou: null } : row));
-    state.sidebarThreads = [...state.sidebarThreads, ...["main", "trunc"].map((id) => ({ id, status: "idle", hasPendingInteraction: true, updatedAt: NOW, projectId: "p", parentThreadId: null, parentNotifications: "auto", archivedAt: null, pinnedAt: null, sectionId: null, isUnread: false, environment: null }))];
-    await mount();
-    expect(item("main").querySelector('[data-testid="conversation-row"]')!.hasAttribute("data-needs-you")).toBe(false);
-    // Not held: BB's question marks it at once.
-    expect(item("trunc").querySelector('[data-testid="conversation-line"]')!.textContent).toBe("Needs you: Asked you a question");
-  });
-});
-
 describe("Unified All-Bots Sidebar", () => {
   beforeEach(() => {
     state.live["bot_threads_view:home"] = {
@@ -861,40 +607,27 @@ describe("Unified All-Bots Sidebar", () => {
     };
   });
 
-  it("renders all active bots as collapsible sections with their conversations visible together", async () => {
+  it("renders all active bots with live running counts and surfaces non-main threads in Threads", async () => {
     await mount();
     const groups = $$('[data-testid="bot-group"]');
     expect(groups.map((g) => g.dataset.botId)).toEqual(["cos", "home"]);
-    const rows = $$('[data-testid="conversation-row"]');
-    expect(rows.map((r) => r.dataset.threadId)).toEqual(["main", "fork", "trunc", "home_main", "home_notes"]);
     // Live running counts show per bot.
     expect($('[data-testid="bot-group"][data-bot-id="cos"] [data-testid="bot-group-status"]')?.textContent).toBe("2 running");
     expect($('[data-testid="bot-group"][data-bot-id="home"] [data-testid="bot-group-status"]')?.textContent).toBe("2 running");
+    // Non-main conversations from all bots appear in Threads.
+    const threadIds = $$('[data-testid="unassigned-threads-list"] [data-sidebar-nav-item][data-thread-id]').map((r) => r.dataset.threadId);
+    expect(threadIds).toEqual(expect.arrayContaining(["fork", "trunc", "home_notes"]));
   });
 
-  it("collapses and expands a bot section and persists the collapsed state", async () => {
-    await mount();
-    const toggle = $('[data-testid="bot-group"][data-bot-id="home"] [data-testid="bot-group-toggle"]')!;
-    expect(toggle.getAttribute("aria-expanded")).toBe("true");
-    await act(async () => { toggle.click(); });
-    expect(toggle.getAttribute("aria-expanded")).toBe("false");
-    expect($('[data-testid="bot-group"][data-bot-id="home"] [data-testid="conversations"]')).toBeNull();
-    // Remounting preserves collapsed state from localStorage.
-    act(() => root.unmount());
-    root = createRoot(host);
-    await mount();
-    expect($('[data-testid="bot-group"][data-bot-id="home"] [data-testid="bot-group-toggle"]')?.getAttribute("aria-expanded")).toBe("false");
-    expect($('[data-testid="bot-group"][data-bot-id="home"] [data-testid="conversations"]')).toBeNull();
-    // Clicking again expands it.
-    await act(async () => { $('[data-testid="bot-group"][data-bot-id="home"] [data-testid="bot-group-toggle"]')!.click(); });
-    expect($('[data-testid="bot-group"][data-bot-id="home"] [data-testid="conversations"]')).not.toBeNull();
-  });
-
-  it("opens a bot's overview when clicking its name/avatar and starts a conversation directly with that bot via its + button", async () => {
+  it("opens a bot's Main thread on row click, its overview on Configure, and starts a new thread via its + button", async () => {
     await mount();
     await act(async () => { $('[data-testid="bot-group"][data-bot-id="home"] [data-testid="bot-group-open"]')!.click(); });
-    expect(state.navigate.toPluginPanel).toHaveBeenLastCalledWith("studio", { subPath: "bot/home" });
+    expect(state.navigate.toThread).toHaveBeenLastCalledWith("home_main");
     expect(state.call).toHaveBeenCalledWith("bot_focus", { botId: "home" });
+    expect($('[data-testid="bot-sidebar-name"]')?.textContent).toBe("Home");
+
+    await act(async () => { $('[data-testid="bot-group"][data-bot-id="home"] [aria-label="Configure Home"]')!.click(); });
+    expect(state.navigate.toPluginPanel).toHaveBeenLastCalledWith("studio", { subPath: "bot/home" });
 
     const before = newRequest();
     await act(async () => { $('[data-testid="bot-group"][data-bot-id="cos"] [data-testid="bot-group-new"]')!.click(); });
@@ -902,37 +635,17 @@ describe("Unified All-Bots Sidebar", () => {
     expect(state.navigate.toPluginPanel).toHaveBeenLastCalledWith("studio", { subPath: "new-conversation/cos/proj_personal" });
   });
 
-  it("opens a conversation across bots directly and updates active bot context automatically", async () => {
+  it("opens a bot's Main or a thread in BB's second pane on Option/Alt-click", async () => {
     await mount();
-    expect($('[data-testid="bot-sidebar-name"]')?.textContent).toBe("Chief of Staff");
-    await act(async () => { $('[data-testid="conversation-row"][data-thread-id="home_notes"]')!.click(); });
-    expect(state.navigate.toThread).toHaveBeenLastCalledWith("home_notes");
-    expect(state.call).toHaveBeenCalledWith("bot_focus", { botId: "home" });
-    expect($('[data-testid="bot-sidebar-name"]')?.textContent).toBe("Home");
-  });
-
-  it("opens a conversation or worker in BB's second pane on Option/Alt-click", async () => {
-    await mount();
-    const row = $('[data-testid="conversation-row"][data-thread-id="home_main"]')!;
-    await act(async () => { row.dispatchEvent(new MouseEvent("click", { bubbles: true, altKey: true })); });
+    const homeBot = $('[data-testid="bot-group"][data-bot-id="home"] [data-testid="bot-group-open"]')!;
+    await act(async () => { homeBot.dispatchEvent(new MouseEvent("click", { bubbles: true, altKey: true })); });
     expect(state.openLink).toHaveBeenLastCalledWith("bb://conversation/home_main", { source: "botPage", how: "secondPane", title: "Main" });
     expect(state.navigate.toThread).not.toHaveBeenCalledWith("home_main");
 
-    // Also works on a worker row.
-    await act(async () => { $('[data-testid="bot-group"][data-bot-id="home"] [data-testid="workers-toggle"]')!.click(); });
-    const worker = $('[data-testid="worker-row"][data-thread-id="home_worker"]')!;
-    await act(async () => { worker.dispatchEvent(new MouseEvent("click", { bubbles: true, altKey: true })); });
-    expect(state.openLink).toHaveBeenLastCalledWith("bb://worker/home_worker", { source: "botPage", how: "secondPane", title: "Draft summary" });
-  });
-
-  it("skips full bot_threads_view polling for collapsed bot groups while keeping lightweight activity count", async () => {
-    (state.live.bot_spaces as { bots: Record<string, unknown>[] }).bots[1]!.activity = { turn: true, workers: 1 };
-    await mount();
-    state.liveOptions = [];
-    await act(async () => { $('[data-testid="bot-group"][data-bot-id="home"] [data-testid="bot-group-toggle"]')!.click(); });
-    const homeCalls = state.liveOptions.filter(([method, input]) => method === "bot_threads_view" && (input as { botId?: string })?.botId === "home");
-    expect(homeCalls.at(-1)?.[2]?.enabled).toBe(false);
-    expect($('[data-testid="bot-group"][data-bot-id="home"] [data-testid="bot-group-status"]')?.textContent).toBe("2 running");
+    // Also works on a thread row in Threads.
+    const threadRow = $('[data-sidebar-nav-item][data-thread-id="home_notes"]')!;
+    await act(async () => { threadRow.dispatchEvent(new MouseEvent("click", { bubbles: true, altKey: true })); });
+    expect(state.openLink).toHaveBeenLastCalledWith("bb://conversation/home_notes", { source: "botPage", how: "secondPane" });
   });
 
   it("hides the + new conversation button on a chatgpt-dot Bot while keeping Main clickable and showing + on normal Bots", async () => {
@@ -940,11 +653,11 @@ describe("Unified All-Bots Sidebar", () => {
     await mount();
     // Normal Bot still has its + button.
     expect($('[data-testid="bot-group"][data-bot-id="cos"] [data-testid="bot-group-new"]')).not.toBeNull();
-    // Single-thread Bot hides the + button, while Main stays visible and clickable.
+    // Single-thread Bot hides the + button, while clicking the bot opens its Main thread.
     expect($('[data-testid="bot-group"][data-bot-id="home"] [data-testid="bot-group-new"]')).toBeNull();
-    const homeMain = $('[data-testid="bot-group"][data-bot-id="home"] [data-testid="conversation-row"][data-thread-id="home_main"]')!;
-    expect(homeMain).not.toBeNull();
-    await act(async () => { homeMain.click(); });
+    const homeOpen = $('[data-testid="bot-group"][data-bot-id="home"] [data-testid="bot-group-open"]')!;
+    expect(homeOpen).not.toBeNull();
+    await act(async () => { homeOpen.click(); });
     expect(state.navigate.toThread).toHaveBeenLastCalledWith("home_main");
   });
 
@@ -1068,59 +781,6 @@ describe("Unified All-Bots Sidebar", () => {
       expect(shortMachineName("  worker-01  ")).toBe("worker-01");
       expect(shortMachineName("Alex's")).toBe("Alex's");
     });
-
-    it("renders quiet machine pills on conversations and workers when multiHost is true", async () => {
-      const view = state.live["bot_threads_view:cos"] as {
-        conversations: Record<string, unknown>[];
-        workers: Record<string, unknown>[];
-      };
-      state.live["bot_threads_view:cos"] = {
-        ...view,
-        multiHost: true,
-        conversations: [
-          { ...view.conversations[0], hostName: "buildbox" },
-          { ...view.conversations[1], hostName: "Alex's Studio Mac" },
-          { ...view.conversations[2], hostName: null },
-        ],
-        workers: [
-          { ...view.workers[0], hostName: "Alex’s Studio Mac" },
-          { ...view.workers[1], hostName: "buildbox" },
-        ],
-      };
-      await mount();
-
-      const convPills = $$('[data-testid="conversation-machine"]');
-      expect(convPills.map((el) => [el.textContent, el.getAttribute("title")])).toEqual([
-        ["buildbox", "buildbox"],
-        ["Studio Mac", "Alex's Studio Mac"],
-      ]);
-
-      // Expand Fork redesign's worker nest to verify worker machine pills.
-      const toggle = $('[data-testid="conversation-item"] [data-testid="workers-toggle"]')!;
-      await act(async () => { toggle.click(); });
-      const workerPills = $$('[data-testid="worker-machine"]');
-      expect(workerPills.length).toBeGreaterThan(0);
-      expect(workerPills.map((el) => [el.textContent, el.getAttribute("title")])).toContainEqual(["buildbox", "buildbox"]);
-    });
-
-    it("hides machine pills when only a single machine exists", async () => {
-      const view = state.live["bot_threads_view:cos"] as {
-        conversations: Record<string, unknown>[];
-        workers: Record<string, unknown>[];
-      };
-      state.live["bot_threads_view:cos"] = {
-        ...view,
-        multiHost: false,
-        conversations: view.conversations.map((row) => ({ ...row, hostName: "buildbox" })),
-        workers: view.workers.map((row) => ({ ...row, hostName: "buildbox" })),
-      };
-      await mount();
-
-      expect($$('[data-testid="conversation-machine"]')).toHaveLength(0);
-      const toggle = $('[data-testid="conversation-item"] [data-testid="workers-toggle"]')!;
-      await act(async () => { toggle.click(); });
-      expect($$('[data-testid="worker-machine"]')).toHaveLength(0);
-    });
   });
 
   it("prefetches on pointerDown and uses experimental_openThread when projectId is known", async () => {
@@ -1130,16 +790,23 @@ describe("Unified All-Bots Sidebar", () => {
       experimental_prefetchThread: prefetch,
       experimental_openThread: fastOpen,
     });
+    state.live.threads_unassigned = {
+      multiHost: false,
+      threads: [
+        { threadId: "u1", title: "First unassigned", projectId: "proj_u", parentThreadId: null, updatedAt: NOW - 60_000, running: false, needsYou: false, repoName: null, branch: null, hostName: null },
+        { threadId: "u2", title: "Second unassigned", projectId: "proj_u", parentThreadId: null, updatedAt: NOW - 120_000, running: false, needsYou: false, repoName: null, branch: null, hostName: null },
+      ],
+    };
     try {
       await mount();
-      const rows = $$('[data-testid="conversation-row"]');
+      const rows = $$('[data-testid="unassigned-thread-row"]');
       expect(rows.length).toBeGreaterThanOrEqual(2);
       const firstId = rows[0]!.getAttribute("data-thread-id")!;
       const secondId = rows[1]!.getAttribute("data-thread-id")!;
 
       // Remount with firstId selected so we can verify selected skips prefetch and unselected prefetches.
       await mount(firstId);
-      const mountedRows = $$('[data-testid="conversation-row"]');
+      const mountedRows = $$('[data-testid="unassigned-thread-row"]');
       const selectedRow = mountedRows.find((el) => el.getAttribute("data-thread-id") === firstId)!;
       const otherRow = mountedRows.find((el) => el.getAttribute("data-thread-id") === secondId)!;
 
@@ -1161,17 +828,14 @@ describe("Unified All-Bots Sidebar", () => {
     }
   });
 
-  it("does not re-call bot_focus when clicking threads within the same Bot", async () => {
+  it("does not re-call bot_focus when clicking the active Bot, and calls it once when switching Bots", async () => {
     await mount();
     const focusCalls = () => state.call.mock.calls.filter(([method]) => method === "bot_focus");
     expect(focusCalls()).toEqual([["bot_focus", { botId: "cos" }]]);
-    const cosRows = $$('[data-testid="bot-group"][data-bot-id="cos"] [data-testid="conversation-row"]');
-    expect(cosRows.length).toBeGreaterThanOrEqual(2);
-    await act(async () => { cosRows[0]!.click(); });
-    await act(async () => { cosRows[1]!.click(); });
+    await act(async () => { $('[data-testid="bot-group"][data-bot-id="cos"] [data-testid="bot-group-open"]')!.click(); });
     expect(focusCalls()).toEqual([["bot_focus", { botId: "cos" }]]);
     // Switching to another Bot calls bot_focus once for the new Bot.
-    await act(async () => { $('[data-testid="conversation-row"][data-thread-id="home_notes"]')!.click(); });
+    await act(async () => { $('[data-testid="bot-group"][data-bot-id="home"] [data-testid="bot-group-open"]')!.click(); });
     expect(focusCalls()).toEqual([["bot_focus", { botId: "cos" }], ["bot_focus", { botId: "home" }]]);
   });
 });

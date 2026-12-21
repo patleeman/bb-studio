@@ -5,14 +5,12 @@ import { registerBotProfileTools } from "../bot/profile-tools";
 import { callText, nextLine, pageSections, staleCursor } from "../paging";
 import { presenceTools } from "../presence/agent-tools";
 import type { PresenceService } from "../presence/service";
-import type { Runners } from "../runners";
 import { themeTools } from "../theme/agent-tools";
 import type { ThemeService } from "../theme/service";
 
 export interface BotToolsDeps {
   bb: BbPluginApi;
   bots: Bots;
-  runners: Runners;
   themeService: ThemeService;
   presenceService: PresenceService;
   getThreadRecord: (threadId: string) => { kind?: string; botId: string } | null;
@@ -23,7 +21,6 @@ export interface BotToolsDeps {
 export function registerBotTools({
   bb,
   bots,
-  runners,
   themeService,
   presenceService,
   getThreadRecord,
@@ -40,7 +37,7 @@ export function registerBotTools({
   const acting = async (threadId: string | undefined): Promise<Awaited<ReturnType<typeof bots.actingFor>>> => {
     const conversation = threadId ? getThreadRecord(threadId) : null;
     if (conversation?.kind === "conversation" && bots.stored(conversation.botId)) return { botId: conversation.botId, via: "own" };
-    return bots.actingFor(threadId, (id) => runners.forThread(id)?.bot_id);
+    return bots.actingFor(threadId);
   };
   const selfBot = async (threadId: string | undefined) => (await acting(threadId))?.botId;
 

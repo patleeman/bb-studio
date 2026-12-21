@@ -18,8 +18,8 @@ import { registerMemory } from "../memory/register";
 import { MemoryService } from "../memory/service";
 import type { ProjectLeads } from "../project-lead";
 import type { MoveHandoffs } from "../provider-move/handoff";
+import { alertBot } from "../bot/alert";
 import { arrangeRailOnce } from "../rail-arrangement";
-import { alertBot, type Runners } from "../runners";
 import { SkillLearning } from "../skill-learning";
 import { retireLegacyThemeOnce } from "../theme/legacy-theme";
 import { ThreadResume, type ThreadOwner } from "../thread-resume";
@@ -32,7 +32,6 @@ export interface BotCareDeps {
   db: ReturnType<BbPluginApi["storage"]["database"]>;
   bots: Bots;
   projectLeads: ProjectLeads;
-  runners: Runners;
   automations: Automations;
   ownedThreads: BotOwnedThreads;
   scheduler: EngineScheduler;
@@ -55,7 +54,6 @@ export function setupBotCare({
   db,
   bots,
   projectLeads,
-  runners,
   automations,
   ownedThreads,
   scheduler,
@@ -73,7 +71,6 @@ export function setupBotCare({
   // a line in the owning Bot's chat for it to triage. At startup, on the five-minute sweep, and soon after a
   // target thread goes idle or fails.
   const resumeTargets = (): ResumeTarget[] => [
-    ...runners.resumeTargets().map((target) => ({ ...target, owner: "runner" as const })),
     ...bots.list().flatMap((bot) => {
       const key = bots.heartbeatKey(bot.id);
       const run = key ? projectLeads.runs.get(key) : null;
@@ -87,9 +84,8 @@ export function setupBotCare({
     sdk: bb.sdk,
     targets: resumeTargets,
     log: (message) => bb.log.warn(message),
-    resumed: (target, line) => { if (target.owner === "runner") runners.note(target.ownerId, line); else tagsChanged(); },
+    resumed: () => { tagsChanged(); },
     exhausted: async (target, line) => {
-      if (target.owner === "runner") { await runners.alert(target.ownerId, line); return; }
       tagsChanged();
       const bot = bots.stored(target.botId);
       if (bot?.threadId) {
@@ -104,7 +100,7 @@ export function setupBotCare({
   });
   const resumeSweep = () => void autoResume.sweep().catch((error) => bb.log.warn(`Auto-resume failed: ${errorText(error)}`));
   bb.onDispose(() => autoResume.dispose());
-  const resumeSoon = (threadId: string) => { if (runners.forThread(threadId) || bots.list().some((bot) => bot.threadId === threadId)) autoResume.later(); };
+  const resumeSoon = (threadId: string) => { if (bots.list().some((bot) => bot.threadId === threadId)) autoResume.later(); };
   bb.events.on("thread.idle", ({ thread }) => resumeSoon(thread.id));
   bb.events.on("thread.failed", ({ thread }) => resumeSoon(thread.id));
   resumeSweep();
@@ -114,7 +110,6 @@ export function setupBotCare({
   const botPushIds = (threadId: string) => getBotThreads().pushIds(threadId);
   const threadOwner = (threadId: string): ThreadOwner | null => {
     const bot = bots.list().find((each) => bots.chain(each.id).includes(threadId))
-      ?? (() => { const runner = runners.forThread(threadId); return runner ? bots.stored(runner.bot_id) : null; })()
       ?? bots.list().find((each) => ownedThreads.owned(each.id).has(threadId));
     return bot ? { botId: bot.id, name: bot.name, threadId: bot.threadId ?? null, active: bot.state === "active" } : null;
   };
@@ -195,15 +190,14 @@ export function setupBotCare({
   // On a BB with host events Studio hears about interrupted turns and host
   // daemons as they happen; otherwise it watches BB's realtime socket and
   // keeps the periodic sweeps.
-  const checkMachinesNow = () => void runners.checkMachines().catch((error) => bb.log.warn(`Runner machines: ${errorText(error)}`));
   hostEvents.listening = listenForHostEvents(bb, {
     turnInterrupted: (threadId, reason) => { if (cutOffByHost(reason)) threadResume.failed(threadId); },
-    hostConnected: () => { threadResume.hostConnected(); checkMachinesNow(); },
-    hostDisconnected: () => checkMachinesNow(),
+    hostConnected: () => { threadResume.hostConnected(); },
+    hostDisconnected: () => {},
   });
   if (!hostEvents.listening && typeof bb.sdk.subscribe === "function") {
     try {
-      const unsubscribe = bb.sdk.subscribe({ event: "host:changed", callback: (event) => { if (event.changes.includes("host-connected")) { threadResume.hostConnected(); checkMachinesNow(); } } });
+      const unsubscribe = bb.sdk.subscribe({ event: "host:changed", callback: (event) => { if (event.changes.includes("host-connected")) { threadResume.hostConnected(); } } });
       bb.onDispose(() => unsubscribe());
     } catch (error) { bb.log.warn(`Thread resume: no host events (${errorText(error)})`); }
   }
@@ -250,7 +244,7 @@ export function setupBotCare({
     ownedBot: (threadId) => bots.list().find((bot) => ownedThreads.owned(bot.id).has(threadId))?.id ?? null,
     chainBot: (threadId) => bots.list().find((bot) => bots.chain(bot.id).includes(threadId))?.id ?? null,
     ownBot: (threadId, metadata) => bots.forThread(threadId, metadata)?.id ?? null,
-    runnerBot: (threadId, metadata) => runners.forThread(threadId, metadata)?.bot_id ?? null,
+    runnerBot: () => null,
   });
   registerMemory(bb, {
     bot: (botId) => { const bot = botId ? bots.stored(botId) : bots.stored(); if (!bot) throw new Error(botId ? `No Bot "${botId}".` : "Make your Bot first."); bots.requireStudio(bot.id, "Memory"); return { id: bot.id, name: bot.name }; },
@@ -314,7 +308,7 @@ export function setupBotCare({
     curate: (id, dryRun) => learning.curate(id, { dryRun }),
     automationPause: (id, botId) => automations.setState(id, "paused", botId),
     automationDelete: (id, botId) => automations.delete(id, botId),
-    adoptable: (id) => runners.adoptable(id),
+    adoptable: async () => [],
     alert: async (id, line) => { const bot = bots.stored(id); if (bot?.threadId) await alertBot(bb.sdk, { botThreadId: bot.threadId, line, note: "Maintenance alert, already shown to the user. Do not repeat or acknowledge it. Reply exactly [PASS]. Details are in Bot info → Maintenance." }); },
   });
   bb.events.on("thread.idle", ({ thread }) => {

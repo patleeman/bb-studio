@@ -17,7 +17,6 @@
 import type Database from "better-sqlite3";
 import { bbFromOverview, type BbEntry } from "./automation-table";
 import { fromHeartbeat, scheduleBadge, type Schedule } from "./schedule";
-import { isScheduleId, scheduleId } from "./triggers/scheduler";
 import { soonestSchedule, type WorkerSchedule } from "./worker-order";
 
 /** One schedule that wakes one thread. Only active ones are given. */
@@ -30,21 +29,7 @@ export function bbThreadSchedule(entry: Pick<BbEntry, "enabled" | "targetThreadI
   return schedule ? { threadId: entry.targetThreadId, schedule, nextRunAt: entry.nextRunAt } : null;
 }
 
-type RunnerRow = { id: string; thread_id: string; state: string; adopted: number | null; machine_offline: number | null; machine_suspended: number | null; cadence: string; time: string; cron: string | null; timezone: string | null };
-type AutomationRow = { target: string; schedule_json: string; resources: string | null; bb_ids: string | null };
 type HeartbeatRow = { lead_thread_id: string; cadence: string; time: string; cron: string | null; automation_id: string | null };
-
-function parse<T>(text: string | null, fallback: T): T {
-  if (!text) return fallback;
-  try { return JSON.parse(text) as T; } catch { return fallback; }
-}
-
-/** A Studio automation's schedule ids (`trg_…`) from its resources, else its bb_ids. */
-function scheduleIds(row: AutomationRow): string[] {
-  const resources = parse<unknown>(row.resources, null);
-  const ids = Array.isArray(resources) ? resources.map((each) => (each as { id?: unknown })?.id) : parse<unknown[]>(row.bb_ids, []);
-  return ids.filter((id): id is string => typeof id === "string" && isScheduleId(id));
-}
 
 /**
  * The schedules on Studio's own scheduler that wake a thread: active
@@ -61,15 +46,6 @@ export function studioThreadSchedules(db: Database.Database, nextRuns: ReadonlyM
     const next = on.map((id) => nextRuns.get(id) ?? null).filter((at): at is number => at !== null);
     out.push({ threadId, schedule, nextRunAt: next.length ? Math.min(...next) : null });
   };
-  const runners = db.prepare("SELECT id, thread_id, state, adopted, machine_offline, machine_suspended, cadence, time, cron, timezone FROM bot_runners WHERE thread_id IS NOT NULL").all() as RunnerRow[];
-  for (const row of runners) {
-    if (row.state !== "active" || row.adopted || row.machine_offline || row.machine_suspended) continue;
-    add(row.thread_id, fromHeartbeat({ cadence: row.cadence, time: row.time, ...(row.cron ? { cron: row.cron } : {}) }, row.timezone ?? undefined), [scheduleId({ owner: "runner", ownerId: row.id })]);
-  }
-  const runnerThread = new Map(runners.map((row) => [row.id, row.thread_id]));
-  for (const row of db.prepare("SELECT target, schedule_json, resources, bb_ids FROM bot_automations WHERE state = 'active' AND target != 'main'").all() as AutomationRow[]) {
-    add(runnerThread.get(row.target), parse<Schedule | null>(row.schedule_json, null), scheduleIds(row));
-  }
   for (const row of db.prepare("SELECT lead_thread_id, cadence, time, cron, automation_id FROM project_runs WHERE enabled = 1 AND lead_thread_id IS NOT NULL").all() as HeartbeatRow[]) {
     add(row.lead_thread_id, fromHeartbeat({ cadence: row.cadence, time: row.time, ...(row.cron ? { cron: row.cron } : {}) }), row.automation_id ? [row.automation_id] : []);
   }

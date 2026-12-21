@@ -1,7 +1,9 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { foldsWithReply, markStudioLine, parseRelayedMessage, relayedLine, type RelayedInitiator } from "./relayed";
-import { tellLine, TRIAGE_NOTE } from "../runners";
+import { TRIAGE_NOTE } from "../bot/alert";
+const tellLine = (name: string, level: "log" | "tell" | "urgent", summary: string) =>
+  `${level === "urgent" ? "⚠️ " : ""}From runner ${name}: ${summary.trim().replace(/\s+/g, " ")}`;
 import { watcherMessage } from "../automations";
 import { dueMessage } from "../triggers/scheduler";
 import { RESUME_MARKER, exhaustedLine as threadExhaustedLine } from "../thread-resume";
@@ -45,7 +47,7 @@ describe("relayed messages: Studio's own senders", () => {
   });
 
   it("reads a watcher line as Studio writes it", () => {
-    expect(parseRelayedMessage(watcherMessage("Inbox", "3 new", "", false).text, "user")).toMatchObject({ kind: "studio", sender: "watcher Inbox", summary: "3 new" });
+    expect(parseRelayedMessage(watcherMessage("Inbox", "3 new", "").text, "user")).toMatchObject({ kind: "studio", sender: "watcher Inbox", summary: "3 new" });
   });
 
   it("reads an automation trigger as the scheduler writes it", () => {

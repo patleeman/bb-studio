@@ -84,19 +84,13 @@ final class UnifiedBotsTests: XCTestCase {
         XCTAssertNil(store.botId(forThreadId: "thr_unknown"))
     }
 
-    func testNeedingYouAggregatesAcrossAllBotsAndHeaderStatusFallsBackWhenCollapsed() throws {
+    func testNeedingYouAggregatesAcrossAllBots() throws {
         let spaces = try Self.makeSpaces()
         let viewA = try Self.makeView("bot_a", threadId: "thr_a_main", running: true, needsYou: "Check PR")
         let viewB = try Self.makeView("bot_b", threadId: "thr_b_main", needsYou: "Approve quote")
         XCTAssertEqual(BotShell.needingYou(bots: spaces.bots, views: ["bot_a": viewA, "bot_b": viewB]), 2)
         // Unloaded bot_b still contributes via bot.needsYou
         XCTAssertEqual(BotShell.needingYou(bots: spaces.bots, views: ["bot_a": viewA]), 2)
-
-        // Header status: live view, activity fallback when collapsed, paused state
-        XCTAssertEqual(HomeBotHeader.status(viewA, bot: spaces.bots[0], paused: nil), "1 running")
-        XCTAssertEqual(HomeBotHeader.status(nil, bot: spaces.bots[0], paused: nil), "1 running", "uses activity when view is nil")
-        XCTAssertEqual(HomeBotHeader.status(nil, bot: spaces.bots[1], paused: nil), "1 running", "turn counts as running")
-        XCTAssertEqual(HomeBotHeader.status(nil, bot: spaces.bots[2], paused: "paused"), "Paused")
     }
 
     // MARK: BotScope helpers & Library botId
@@ -878,27 +872,6 @@ final class UnifiedBotsTests: XCTestCase {
         XCTAssertFalse(ThreadIdleFade.isIdle(updatedAt: stale, needsYou: false, running: false, selected: false, failed: true, now: now))
         XCTAssertFalse(ThreadIdleFade.isIdle(updatedAt: stale, needsYou: false, running: false, selected: false, unread: true, now: now))
         XCTAssertFalse(ThreadIdleFade.isIdle(updatedAt: 0, needsYou: false, running: false, selected: false, now: now))
-    }
-
-    func testHomeBotHeaderIndicatorsReflectsRunningNeedsYouAndUnread() throws {
-        let view = BotThreadsView(try JSONDecoder().decode(Studio.BotThreadsViewOutput.self, from: Data(#"""
-        {
-          "botId": "bot_a",
-          "conversations": [
-            {"threadId":"thr_1","title":"Main","isMain":true,"forkedFrom":null,"projectId":"p1","updatedAt":200,"latest":null,"running":true,"needsYou":null,"mirrored":false},
-            {"threadId":"thr_2","title":"Review","isMain":false,"forkedFrom":null,"projectId":"p1","updatedAt":190,"latest":null,"running":false,"needsYou":{"reason":"Check","at":100},"mirrored":false},
-            {"threadId":"thr_3","title":"Updates","isMain":false,"forkedFrom":null,"projectId":"p1","updatedAt":180,"latest":null,"running":false,"needsYou":null,"mirrored":false}
-          ],
-          "workers": [
-            {"threadId":"w_1","title":"Runner","status":"running","updatedAt":200,"ownerConversationId":"thr_1"}
-          ]
-        }
-        """#.utf8)))
-        let states: [String: ThreadLiveState] = [
-            "thr_3": ThreadLiveState(unread: true, running: false, needsInput: false, failed: false),
-        ]
-        let indicators = HomeBotHeader.indicators(view, bot: nil, threadStates: states)
-        XCTAssertEqual(indicators, BotHeaderIndicators(running: 2, needsYou: 1, unread: 1))
     }
 
     func testTimelineGroupsTurnRowsAndLabelsReasoningSteps() throws {

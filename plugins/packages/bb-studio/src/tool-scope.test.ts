@@ -10,7 +10,7 @@ const CONVERSATION_FULL = [
   "code_workspace_open", "code_editor_state", "code_show", "code_edit", "code_comments", "code_comment_reply",
   "workbench_list", "workbench_open", "workbench_tab", "workbench_arrange",
   "bot_get", "bot_profile_update", "bot_state", "bot_activity", "area_update", "area_list", "area_get",
-  "bot_skill_list", "bot_skill_view", "bot_skill_edit", "bot_skill_lint", "bot_history_search", "runner_migrate",
+  "bot_skill_list", "bot_skill_view", "bot_skill_edit", "bot_skill_lint", "bot_history_search",
   "automation_list", "automation_create", "automation_update", "automation_pause", "automation_resume", "automation_run_now", "automation_delete",
   "bot_conversations", "bot_needs_you", "bot_activity_lookup", "bot_finish_done", "conversation_continue_new", "theme", "presence", "make_image",
 ];
@@ -35,9 +35,9 @@ describe("tool scope by thread kind", () => {
     expect(worker.onDemand).toEqual(expect.arrayContaining(["design_write_screen", "apps_create", "talk_read", "pages_comments"]));
   });
 
-  it("gives a runner runner_report and two page tools, and the rest of its allowed set on demand", () => {
-    const runner = scope("runner", "acp-opencode", { full: [...CONVERSATION_FULL, "runner_report"] });
-    expect([...runner.loaded].sort()).toEqual(["pages_edit", "pages_read", "runner_report"]);
+  it("gives a runner two page tools, and the rest of its allowed set on demand", () => {
+    const runner = scope("runner", "acp-opencode", { full: CONVERSATION_FULL });
+    expect([...runner.loaded].sort()).toEqual(["pages_edit", "pages_read"]);
     expect(runner.delivery).toBe("trio");
     expect(runner.onDemand).toEqual(expect.arrayContaining(["pages_create", "design_write_screen", "apps_create", "talk_read", "area_update"]));
     for (const name of ["bot_needs_you", "bot_get", "bot_conversations", "automation_create", "code_show", "workbench_open", "theme"]) expect(runner.onDemand).not.toContain(name);
@@ -51,8 +51,8 @@ describe("tool scope by thread kind", () => {
     expect(ask.loaded).toEqual(["pages_read", "studio_list_items"]);
     expect(reach(ask)).toEqual([...ASK_READS].sort());
     // Every write a conversation has stays out.
-    const writes = ["automation_create", "automation_update", "automation_run_now", "automation_delete", "automation_pause", "automation_resume", "runner_migrate",
-      "bot_skill_edit", "bot_profile_update", "bot_state", "studio_delete_items", "studio_move_items", "studio_tag_items",
+    const writes = ["automation_create", "automation_update", "automation_run_now", "automation_delete", "automation_pause", "automation_resume",
+      "bot_skill_edit", "bot_profile_update", "bot_state", "studio_delete_items", "studio_move_items",
       "pages_create", "pages_edit", "pages_comments", "design_write_screen", "design_edit_screen", "design_capture_screen", "design_reply_comment", "whiteboard_update", "apps_create", "apps_live", "minis_update", "minis_data",
       "area_update", "theme", "presence", "workbench_open", "studio_workspace", "studio_open_items", "studio_close_tabs", "code_show", "code_edit",
       "bot_needs_you", "bot_finish_done", "conversation_continue_new", "conversation_adopt"];
@@ -68,12 +68,12 @@ describe("tool scope by thread kind", () => {
     expect(entries.find((entry) => typeof entry !== "string" && entry.name === "automation_list")).toMatchObject({ parameters: { [DEFER_LOADING_KEY]: DEFER_NAMESPACE } });
   });
 
-  it("offers the items tools on demand; a worker or a runner lists and tags but never deletes, moves or opens tabs", () => {
+  it("offers the items tools on demand; a worker or a runner lists but never deletes, moves or opens tabs", () => {
     const withExtras = (kind: ScopeKind) => scopeTools({ kind, full: CONVERSATION_FULL, providerId: "acp-opencode", lean: false, deferSupported: false, extras: ON_DEMAND_EXTRAS });
-    expect(withExtras("conversation").onDemand).toEqual(expect.arrayContaining(["studio_list_items", "studio_tag_items", "studio_move_items", "studio_delete_items", "studio_workspace", "studio_open_items", "studio_close_tabs"]));
+    expect(withExtras("conversation").onDemand).toEqual(expect.arrayContaining(["studio_list_items", "studio_move_items", "studio_delete_items", "studio_workspace", "studio_open_items", "studio_close_tabs"]));
     for (const kind of ["worker", "runner"] as const) {
       const each = withExtras(kind);
-      expect(each.onDemand).toEqual(expect.arrayContaining(["studio_list_items", "studio_tag_items"]));
+      expect(each.onDemand).toEqual(expect.arrayContaining(["studio_list_items"]));
       for (const name of ["studio_delete_items", "studio_move_items", "studio_workspace", "studio_open_items", "studio_close_tabs"]) expect(each.onDemand, `${kind} ${name}`).not.toContain(name);
     }
   });
@@ -116,10 +116,10 @@ describe("delivery by provider", () => {
       expect(names(scopeEntries(scope("conversation", provider, { lean: true, defer: true }), NONE))).toEqual(["bot_needs_you", ...TRIO_TOOLS]);
       expect(names(scopeEntries(scope("worker", provider, { lean: true }), NONE))).toEqual([...TRIO_TOOLS]);
     }
-    expect(LEAN_LOADED.runner).toEqual(["runner_report"]);
+    expect(LEAN_LOADED.runner).toEqual([]);
     // A lean runner still reaches the page tools it uses, through the trio.
-    const runner = scope("runner", "acp-opencode", { lean: true, full: [...CONVERSATION_FULL, "runner_report"] });
-    expect(runner).toMatchObject({ loaded: ["runner_report"], delivery: "trio" });
+    const runner = scope("runner", "acp-opencode", { lean: true, full: CONVERSATION_FULL });
+    expect(runner).toMatchObject({ loaded: [], delivery: "trio" });
     expect(runner.onDemand).toEqual(expect.arrayContaining(["pages_edit", "pages_read", "pages_create"]));
     expect(runner.onDemand).not.toContain("bot_needs_you");
   });

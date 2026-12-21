@@ -232,9 +232,6 @@ final class BotTests: XCTestCase {
             "bot_chain": (200, #"{"ok":true,"result":{"threadIds":["thr_2"]}}"#),
             "bot_core": (200, #"{"ok":true,"result":{"skills":[],"chars":0,"cap":2000,"over":false}}"#),
             "bot_skills": (200, #"{"ok":true,"result":{"skills":[]}}"#),
-            "bot_runners": (200, #"{"ok":true,"result":{"runners":[{"id":"r1","name":"Sweep","state":"paused","schedule":{"cadence":"weekdays","time":"09:00"},"lastReport":"ok"}]}}"#),
-            "bot_runner_resume": (200, #"{"ok":true,"result":{"id":"r1"}}"#),
-            "bot_runner_run_now": (200, #"{"ok":true,"result":{"id":"r1"}}"#),
         ], sent: { method, body in calls.add(method, body) })
         let before = BBClient(baseURL: a).cachedBotThreadId
         _ = try await client.bot("bot_2")
@@ -249,12 +246,7 @@ final class BotTests: XCTestCase {
         _ = try await client.botChain(botId: "bot_2")
         _ = try await client.memoryCore(botId: "bot_2")
         _ = try await client.memorySkills(botId: "bot_2")
-        let runners = try await client.botRunners(botId: "bot_2")
-        try await client.setRunnerPaused("r1", paused: false, botId: "bot_2")
-        try await client.runRunnerNow("r1", botId: "bot_2")
-        XCTAssertEqual(runners.first?.paused, true)
-        XCTAssertEqual(runners.first?.scheduleLabel, "Weekdays at 09:00")
-        XCTAssertEqual(calls.all.count, 14)
+        XCTAssertEqual(calls.all.count, 11)
         for (method, body) in calls.all {
             XCTAssertTrue(body.contains(#""botId":"bot_2""#), "\(method) without botId: \(body)")
         }

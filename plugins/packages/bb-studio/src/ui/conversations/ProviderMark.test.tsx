@@ -6,9 +6,7 @@ import { act, type ReactElement } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { installTestPluginRuntime } from "@get-bb/plugin-sdk/testing/app";
-import { ConversationRowView, WorkerRowView } from "./BotSidebarPanel";
 import { ProviderMark, providerLabel, UNKNOWN_PROVIDER } from "./ProviderMark";
-import type { ConversationLine, WorkerLine } from "./model";
 import type { ProviderCatalogEntry } from "../bot/ProviderStatusMark";
 
 installTestPluginRuntime();
@@ -29,15 +27,6 @@ afterEach(() => { act(() => root.unmount()); host.remove(); });
 const render = async (node: ReactElement) => { await act(async () => { root.render(node); }); };
 const mark = () => host.querySelector<HTMLElement>('[data-testid="provider-mark"]')!;
 const logo = () => mark().querySelector<HTMLElement>("[data-provider-kind]")!;
-
-const conversation = (over: Partial<ConversationLine> = {}): ConversationLine => ({
-  threadId: "thr_demo000001", title: "Plan the week", isMain: false, forkedFrom: null, projectId: "proj_demo", updatedAt: Date.now(),
-  latest: "Done.", running: false, needsYou: null, mirrored: false, selected: false, providerId: "claude-code", modelName: "Opus 5.5", ...over,
-});
-const worker = (over: Partial<WorkerLine> = {}): WorkerLine => ({
-  threadId: "thr_demo000002", title: "Fix the build", status: "done", ownerConversationId: null, ownerTitle: null, projectId: "proj_demo", updatedAt: Date.now(),
-  tag: null, branch: null, mirrored: false, sameTitle: 1, selected: false, providerId: "codex", modelName: "gpt 5.5", ...over,
-});
 
 describe("provider mark", () => {
   it.each([
@@ -87,33 +76,5 @@ describe("provider mark", () => {
 
   it("labels before BB's catalog loads with the provider id", () => {
     expect(providerLabel({ providerId: "codex", modelName: "gpt 5.5" }, [])).toBe("codex · gpt 5.5");
-  });
-});
-
-describe("rows", () => {
-  it("puts the mark left of a conversation's title", async () => {
-    await render(<ConversationRowView row={conversation()} now={Date.now()} onOpen={() => {}} menuTarget={null} providers={PROVIDERS} />);
-    const line = host.querySelector('[data-testid="conversation-title"]')!.parentElement!;
-    expect(line.firstElementChild).toBe(mark());
-    expect(mark().title).toBe("Claude Code · Opus 5.5");
-  });
-
-  it("keeps a running conversation's spinner", async () => {
-    await render(<ConversationRowView row={conversation({ running: true })} now={Date.now()} onOpen={() => {}} menuTarget={null} providers={PROVIDERS} />);
-    expect(host.querySelector('[data-testid="conversation-line"] [aria-label="Working"]')).not.toBeNull();
-    expect(mark()).not.toBeNull();
-  });
-
-  it("marks an idle conversation too", async () => {
-    await render(<ConversationRowView row={conversation({ running: false, providerId: "pi", modelName: null })} now={Date.now()} onOpen={() => {}} menuTarget={null} providers={PROVIDERS} />);
-    expect(mark().title).toBe("Pi");
-  });
-
-  it("puts the mark between a worker's status and its title, and keeps a running worker's spinner", async () => {
-    await render(<WorkerRowView row={worker({ status: "running" })} now={Date.now()} onOpen={() => {}} menuTarget={null} providers={PROVIDERS} />);
-    const row = host.querySelector('[data-testid="worker-row"]')!;
-    expect(row.querySelector('[data-status="running"]')).not.toBeNull();
-    expect(mark().nextElementSibling?.getAttribute("data-testid")).toBe("worker-title");
-    expect(mark().title).toBe("Codex · gpt 5.5");
   });
 });

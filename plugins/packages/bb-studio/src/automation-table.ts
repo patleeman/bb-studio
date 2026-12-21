@@ -36,7 +36,7 @@ import { join } from "node:path";
 import { z } from "zod";
 import type { AutomationTable, AutomationTableKind, AutomationTableRow } from "./automation-table-contract";
 import { studioDataFromBb } from "./studio-data/journal";
-import { at12, cronValues, DAY_WORDS, describeCron, fromHeartbeat, minuteOf, type Schedule } from "./schedule";
+import { at12, cronValues, DAY_WORDS, describeCron, minuteOf, type Schedule } from "./schedule";
 
 // ---- When, in a few words ---------------------------------------------------
 
@@ -179,11 +179,6 @@ type AutomationRow = {
   schedule_json: string; state: string; project_id: string; bb_ids: string; resources: string | null; target: string;
   target_thread_id: string | null; studio_project_id?: string | null; last_fired_at: number | null; created_at: number;
 };
-type RunnerRow = {
-  id: string; bot_id: string; name: string; job: string; thread_id: string | null; project_id: string; state: string;
-  cadence: string; time: string; cron: string | null; timezone: string | null; automation_id: string | null;
-  automation_project_id: string | null; last_run_at: number | null; created_at: number;
-};
 
 function parse<T>(text: string | null, fallback: T): T {
   if (!text) return fallback;
@@ -194,16 +189,15 @@ function latest(runs: { at: number | null; status: LastRun }[]): { at: number | 
   return runs.reduce<{ at: number | null; status: LastRun }>((best, run) => (run.at !== null && (best.at === null || run.at > best.at) ? run : best), { at: null, status: null });
 }
 
-/** Studio's watchers, check-ins, reminders and runners, every Bot's. */
+/** Studio's watchers, check-ins and reminders, every Bot's. */
 export function readStudioEntries(db: Database.Database, scheduleStatus: ScheduleStatus): StudioEntry[] {
   const bbRefs = (row: AutomationRow) => {
     const resources = parse<{ id: string; projectId: string }[] | null>(row.resources, null);
     if (Array.isArray(resources)) return resources.filter((each) => typeof each?.id === "string");
     return parse<unknown[]>(row.bb_ids, []).filter((id): id is string => typeof id === "string").map((id) => ({ id, projectId: row.project_id }));
   };
-  const runnerThread = new Map((db.prepare("SELECT id, thread_id FROM bot_runners").all() as { id: string; thread_id: string | null }[]).map((row) => [row.id, row.thread_id]));
   const botThread = new Map((db.prepare("SELECT id, thread_id FROM bots").all() as { id: string; thread_id: string | null }[]).map((row) => [row.id, row.thread_id]));
-  const automations = (db.prepare("SELECT * FROM bot_automations").all() as AutomationRow[]).map((row): StudioEntry => {
+  return (db.prepare("SELECT * FROM bot_automations").all() as AutomationRow[]).map((row): StudioEntry => {
     const refs = bbRefs(row);
     const own = latest([{ at: row.last_fired_at ?? null, status: null }, ...refs.map((ref) => { const status = scheduleStatus(ref.id); return { at: status?.lastRunAt ?? null, status: lastRunMark(status?.lastRunStatus) }; })]);
     const schedule = parse<Schedule | null>(row.schedule_json, null);
@@ -213,36 +207,22 @@ export function readStudioEntries(db: Database.Database, scheduleStatus: Schedul
       status: row.state === "active" ? "active" : row.state === "paused" ? "paused" : "off",
       createdAt: row.created_at, bbIds: refs,
       threadId: row.kind === "watcher"
-        ? (row.target !== "main" ? runnerThread.get(row.target) ?? row.target_thread_id ?? row.target : botThread.get(row.bot_id) ?? null)
+        ? (row.target !== "main" ? row.target_thread_id ?? row.target : botThread.get(row.bot_id) ?? null)
         : (row.target !== "main" ? row.target_thread_id ?? row.target : row.target_thread_id ?? botThread.get(row.bot_id) ?? null),
       studioProjectId: row.studio_project_id ?? null,
       lastRunAt: own.at, lastRun: own.status,
       instruction: row.instruction.trim() || null, script: row.kind === "watcher" ? row.script : null,
     };
   });
-  const runners = (db.prepare("SELECT * FROM bot_runners").all() as RunnerRow[]).map((row): StudioEntry => {
-    const status = row.automation_id ? scheduleStatus(row.automation_id) : null;
-    const own = latest([{ at: row.last_run_at ?? null, status: null }, { at: status?.lastRunAt ?? null, status: lastRunMark(status?.lastRunStatus) }]);
-    return {
-      id: row.id, botId: row.bot_id, kind: "runner", name: row.name,
-      when: whenText(fromHeartbeat({ cadence: row.cadence, time: row.time, ...(row.cron ? { cron: row.cron } : {}) }, row.timezone ?? undefined)),
-      status: row.state === "active" ? "active" : "paused",
-      createdAt: row.created_at,
-      bbIds: row.automation_id ? [{ id: row.automation_id, projectId: row.automation_project_id ?? row.project_id }] : [],
-      threadId: row.thread_id, lastRunAt: own.at, lastRun: own.status, instruction: row.job.trim() || null, script: null,
-    };
-  });
-  return [...automations, ...runners];
 }
 
-/** Which Bot each thread belongs to: the Bots' chats, their conversations and workers (bot_threads), their runners' threads. */
+/** Which Bot each thread belongs to: the Bots' chats, their conversations and workers (bot_threads). */
 export function readThreadOwners(db: Database.Database, botThreads: readonly { botId: string; threadId: string | null }[] = []): Map<string, string> {
   const owners = new Map<string, string>();
   const add = (threadId: string | null | undefined, botId: string) => { if (threadId && !owners.has(threadId)) owners.set(threadId, botId); };
   for (const bot of botThreads) add(bot.threadId, bot.botId);
   for (const row of db.prepare("SELECT id, thread_id FROM bots").all() as { id: string; thread_id: string | null }[]) add(row.thread_id, row.id);
   for (const row of db.prepare("SELECT thread_id, bot_id FROM bot_threads").all() as { thread_id: string; bot_id: string }[]) add(row.thread_id, row.bot_id);
-  for (const row of db.prepare("SELECT thread_id, bot_id FROM bot_runners WHERE thread_id IS NOT NULL").all() as { thread_id: string; bot_id: string }[]) add(row.thread_id, row.bot_id);
   return owners;
 }
 

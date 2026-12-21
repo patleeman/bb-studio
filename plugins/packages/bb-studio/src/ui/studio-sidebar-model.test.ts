@@ -14,25 +14,19 @@ const providers = [
 
 describe("studioSidebarModel", () => {
   const items = [
-    item("studio", "page", "p1", 30, { tags: ["t1"] }),
+    item("studio", "page", "p1", 30),
     item("studio", "page", "p2", 10),
     item("studio", "page", "old", 50, { archived: true }),
-    item("studio", "design", "d1", 20, { tags: ["t1"] }),
+    item("studio", "design", "d1", 20),
     item("gone", "thing", "x1", 99),
   ];
-  const data = { providers, items: items as never, tags: [{ id: "t1", name: "Launch plan", color: "blue" }] };
+  const data = { providers, items: items as never };
   const tabs = [{ pluginId: "studio", id: "p2", title: "p2", icon: "📌", kindIcon: "icon-page", href: "/plugins/studio/page/p2", pinned: true }];
 
   it("orders the built-in kinds first, counts live items, and skips off kinds and offline add-ons", () => {
     const model = studioSidebarModel(data, [], new Set(["recording"]));
     expect(model.kinds.map((each) => [each.label, each.count])).toEqual([["Pages", 2], ["Designs", 1], ["Boards", 0]]);
     expect(model.kinds[0]!.query).toBe("kind:page");
-  });
-  it("counts tags and filters by tag name", () => {
-    const [tag] = studioSidebarModel(data, []).tags;
-    expect(tag).toMatchObject({ name: "Launch plan", count: 2 });
-    expect(tag!.query).toContain("tag:");
-    expect(tag!.query).toContain("Launch plan");
   });
   it("lists pinned tabs and the most recently edited items, without repeats", () => {
     const model = studioSidebarModel(data, tabs);

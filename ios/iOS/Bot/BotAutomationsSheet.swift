@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// A bot's automations (`bot_automations`): check-ins, reminders, watchers and
-/// runners in one list. Swipe to pause or delete; tap for the details, recent
+/// A bot's automations (`bot_automations`): check-ins, reminders, and watchers
+/// in one list. Swipe to pause or delete; tap for the details, recent
 /// runs, Run now and Edit; + makes one of each kind. "Turn off check-ins"
 /// pauses every check-in, the old sheet's Off.
 struct BotAutomationsSheet: View {
@@ -58,7 +58,7 @@ struct BotAutomationsSheet: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbar { toolbarItems }
         .sheet(item: $editing) { editing in
-            BotAutomationEditor(kind: editing.kind, automation: editing.automation, botId: botId, runners: runners) { await load() }
+            BotAutomationEditor(kind: editing.kind, automation: editing.automation, botId: botId) { await load() }
         }
         .confirmationDialog(deleteTitle, isPresented: deletingShown, titleVisibility: .visible) { deleteButton }
         .task { await load() }
@@ -117,8 +117,6 @@ struct BotAutomationsSheet: View {
         .disabled(!active)
         .accessibilityLabel("New automation")
     }
-
-    private var runners: [BotAutomation] { (automations ?? []).filter { $0.kind == .runner } }
 
     private var deleteTitle: String {
         guard let deleting else { return "" }
@@ -203,7 +201,6 @@ struct BotAutomationDetail: View {
     @State private var error: String?
     @State private var busy = false
     @State private var showingEditor = false
-    @State private var runners: [BotAutomation] = []
 
     private var shown: BotAutomation { current ?? automation }
 
@@ -216,7 +213,7 @@ struct BotAutomationDetail: View {
                 if shown.kind == .watcher, shown.target != "main" { LabeledContent("Wakes", value: shown.targetName) }
                 if let model = shown.model?.model { LabeledContent("Model", value: [model, shown.model?.reasoning].compactMap { $0 }.joined(separator: " · ")) }
             }
-            Section(shown.kind == .watcher ? "Script" : shown.kind == .runner ? "Job" : "Instruction") {
+            Section(shown.kind == .watcher ? "Script" : "Instruction") {
                 if let script = shown.script {
                     Text(script.body).font(.caption.monospaced()).textSelection(.enabled)
                     if !shown.instruction.isEmpty { Text("With its output: \(shown.instruction)").font(.callout).foregroundStyle(.secondary) }
@@ -250,7 +247,7 @@ struct BotAutomationDetail: View {
         }
         .screenToolbar(shown.name, actions: [])
         .sheet(isPresented: $showingEditor) {
-            BotAutomationEditor(kind: shown.kind, automation: shown, botId: botId, runners: runners) {
+            BotAutomationEditor(kind: shown.kind, automation: shown, botId: botId) {
                 await reload()
                 await changed?()
             }
@@ -261,7 +258,6 @@ struct BotAutomationDetail: View {
 
     private func reload() async {
         guard let list = try? await app.client.botAutomations(botId: botId) else { return }
-        runners = list.filter { $0.kind == .runner }
         if let updated = list.first(where: { $0.id == automation.id }) { current = updated }
     }
 
@@ -293,7 +289,6 @@ struct BotAutomationEditor: View {
     let kind: BotAutomation.Kind
     let automation: BotAutomation?
     var botId: String?
-    var runners: [BotAutomation] = []
     var saved: () async -> Void
     @EnvironmentObject private var app: AppModel
     @Environment(\.dismiss) private var dismiss
@@ -322,14 +317,8 @@ struct BotAutomationEditor: View {
                             TextEditor(text: $draft.script).font(.caption.monospaced()).frame(minHeight: 140).autocorrectionDisabled().textInputAutocapitalization(.never)
                             Stepper("Timeout \(draft.timeoutSeconds) s", value: $draft.timeoutSeconds, in: 5...900, step: 5)
                             TextField("With the output (optional)", text: $draft.instruction, axis: .vertical)
-                            if !runners.isEmpty {
-                                Picker("Wakes", selection: $draft.target) {
-                                    Text("The bot").tag("main")
-                                    ForEach(runners) { Text("Runner \($0.name)").tag($0.id) }
-                                }
-                            }
                         } else {
-                            TextField(kind == .runner ? "Job" : kind == .reminder ? "Remind it to…" : "Instruction", text: $draft.instruction, axis: .vertical).lineLimit(2...6)
+                            TextField(kind == .reminder ? "Remind it to…" : "Instruction", text: $draft.instruction, axis: .vertical).lineLimit(2...6)
                         }
                     } footer: {
                         Text(kind == .watcher ? "Runs on the BB server host. Exit 0 and print the finding to wake the bot with it; print nothing (or exit non-zero) and nothing happens." : kind.blurb)

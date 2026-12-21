@@ -94,40 +94,40 @@ function contractTypes() {
 void contractTypes;
 
 
-it("refreshes runner create, update and delete signals, and reconciles missed signals on reconnect", async () => {
+it("refreshes create, update and delete signals, and reconciles missed signals on reconnect", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.useFakeTimers();
-  let runners: { id: string; name: string }[] = [];
-  rpc.call.mockReset().mockImplementation(async () => ({ runners, adoptable: [] }));
-  let api!: ReturnType<typeof useLive<"bot_runners">>;
-  function Reader() { api = useLive("bot_runners", { botId: "runner-refresh" }, { pollMs: 0 }); return null; }
+  let automations: { id: string; name: string }[] = [];
+  rpc.call.mockReset().mockImplementation(async () => ({ automations }));
+  let api!: ReturnType<typeof useLive<"bot_automations">>;
+  function Reader() { api = useLive("bot_automations", { botId: "automation-refresh" }, { pollMs: 0 }); return null; }
   const root = createRoot(document.createElement("div"));
   try {
     await act(async () => root.render(<Reader />));
-    expect(api.data?.runners).toEqual([]);
+    expect(api.data?.automations).toEqual([]);
     for (const next of [[{ id: "security", name: "Security" }], [{ id: "security", name: "Security audit" }], []]) {
-      runners = next;
+      automations = next;
       await act(async () => { for (const listener of realtime.listeners) listener(); await vi.advanceTimersByTimeAsync(250); });
-      expect(api.data?.runners).toEqual(next);
+      expect(api.data?.automations).toEqual(next);
     }
     realtime.connection = "reconnecting";
     await act(async () => root.render(<Reader />));
-    runners = [{ id: "missed", name: "Created while disconnected" }];
+    automations = [{ id: "missed", name: "Created while disconnected" }];
     realtime.connection = "connected";
     await act(async () => { root.render(<Reader />); });
     await act(async () => vi.advanceTimersByTimeAsync(250));
-    expect(api.data?.runners).toEqual(runners);
+    expect(api.data?.automations).toEqual(automations);
   } finally { act(() => root.unmount()); realtime.connection = "connected"; vi.useRealTimers(); }
 });
 
 it("a signal whose refetch returns the same data does not render the readers again", async () => {
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   vi.useFakeTimers();
-  let runners = [{ id: "security", name: "Security" }];
-  rpc.call.mockReset().mockImplementation(async () => ({ runners: runners.map((each) => ({ ...each })), adoptable: [] }));
+  let automations = [{ id: "security", name: "Security" }];
+  rpc.call.mockReset().mockImplementation(async () => ({ automations: automations.map((each) => ({ ...each })) }));
   let renders = 0;
-  let api!: ReturnType<typeof useLive<"bot_runners">>;
-  function Reader() { renders++; api = useLive("bot_runners", { botId: "same-data" }, { pollMs: 0 }); return null; }
+  let api!: ReturnType<typeof useLive<"bot_automations">>;
+  function Reader() { renders++; api = useLive("bot_automations", { botId: "same-data" }, { pollMs: 0 }); return null; }
   const root = createRoot(document.createElement("div"));
   const signal = () => act(async () => { for (const listener of realtime.listeners) listener(); await vi.advanceTimersByTimeAsync(250); });
   try {
@@ -138,10 +138,10 @@ it("a signal whose refetch returns the same data does not render the readers aga
     expect(rpc.call).toHaveBeenCalledTimes(6);
     expect(renders).toBe(settled);
     expect(api.data).toBe(shown);
-    runners = [{ id: "security", name: "Security audit" }];
+    automations = [{ id: "security", name: "Security audit" }];
     await signal();
     expect(renders).toBe(settled + 1);
-    expect(api.data?.runners).toEqual(runners);
+    expect(api.data?.automations).toEqual(automations);
   } finally { act(() => root.unmount()); vi.useRealTimers(); }
 });
 

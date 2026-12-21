@@ -78,19 +78,10 @@ export function setupStudioProjects(deps: SetupStudioProjectsDeps) {
       isUnread?: boolean | null;
       lastMessagePreview?: string | null;
     };
-    const [activeList, archivedList] = await Promise.all([
-      bb.sdk.threads.list({ archived: false }).catch(() => [] as unknown[]) as Promise<RawThread[]>,
-      bb.sdk.threads.list({ archived: true }).catch(() => [] as unknown[]) as Promise<RawThread[]>,
-    ]);
     const byId = new Map<string, { raw: RawThread; archived: boolean }>();
-    for (const t of archivedList) byId.set(t.id, { raw: t, archived: true });
-    for (const t of activeList) byId.set(t.id, { raw: t, archived: Boolean(t.archivedAt || t.isArchived) });
-
-    // Resolve hidden/runner threads that threads.list omits (e.g. runner threads).
-    const missing = [...wanted].filter((id) => !byId.has(id));
-    if (missing.length > 0) {
+    if (wanted.size <= 5) {
       const fetched = await Promise.all(
-        missing.slice(0, 20).map(async (id) => {
+        [...wanted].map(async (id) => {
           const t = (await bb.sdk.threads.get({ threadId: id }).catch(() => null)) as RawThread | null;
           return t ? { id, raw: t } : null;
         }),
@@ -98,14 +89,27 @@ export function setupStudioProjects(deps: SetupStudioProjectsDeps) {
       for (const item of fetched) {
         if (item) byId.set(item.id, { raw: item.raw, archived: Boolean(item.raw.archivedAt || item.raw.isArchived) });
       }
-    }
+    } else {
+      const [activeList, archivedList] = await Promise.all([
+        bb.sdk.threads.list({ archived: false }).catch(() => [] as unknown[]) as Promise<RawThread[]>,
+        bb.sdk.threads.list({ archived: true }).catch(() => [] as unknown[]) as Promise<RawThread[]>,
+      ]);
+      for (const t of archivedList) byId.set(t.id, { raw: t, archived: true });
+      for (const t of activeList) byId.set(t.id, { raw: t, archived: Boolean(t.archivedAt || t.isArchived) });
 
-    const runnerNames = new Map<string, string>();
-    try {
-      const rows = db.prepare("SELECT thread_id, name FROM bot_runners WHERE thread_id IS NOT NULL").all() as Array<{ thread_id: string; name: string }>;
-      for (const r of rows) runnerNames.set(r.thread_id, r.name);
-    } catch {
-      // ignore if table absent in isolated tests
+      // Resolve hidden threads that threads.list omits.
+      const missing = [...wanted].filter((id) => !byId.has(id));
+      if (missing.length > 0) {
+        const fetched = await Promise.all(
+          missing.slice(0, 20).map(async (id) => {
+            const t = (await bb.sdk.threads.get({ threadId: id }).catch(() => null)) as RawThread | null;
+            return t ? { id, raw: t } : null;
+          }),
+        );
+        for (const item of fetched) {
+          if (item) byId.set(item.id, { raw: item.raw, archived: Boolean(item.raw.archivedAt || item.raw.isArchived) });
+        }
+      }
     }
 
     for (const threadId of wanted) {
@@ -124,7 +128,7 @@ export function setupStudioProjects(deps: SetupStudioProjectsDeps) {
         status = "failed";
       }
       const updatedAt = raw?.updatedAt ?? rec?.updatedAt ?? Date.now();
-      const title = raw?.title?.trim() || rec?.title?.trim() || runnerNames.get(threadId) || threadId;
+      const title = raw?.title?.trim() || rec?.title?.trim() || threadId;
       out.set(threadId, {
         threadId,
         title,
@@ -293,10 +297,12 @@ export function setupStudioProjects(deps: SetupStudioProjectsDeps) {
       projectId,
       threadId,
       limit = 16,
+      includeMessages = true,
     }: {
       projectId: string;
       threadId: string;
       limit?: number;
+      includeMessages?: boolean;
     }) => {
       const facts = await resolveThreads([threadId]);
       const fact = facts.get(threadId);
@@ -409,7 +415,7 @@ export function setupStudioProjects(deps: SetupStudioProjectsDeps) {
           currentActivity,
           pendingPrompt,
           digest: mergedDigest,
-          messages: messages.slice(-limit),
+          messages: includeMessages ? messages.slice(-limit) : [],
         },
       };
     },

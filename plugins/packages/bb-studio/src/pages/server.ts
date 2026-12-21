@@ -40,7 +40,6 @@ import { LOCAL_IMAGE_PATH } from "./local-images";
 import { Checklists } from "./checklists";
 import { pagesCli } from "./cli";
 import { registerNotes } from "./notes";
-import { TagStore } from "../tags";
 import { embeddedDrawingIds, whiteboardMarkdown, type WhiteboardPage, type WhiteboardPages } from "../draw/server/whiteboards";
 
 const INLINE_MIME = /^(image\/(png|jpeg|gif|webp|avif)|video\/(mp4|webm|ogg)|audio\/(mpeg|mp4|ogg|wav|webm)|application\/pdf)$/;
@@ -474,7 +473,6 @@ export function registerPages(bb: BbPluginApi, db: Database.Database, settings: 
   registerNotes(bb, {
     db,
     service,
-    tags: new TagStore(db),
     linkThread: (pageId, threadId, state) => {
       const at = Date.now();
       services.linkThread({ threadId, ref: { pluginId: PLUGIN_ID, id: pageId }, role: "notes", state: state === "open" ? "working" : "idle", createdAt: at, updatedAt: at, metadata: { note: state } });

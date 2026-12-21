@@ -537,7 +537,17 @@ function VimStatusPill() {
       >
         <span className={`px-2 py-0.5 font-bold ${modeBadgeClass}`}>{modeLabel}</span>
         <span className="px-2 py-0.5 uppercase text-foreground/85">
-          {vim.inComposer ? (vim.pane === "workbench" ? "WB EDITOR" : "COMPOSER") : vim.pane}
+          {vim.inComposer
+            ? vim.pane === "workbench"
+              ? "WB EDITOR"
+              : "COMPOSER"
+            : vim.pane === "project-threads"
+              ? "THREADS"
+              : vim.pane === "project-notes"
+                ? "NOTES"
+                : vim.pane === "project-automations"
+                  ? "AUTOMATIONS"
+                  : vim.pane}
         </span>
         {vim.pendingCmd ? (
           <span

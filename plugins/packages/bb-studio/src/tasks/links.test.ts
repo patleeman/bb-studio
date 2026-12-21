@@ -331,9 +331,8 @@ it("migration plans without writing, and a failed backup still links", () => {
   expect(store.get("wc_ios").parentId).toBe("task_phone");
 });
 
-it("never pairs a worker into a cycle and skips runner threads", () => {
+it("never pairs a worker into a cycle", () => {
   seedThreads(db, MIGRATION_THREADS);
-  db.prepare("INSERT INTO bot_runners (id, bot_id, name, job, thread_id, project_id, state, cadence, time, created_at, updated_at) VALUES ('run_1', 'bot_main', 'Runner', 'job', 'thr_w6', 'proj', 'active', 'daily', '09:00', 0, 0)").run();
   const store = new TaskStore(db);
   seedTonight(store);
   const raw = store.get("task_tf");

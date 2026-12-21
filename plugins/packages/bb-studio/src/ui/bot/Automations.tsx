@@ -23,7 +23,6 @@ export const KIND: Record<Kind, { label: string; icon: string }> = {
   checkin: { label: "Check-in", icon: "MessageSquare" },
   reminder: { label: "Reminder", icon: "Clock" },
   watcher: { label: "Watcher", icon: "Eye" },
-  runner: { label: "Runner", icon: "Repeat" },
 };
 const STATE: Record<BotAutomationView["state"], string> = { active: "", paused: "Paused", done: "Done", ended: "Ended" };
 const at = (time: number) => new Date(time).toLocaleString(undefined, { weekday: "short", hour: "numeric", minute: "2-digit" });
@@ -32,7 +31,7 @@ export const useAutomations = (botId: string) => useLive("bot_automations", { bo
 type Sheet = { kind: "new"; type: Kind } | { kind: "edit"; automation: BotAutomationView } | { kind: "delete"; automation: BotAutomationView } | null;
 
 /** New, Edit and Delete for a Bot's automations, and the actions every detail offers: one place for the Automations section and the Automations table. */
-export function useAutomationEditor(botId: string, list: readonly BotAutomationView[], refresh: () => void) {
+export function useAutomationEditor(botId: string, _list: readonly BotAutomationView[], refresh: () => void) {
   const call = useCall();
   const [sheet, setSheet] = useState<Sheet>(null);
   const [busy, setBusy] = useState(false);
@@ -50,15 +49,14 @@ export function useAutomationEditor(botId: string, list: readonly BotAutomationV
   const dialogs = (
     <>
       {sheet?.kind === "new" || sheet?.kind === "edit" ? (
-        <AutomationDialog type={sheet.kind === "new" ? sheet.type : sheet.automation.kind} automation={sheet.kind === "edit" ? sheet.automation : null} runners={list.filter((each) => each.kind === "runner")} busy={busy} error={error} onClose={() => setSheet(null)}
+        <AutomationDialog type={sheet.kind === "new" ? sheet.type : sheet.automation.kind} automation={sheet.kind === "edit" ? sheet.automation : null} busy={busy} error={error} onClose={() => setSheet(null)}
           onSave={(input) => void run(sheet.kind === "edit" ? "bot_automation_update" : "bot_automation_create", sheet.kind === "edit" ? { id: sheet.automation.id, ...input } : { ...input, kind: sheet.type, name: input.name ?? "", schedule: input.schedule })} />
       ) : null}
       {sheet?.kind === "delete" ? (
         <Dialog open onOpenChange={(next) => !next && setSheet(null)}>
-          <DialogContent className="sm:max-w-md" {...(sheet.automation.kind === "runner" && !sheet.automation.original ? {} : { "aria-describedby": undefined })}>
+          <DialogContent className="sm:max-w-md" aria-describedby={undefined}>
             <DialogHeader>
               <DialogTitle>{sheet.automation.original ? "Turn off the check-in?" : `Delete ${sheet.automation.name}?`}</DialogTitle>
-              {sheet.automation.kind === "runner" && !sheet.automation.original ? <DialogDescription>Its thread is archived.</DialogDescription> : null}
             </DialogHeader>
             {error ? <p role="alert" className="text-xs text-destructive">{error}</p> : null}
             <DialogFooter>
@@ -73,8 +71,8 @@ export function useAutomationEditor(botId: string, list: readonly BotAutomationV
   return { busy, error: sheet ? null : error, run, openNew, actions, dialogs };
 }
 
-/** The kinds New offers: an external Bot has no runners. */
-export const newKinds = (external: boolean): Kind[] => external ? ["checkin", "reminder", "watcher"] : ["checkin", "reminder", "watcher", "runner"];
+/** The kinds New offers. */
+export const newKinds = (_external?: boolean): Kind[] => ["checkin", "reminder", "watcher"];
 
 /** New, as a menu of kinds. */
 export function NewAutomationMenu({ kinds, disabled, onPick }: { kinds: readonly Kind[]; disabled: boolean; onPick(kind: Kind): void }) {
@@ -178,7 +176,7 @@ export interface AutomationActionProps {
   onOpen(threadId: string): void; onAction(method: DetailAction): void; onEdit(): void; onDelete(): void;
 }
 
-export const instructionLabel = (kind: Kind): string => kind === "runner" ? "Job" : kind === "reminder" ? "Remind it to" : kind === "watcher" ? "With the output" : "Instruction";
+export const instructionLabel = (kind: Kind): string => kind === "reminder" ? "Remind it to" : kind === "watcher" ? "With the output" : "Instruction";
 
 /** An automation opened: what it does, its actions (Pause or Resume, Run now, Edit, Delete) and its recent runs. */
 export function AutomationDetail({ botId, ...props }: AutomationActionProps & { botId: string }) {
@@ -196,7 +194,7 @@ export function AutomationDetail({ botId, ...props }: AutomationActionProps & { 
   );
 }
 
-export function AutomationActions({ automation, busy, disabled, onOpen, onAction, onEdit, onDelete, buttonClass = GHOST_BUTTON }: AutomationActionProps & { buttonClass?: string }) {
+export function AutomationActions({ automation, busy, disabled, onOpen: _onOpen, onAction, onEdit, onDelete, buttonClass = GHOST_BUTTON }: AutomationActionProps & { buttonClass?: string }) {
   return <>
     {automation.state === "active"
       ? <button type="button" className={buttonClass} disabled={busy} onClick={() => onAction("bot_automation_pause")}><Icon name="Pause" />Pause</button>
@@ -205,7 +203,6 @@ export function AutomationActions({ automation, busy, disabled, onOpen, onAction
     {automation.id === "maintenance" ? <button type="button" className={buttonClass} disabled={busy || disabled} onClick={() => onAction("bot_maintenance_dry_run")} >Dry run</button> : null}
     {automation.id !== "maintenance" ? <><button type="button" className={buttonClass} disabled={busy} onClick={onEdit}><Icon name="Edit" />Edit</button>
     <button type="button" className={buttonClass} disabled={busy} onClick={onDelete}><Icon name="Trash2" />{automation.original ? "Turn off" : "Delete"}</button></> : null}
-    {automation.kind === "runner" && automation.threadId ? <button type="button" className={buttonClass} onClick={() => onOpen(automation.threadId!)}><Icon name="MessageSquare" />Thread</button> : null}
   </>;
 }
 
@@ -234,7 +231,6 @@ const DEFAULT_SCHEDULE: Record<Kind, () => Schedule> = {
   checkin: () => ({ type: "times", days: WEEKDAYS, times: ["08:00"] }),
   reminder: () => ({ type: "once", at: Math.round((Date.now() + 3_600_000) / 60_000) * 60_000 }),
   watcher: () => ({ type: "interval", every: 15, unit: "minutes", days: [0, 1, 2, 3, 4, 5, 6], from: "00:00", to: "23:59", quiet: { from: "22:00", to: "07:00" } }),
-  runner: () => ({ type: "times", days: WEEKDAYS, times: ["09:00"] }),
 };
 const WATCHER_SAMPLE = `# Print what changed; print nothing when nothing did.
 new=$(curl -fsS https://example.com/status.txt)
@@ -244,8 +240,8 @@ echo "$new" > last.txt
 exit 0`;
 
 /** New or Edit, for any kind: name, instruction or script, model for agent kinds, and the schedule. */
-function AutomationDialog({ type, automation, runners, busy, error, onClose, onSave }: {
-  type: Kind; automation: BotAutomationView | null; runners: BotAutomationView[]; busy: boolean; error: string | null; onClose(): void; onSave(input: Omit<RpcInput<"bot_automation_update">, "id"> & { schedule: Schedule }): void;
+function AutomationDialog({ type, automation, busy, error, onClose, onSave }: {
+  type: Kind; automation: BotAutomationView | null; busy: boolean; error: string | null; onClose(): void; onSave(input: Omit<RpcInput<"bot_automation_update">, "id"> & { schedule: Schedule }): void;
 }) {
   const [name, setName] = useState(automation?.name ?? "");
   const [instruction, setInstruction] = useState(automation?.original ? "" : automation?.instruction ?? "");
@@ -253,7 +249,7 @@ function AutomationDialog({ type, automation, runners, busy, error, onClose, onS
   const [script, setScript] = useState(automation?.script?.body ?? WATCHER_SAMPLE);
   const [interpreter, setInterpreter] = useState(automation?.script?.interpreter ?? "bash");
   const [timeout, setTimeoutSeconds] = useState(Math.round((automation?.script?.timeoutMs ?? 60_000) / 1000));
-  const [target, setTarget] = useState(automation?.target && automation.target !== "own" ? automation.target : "main");
+  const target = automation?.target && automation.target !== "own" ? automation.target : "main";
   const [model, setModel] = useState(automation?.model?.model ?? "");
   const [reasoning, setReasoning] = useState(automation?.model?.reasoning ?? "");
   const original = !!automation?.original;
@@ -291,20 +287,12 @@ function AutomationDialog({ type, automation, runners, busy, error, onClose, onS
               <label className="block space-y-1"><span className="font-medium">With the output <span className="font-normal text-muted-foreground">(optional)</span></span>
                 <Input aria-label="Instruction" value={instruction} maxLength={2000} onChange={(event) => setInstruction(event.target.value)} placeholder="Tell me only if it's a major version." />
               </label>
-              {runners.length ? (
-                <label className="flex items-center gap-2"><span className="font-medium">Wakes</span>
-                  <select aria-label="Wakes" className="h-8 rounded-md border border-border bg-background px-2 text-sm" value={target} onChange={(event) => setTarget(event.target.value)}>
-                    <option value="main">The bot</option>
-                    {runners.map((runner) => <option key={runner.id} value={runner.id}>Runner {runner.name}</option>)}
-                  </select>
-                </label>
-              ) : null}
             </>
           ) : !original ? (
             <label className="block space-y-1">
               <span className="font-medium">{instructionLabel(type)}</span>
               <textarea aria-label="Instruction" value={instruction} maxLength={2000} rows={3} onChange={(event) => setInstruction(event.target.value)}
-                placeholder={type === "reminder" ? "Check whether the deploy finished and tell me." : type === "runner" ? "Check my inbox for replies from Dana; tell me when one arrives." : "Brief me on today: meetings, what needs me, what finished overnight."}
+                placeholder={type === "reminder" ? "Check whether the deploy finished and tell me." : "Brief me on today: meetings, what needs me, what finished overnight."}
                 className="w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm" />
             </label>
           ) : null}

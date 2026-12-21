@@ -254,7 +254,7 @@ describe("setupCouncils RPCs and agent tools", () => {
     // Cross-check shares peer outputs with all 3 members
     await fake.rpcHandlers["councils.crossCheck"]!({ councilId: convened.council.id });
     expect(fake.sent).toHaveLength(4);
-    expect(fake.sent[1]?.input[0]?.text).toContain("[Council cross-check for Astra]");
+    expect(fake.sent[1]?.input[0]?.text).toContain("[Group cross-check for Astra]");
     expect(fake.sent[1]?.input[0]?.text).toContain("### Opus");
     expect(fake.sent[1]?.input[0]?.text).toContain("### Neon");
 
@@ -377,7 +377,7 @@ describe("setupCouncils RPCs and agent tools", () => {
         text: "Follow up",
         targets: ["Oups"],
       }),
-    ).rejects.toThrow("No council members matched the target.");
+    ).rejects.toThrow("No group members matched the target.");
     expect(fake.sent).toHaveLength(0);
   });
 
@@ -395,6 +395,6 @@ describe("setupCouncils RPCs and agent tools", () => {
       fake.rpcHandlers["councils.convene"]!({
         prompt: "No presets left",
       }),
-    ).rejects.toThrow("No council presets exist; save one first.");
+    ).rejects.toThrow("No group presets exist; save one first.");
   });
 });

@@ -3,7 +3,13 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 
-vi.mock("@get-bb/plugin-sdk/app", () => ({ useBbContext: () => ({ threadId: "thr_1", projectId: null }) }));
+vi.mock("@get-bb/plugin-sdk/app", () => ({
+  useBbContext: () => ({ threadId: "thr_1", projectId: null }),
+  useRpc: () => ({ call: vi.fn(async () => ({ projects: [] })) }),
+  useRealtime: () => {},
+  useRealtimeConnectionState: () => ({ status: "connected" }),
+  experimental_Icon: () => null,
+}));
 vi.mock("./BotCache", () => ({ BotCacheChip: () => <button type="button">chip</button>, LowCacheHitChip: () => null }));
 
 import { BotCacheFooter, useCacheFooter } from "./cache-footer";
@@ -25,7 +31,7 @@ it("without a footer row the context row keeps the chip", async () => {
 it("takes the chip over while mounted and hands it back on unmount", async () => {
   await act(async () => { root.render(<><BotCacheFooter /><Probe /></>); });
   expect(state()).toBe("true");
-  expect(container.querySelector("button")?.textContent).toBe("chip");
+  expect(Array.from(container.querySelectorAll("button"), (b) => b.textContent)).toContain("chip");
   await act(async () => { root.render(<Probe />); });
   expect(state()).toBe("false");
 });

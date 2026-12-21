@@ -1,4 +1,4 @@
-import type { BotAutomationView, BotScheduledView, RunnerView } from "../../contract";
+import type { BotAutomationView, BotScheduledView } from "../../contract";
 
 /** Only the owning Bot's exact prefix is redundant in its sidebar. */
 export function botItemName(name: string, botName: string): string {
@@ -47,7 +47,7 @@ export type RunnerOutcome = "paused" | "failed" | "reported" | "quiet" | null;
  * A runner's last run: `text` in one line ("ran 9:05 AM · reported"; "ran"
  * so it doesn't read as the next run), and its parts.
  */
-export function runnerLastRun(runner: RunnerView): { text: string; failed: boolean; outcome: RunnerOutcome; at: number | null } {
+export function runnerLastRun(runner: { state: string; lastRunStatus?: string | null; lastRunAt: number | null; lastReportAt: number | null; lastLevel: string | null }): { text: string; failed: boolean; outcome: RunnerOutcome; at: number | null } {
   if (runner.state === "paused") return { text: "paused", failed: false, outcome: "paused", at: null };
   const failed = /fail|error/i.test(runner.lastRunStatus ?? "");
   if (!runner.lastRunAt) return { text: failed ? "failed" : "", failed, outcome: failed ? "failed" : null, at: null };
