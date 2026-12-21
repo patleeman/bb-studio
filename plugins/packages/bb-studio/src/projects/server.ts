@@ -361,13 +361,20 @@ export function setupStudioProjects(deps: SetupStudioProjectsDeps) {
       }
 
       const worklog = store.worklogForThread(projectId, threadId, 6);
+      const digestKey = (s: string) => s.toLowerCase().replace(/[^a-z0-9]+/g, " ").trim().slice(0, 64);
+      const seenDigest = new Set<string>();
       const mergedDigest: typeof digest = [
         ...worklog.map((w) => ({ time: w.createdAt, summary: cleanSnippet(w.summary, 180), kind: "worklog" as const })),
         ...digest.slice(-6).reverse(),
       ]
         .filter((item) => item.summary.length > 0)
-        .filter((item, idx, arr) => arr.findIndex((other) => other.summary === item.summary) === idx)
         .sort((a, b) => b.time - a.time)
+        .filter((item) => {
+          const k = digestKey(item.summary);
+          if (!k || seenDigest.has(k)) return false;
+          seenDigest.add(k);
+          return true;
+        })
         .slice(0, 5);
 
       return {

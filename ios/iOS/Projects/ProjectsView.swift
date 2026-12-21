@@ -1,110 +1,5 @@
 import SwiftUI
 
-struct ProjectsListView: View {
-    let bot: BotSpace
-    @ObservedObject var store: BotSpacesStore
-    @EnvironmentObject private var app: AppModel
-    @StateObject private var projects = StudioProjectsStore()
-    @State private var showingNew = false
-    @State private var newName = ""
-
-    var body: some View {
-        List {
-            if projects.projects.isEmpty && projects.loaded {
-                Section {
-                    ContentUnavailableView {
-                        Label("No Projects Yet", systemImage: "square.stack.3d.up")
-                    } description: {
-                        Text("Projects bring threads, notes, and automations together across any Bot.")
-                    } actions: {
-                        Button("New Project") { showingNew = true }
-                            .buttonStyle(.borderedProminent)
-                    }
-                }
-                .listRowBackground(Color.clear)
-            } else {
-                ForEach(projects.projects) { project in
-                    NavigationLink {
-                        ProjectDetailView(projectId: project.id, bot: bot, store: store)
-                    } label: {
-                        ProjectSummaryRow(project: project)
-                    }
-                }
-            }
-        }
-        .scrollContentBackground(.hidden)
-        .navigationTitle("Projects")
-        .toolbar {
-            ToolbarItem(placement: .primaryAction) {
-                Button {
-                    showingNew = true
-                } label: {
-                    Image(systemName: "plus")
-                }
-                .accessibilityLabel("New Project")
-            }
-        }
-        .refreshable {
-            await projects.load(client: app.client)
-        }
-        .task {
-            await projects.load(client: app.client)
-        }
-        .sheet(isPresented: $showingNew) {
-            NavigationStack {
-                Form {
-                    Section("Name") {
-                        TextField("Project name", text: $newName)
-                    }
-                }
-                .navigationTitle("New Project")
-                .navigationBarTitleDisplayMode(.inline)
-                .toolbar {
-                    ToolbarItem(placement: .cancellationAction) {
-                        Button("Cancel") { showingNew = false }
-                    }
-                    ToolbarItem(placement: .confirmationAction) {
-                        Button("Create") {
-                            let name = newName.trimmingCharacters(in: .whitespacesAndNewlines)
-                            guard !name.isEmpty else { return }
-                            showingNew = false
-                            newName = ""
-                            Task {
-                                _ = await projects.create(name: name, client: app.client)
-                            }
-                        }
-                        .disabled(newName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-                    }
-                }
-            }
-            .presentationDetents([.medium])
-        }
-    }
-}
-
-private struct ProjectSummaryRow: View {
-    let project: StudioProjectSummary
-
-    private var statusColor: Color {
-        if project.needsYouCount > 0 { return .orange }
-        if project.runningCount > 0 { return .green }
-        if project.failedCount > 0 { return .red }
-        return .secondary.opacity(0.45)
-    }
-
-    var body: some View {
-        HStack(spacing: 10) {
-            Circle()
-                .fill(statusColor)
-                .frame(width: 8, height: 8)
-            Text(project.name)
-                .font(.headline)
-                .lineLimit(1)
-        }
-        .padding(.vertical, 3)
-    }
-}
-
 struct ProjectDetailView: View {
     enum SectionTab: String, CaseIterable {
         case threads = "Threads"
@@ -128,7 +23,6 @@ struct ProjectDetailView: View {
     @State private var loading = true
     @State private var tab: SectionTab = .threads
     @State private var threadScope: ThreadScope = .active
-    @State private var inspectingThread: StudioProjectThreadView?
     @State private var showRefsSheet = false
 
     // Unified Notes / Tasks state
@@ -180,19 +74,6 @@ struct ProjectDetailView: View {
                         .accessibilityLabel("New Thread")
                     }
                 }
-                .sheet(item: $inspectingThread) { thread in
-                    ProjectThreadPreviewSheet(
-                        projectId: project.id,
-                        thread: thread,
-                        onOpenFull: {
-                            inspectingThread = nil
-                            router.openConversation(thread.threadId)
-                        },
-                        onChanged: {
-                            Task { await load() }
-                        }
-                    )
-                }
                 .sheet(item: $editingNote) { note in
                     ProjectNoteEditorSheet(note: note) { title, body in
                         Task {
@@ -241,7 +122,7 @@ struct ProjectDetailView: View {
             } else {
                 ForEach(filtered) { thread in
                     Button {
-                        inspectingThread = thread
+                        router.openConversation(thread.threadId)
                     } label: {
                         HStack(spacing: 10) {
                             Circle()
@@ -262,14 +143,14 @@ struct ProjectDetailView: View {
                                 Text(activityLine(thread))
                                     .font(.caption)
                                     .foregroundStyle(thread.status == "needs-you" ? .orange : (thread.status == "running" ? .green : .secondary))
-                                    .lineLimit(1)
+                                    .lineLimit(2)
                             }
                             Spacer()
                             Image(systemName: "chevron.right")
                                 .font(.caption2)
                                 .foregroundStyle(.tertiary)
                         }
-                        .padding(.vertical, 2)
+                        .padding(.vertical, 3)
                     }
                     .swipeActions(edge: .trailing) {
                         Button {
@@ -286,7 +167,7 @@ struct ProjectDetailView: View {
                         Button {
                             router.openConversation(thread.threadId)
                         } label: {
-                            Label("Open Full Thread", systemImage: "arrow.up.right")
+                            Label("Open Thread", systemImage: "arrow.up.right")
                         }
                         if thread.status == "running" {
                             Button {
@@ -474,7 +355,7 @@ struct ProjectDetailView: View {
                             Button {
                                 router.openConversation(tid)
                             } label: {
-                                Text("↳ \(threadsById[tid]?.title ?? tid)")
+                                Text("↳ \(threadsById[tid]?.title ?? "Open thread")")
                                     .font(.caption.monospaced())
                                     .foregroundStyle(.secondary)
                             }
@@ -538,133 +419,6 @@ struct ProjectDetailView: View {
             automations = rows
         }
         loading = false
-    }
-}
-
-private struct ProjectThreadPreviewSheet: View {
-    let projectId: String
-    let thread: StudioProjectThreadView
-    let onOpenFull: () -> Void
-    let onChanged: () -> Void
-
-    @EnvironmentObject private var app: AppModel
-    @State private var preview: StudioProjectThreadPreview?
-    @State private var loading = true
-    @State private var reply = ""
-    @State private var sending = false
-    @State private var digestExpanded = true
-
-    var body: some View {
-        NavigationStack {
-            VStack(spacing: 0) {
-                if let preview {
-                    // Collapsible Activity Digest (with current status folded in)
-                    VStack(alignment: .leading, spacing: 6) {
-                        Button {
-                            withAnimation(.snappy) { digestExpanded.toggle() }
-                        } label: {
-                            HStack {
-                                Text(preview.status.uppercased())
-                                    .font(.caption2.monospaced().weight(.semibold))
-                                    .foregroundStyle(preview.status == "needs-you" ? .orange : (preview.status == "running" ? .green : .secondary))
-                                Text(preview.pendingPrompt ?? preview.currentActivity ?? "No recent activity")
-                                    .font(.caption)
-                                    .foregroundStyle(.primary)
-                                    .lineLimit(1)
-                                Spacer()
-                                Image(systemName: digestExpanded ? "chevron.up" : "chevron.down")
-                                    .font(.caption2)
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                        .buttonStyle(.plain)
-
-                        if digestExpanded && !preview.digest.isEmpty {
-                            ForEach(preview.digest.prefix(4)) { entry in
-                                Text("• \(entry.summary)")
-                                    .font(.caption)
-                                    .foregroundStyle(.secondary)
-                                    .lineLimit(2)
-                            }
-                        }
-                    }
-                    .padding(.horizontal, 16)
-                    .padding(.vertical, 10)
-                    .background(Color.secondary.opacity(0.08))
-
-                    Divider()
-
-                    // Thread Transcript
-                    ScrollView {
-                        LazyVStack(alignment: .leading, spacing: 12) {
-                            ForEach(preview.messages) { msg in
-                                VStack(alignment: .leading, spacing: 4) {
-                                    Text(msg.author)
-                                        .font(.caption2.monospaced().weight(.semibold))
-                                        .foregroundStyle(msg.role == "user" ? .primary : .secondary)
-                                    if !msg.text.isEmpty {
-                                        Text(msg.text)
-                                            .font(.subheadline)
-                                            .foregroundStyle(msg.role == "user" ? .primary : .secondary)
-                                    }
-                                }
-                                .frame(maxWidth: .infinity, alignment: .leading)
-                            }
-                        }
-                        .padding(16)
-                    }
-
-                    if !thread.isArchived {
-                        Divider()
-                        HStack(spacing: 8) {
-                            TextField("Reply in thread…", text: $reply)
-                                .textFieldStyle(.roundedBorder)
-                                .submitLabel(.send)
-                                .onSubmit { sendReply() }
-                            Button("Send") { sendReply() }
-                                .disabled(reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || sending)
-                        }
-                        .padding(.horizontal, 14)
-                        .padding(.vertical, 10)
-                    }
-                } else if loading {
-                    ProgressView("Loading thread…")
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                } else {
-                    ContentUnavailableView("Couldn't Load Preview", systemImage: "exclamationmark.triangle")
-                }
-            }
-            .navigationTitle(thread.title)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .primaryAction) {
-                    Button("Open ↗") { onOpenFull() }
-                }
-            }
-            .task {
-                await reload()
-            }
-        }
-        .presentationDetents([.large])
-    }
-
-    private func reload() async {
-        loading = preview == nil
-        preview = try? await app.client.studioProjectThreadPreview(projectId: projectId, threadId: thread.threadId)
-        loading = false
-    }
-
-    private func sendReply() {
-        let text = reply.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !text.isEmpty, !sending else { return }
-        sending = true
-        reply = ""
-        Task {
-            try? await app.client.studioProjectReplyThread(threadId: thread.threadId, text: text)
-            sending = false
-            await reload()
-            onChanged()
-        }
     }
 }
 

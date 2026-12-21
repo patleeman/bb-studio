@@ -21,6 +21,7 @@ struct ConversationsView: View {
     @State private var archivedBotsOpen = false
     @State private var reorderingBots = false
     @State private var expandedWorkers: Set<String> = []
+    @State private var expandedProjects: Set<String> = []
     @StateObject private var studioProjects = StudioProjectsStore()
 
     private func toggleWorkers(_ threadId: String) {
@@ -97,18 +98,75 @@ struct ConversationsView: View {
         if !studioProjects.projects.isEmpty {
             Section("Projects") {
                 ForEach(studioProjects.projects) { project in
-                    NavigationLink {
-                        ProjectDetailView(projectId: project.id, bot: bot, store: store)
-                    } label: {
-                        HStack(spacing: 8) {
-                            Circle()
-                                .fill(project.needsYouCount > 0 ? Color.orange : (project.runningCount > 0 ? Color.green : Color.secondary.opacity(0.45)))
-                                .frame(width: 7, height: 7)
-                            Text(project.name)
-                                .font(.subheadline.weight(.medium))
-                                .lineLimit(1)
+                    projectRows(project)
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func projectRows(_ project: StudioProjectSummary) -> some View {
+        let activeThreads = project.threads.filter { !$0.isArchived }
+        let isExpanded = expandedProjects.contains(project.id)
+
+        HStack(spacing: 8) {
+            NavigationLink {
+                ProjectDetailView(projectId: project.id, bot: bot, store: store)
+            } label: {
+                HStack(spacing: 8) {
+                    Circle()
+                        .fill(project.needsYouCount > 0 ? Color.orange : (project.runningCount > 0 ? Color.green : Color.secondary.opacity(0.45)))
+                        .frame(width: 7, height: 7)
+                    Text(project.name)
+                        .font(.subheadline.weight(.medium))
+                        .lineLimit(1)
+                }
+            }
+
+            if !activeThreads.isEmpty {
+                Button {
+                    withAnimation(.snappy) {
+                        if isExpanded {
+                            expandedProjects.remove(project.id)
+                        } else {
+                            expandedProjects.insert(project.id)
                         }
                     }
+                } label: {
+                    Image(systemName: isExpanded ? "chevron.down" : "chevron.right")
+                        .font(.caption2.weight(.semibold))
+                        .foregroundStyle(.secondary)
+                        .frame(width: 26, height: 26)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(isExpanded ? "Collapse \(project.name)" : "Expand \(project.name)")
+            }
+        }
+
+        if isExpanded {
+            ForEach(activeThreads) { thread in
+                Button {
+                    router.openConversation(thread.threadId)
+                } label: {
+                    HStack(spacing: 8) {
+                        Circle()
+                            .fill(thread.status == "needs-you" ? Color.orange : (thread.status == "running" ? Color.green : Color.secondary.opacity(0.4)))
+                            .frame(width: 6, height: 6)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(thread.title)
+                                .font(.subheadline)
+                                .foregroundStyle(.primary)
+                                .lineLimit(1)
+                            if let latest = thread.latest, !latest.isEmpty {
+                                Text(thread.status == "needs-you" ? "Needs you · \(latest)" : (thread.status == "running" ? "Working · \(latest)" : latest))
+                                    .font(.caption)
+                                    .foregroundStyle(thread.status == "needs-you" ? .orange : (thread.status == "running" ? .green : .secondary))
+                                    .lineLimit(1)
+                            }
+                        }
+                    }
+                    .padding(.leading, 14)
                 }
             }
         }
