@@ -67,7 +67,6 @@ import { overlayMirrorLive, type MirrorLive } from "../mirror-live";
 import { ensureTables, NEEDS_YOU_FLAGS_BACKFILL, NEEDS_YOU_FLAGS_TABLE } from "../schema-columns";
 import { kindOf, type BotChange } from "./signal";
 import type { NeedsYouHold } from "../needs-you/marks";
-import { taskTitle } from "../tasks/store";
 import { compareWorkers, workerDone, type WorkerSchedule } from "../worker-order";
 
 type Sdk = BbPluginApi["sdk"];
@@ -1234,7 +1233,7 @@ export class BotThreads {
   /** A conversation's turn ended: its latest reply becomes its second line. A quiet "[PASS]" changes nothing. */
   idle(threadId: string, lastAssistantText: string | null | undefined): void {
     this.touched(threadId);
-    const line = latestLine(lastAssistantText, (id) => this.mentionTitle(id), (id) => taskTitle(this.deps.db, id));
+    const line = latestLine(lastAssistantText, (id) => this.mentionTitle(id));
     if (!line) return;
     const result = this.deps.db.prepare("UPDATE bot_threads SET latest = ?, latest_at = ?, activity_at = ? WHERE thread_id = ? AND kind = 'conversation'").run(line, this.now(), this.now(), threadId);
     if (result.changes) this.deps.changed(rowChanges(null, this.get(threadId)));
@@ -1253,7 +1252,7 @@ export class BotThreads {
   /** Writes a conversation's latest line without a change notice (a lazy fill); "" marks it as having none. `overEmpty` also fills one marked "". */
   fillLatest(threadId: string, text: string | null, overEmpty = false, titles: ReadonlyMap<string, string> = new Map()): void {
     // Its time is the thread's activity, not now: a lazy fill isn't a new reply.
-    this.deps.db.prepare(`UPDATE bot_threads SET latest = ? WHERE thread_id = ? AND (latest IS NULL${overEmpty ? " OR latest = ''" : ""})`).run(latestLine(text, (id) => this.mentionTitle(id) ?? titles.get(id) ?? null, (id) => taskTitle(this.deps.db, id)) ?? "", threadId);
+    this.deps.db.prepare(`UPDATE bot_threads SET latest = ? WHERE thread_id = ? AND (latest IS NULL${overEmpty ? " OR latest = ''" : ""})`).run(latestLine(text, (id) => this.mentionTitle(id) ?? titles.get(id) ?? null) ?? "", threadId);
   }
 
   /** What a thread mention in a latest line reads as: Main, or the title Studio keeps (one the user gave). */
@@ -1279,9 +1278,8 @@ export class BotThreads {
   async nameMentions(threadId: string, lastAssistantText: string | null | undefined): Promise<void> {
     const titles = await this.mentionTitles(lastAssistantText);
     if (!titles.size) return;
-    const task = (id: string) => taskTitle(this.deps.db, id);
-    const written = latestLine(lastAssistantText, (id) => this.mentionTitle(id), task);
-    const named = latestLine(lastAssistantText, (id) => this.mentionTitle(id) ?? titles.get(id) ?? null, task);
+    const written = latestLine(lastAssistantText, (id) => this.mentionTitle(id));
+    const named = latestLine(lastAssistantText, (id) => this.mentionTitle(id) ?? titles.get(id) ?? null);
     if (!written || !named || written === named) return;
     const result = this.deps.db.prepare("UPDATE bot_threads SET latest = ? WHERE thread_id = ? AND kind = 'conversation' AND latest = ?").run(named, threadId, written);
     if (result.changes) this.deps.changed(rowChanges(null, this.get(threadId)));

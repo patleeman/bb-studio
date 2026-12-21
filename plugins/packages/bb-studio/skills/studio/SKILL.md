@@ -1,6 +1,6 @@
 ---
 name: studio
-description: Use when the user refers to BB Studio or "my stuff" across pages, Talk recordings, drawings and artifacts — finding an item they made, "the doc about X", "that recording from Tuesday", "what's in Studio" — or asks how Studio and its add-ons (pages, recordings, drawings, designs and artifacts are built into Studio) fit together. Also load it when your instructions point here, before you write a page format (chart, embed, html block) or a mini app, and for your conversations, workers, the "Elsewhere" digest, and archiving a conversation.
+description: Use when the user refers to BB Studio or "my stuff" across pages, Talk recordings, drawings and designs — finding an item they made, "the doc about X", "that recording from Tuesday", "what's in Studio" — or asks how Studio and its add-ons (pages, recordings, drawings, and designs are built into Studio) fit together. Also load it when your instructions point here, before you write a page format (chart, embed, html block), and for your conversations, workers, the "Elsewhere" digest, and archiving a conversation.
 ---
 
 # Studio
@@ -14,15 +14,13 @@ the core: one collection that lists every item from every installed add-on.
 | Pages (built into Studio) | `pages` | Pages | the `pages` skill, `pages_*` tools and `bb studio pages` |
 | Studio Talk | `talk` | Recordings, dictations | the `talk` skill and `bb talk` |
 | Whiteboards (built into Studio, live in pages) | `excalidraw` | Whiteboards (kind `drawing`) | the `whiteboards` skill, `whiteboard_*` tools and `bb studio whiteboards` |
-| Apps (built into Studio) | `artifacts`, `minis` | Saved apps (artifacts: images, HTML, reports, files) and interactive apps (mini apps) | the `artifacts` and `minis` skills and `apps_*` tools |
 | Dataset Reviews (built into Studio) | `studio` | Interactive eval/dataset review sessions (A/B visual pairs, transcripts, single text/code, custom HTML) | `dataset_review` tool (via `studio_tool_search`) and `::review{id="rev_…"}` card |
 
 Items belong to a BB project or are global. Every item has a link
 (`/plugins/<plugin id>/<panel>/<item id>`); put it in replies as
 `[Title](link)` so the user can open it. Every Studio and BB entity also has
 a `bb://<kind>/<id>` link: `bb://page/pg_…`, `bb://whiteboard/drw_…`,
-`bb://design/dsn_…`, `bb://app/mini_…`,
-`bb://artifact/art_…`, `bb://recording/rec_…`, `bb://conversation/thr_…`,
+`bb://design/dsn_…`, `bb://recording/rec_…`, `bb://conversation/thr_…`,
 `bb://worker/thr_…`, `bb://bot/bot_…`,
 `bb://memory/bot_…`, `bb://archive/bot_…`,
 `bb://library`, `bb://automations`, `bb://vscode`, `bb://file/<path>`,
@@ -38,12 +36,9 @@ Not found tab.
   filter or `allProjects: true` widens that. The user's Bot sees every
   project. `query` takes filters and words:
   `kind:page project:"Q4 launch" tag:draft -tag:done notes`.
-  `family:page` lists every page type (docs, designs, whiteboards) and
-  `family:app` every app (mini apps, artifacts); `type:design`
+  `family:page` lists every page type (docs, designs, whiteboards); `type:design`
   lists one type.
-- Apps have their own tools: `apps (op: list)`, `apps (op: read)` (any app by id),
-  `apps (op: create)` (`type: "mini"` or `"artifact"`) and `apps (op: live)` (drive an
-  open one). Pages, designs and whiteboards share `pages_read (no page)`, `pages_read`
+- Pages, designs and whiteboards share `pages_read (no page)`, `pages_read`
   and `pages_create` (`type: "design"` or `"whiteboard"`).
   Fields are `kind:`, `project:` (a name, or `global`), `tag:` (a name, or
   `none`) and `is:archived` / `is:template`; `-` excludes, a repeated
@@ -79,7 +74,7 @@ content itself.
 ## Deleting
 
 `studio_delete_items` with `items` (item links) permanently deletes pages,
-recordings, drawings, artifacts and other add-on items.
+recordings, drawings, designs and other add-on items.
 A page takes its sub-pages with it. There's no undo, so delete only what the user asked
 to remove, and confirm first when the request is vague, like "clean up old
 stuff".
@@ -493,14 +488,12 @@ like `@[Title](page:pg_id)`, `@[Title](item:plugin:id)`,
 
 - Chart JSON: `{"type":"bar|line|area|pie","title":"…","x":"label","series":["Revenue"],"unit":"$","data":[{"label":"Q1","Revenue":10}]}`.
 - Stats JSON: `[{"label":"ARR","value":"$1.2M","delta":"+8%","trend":"up"}]` (1–6 items).
-- Embed JSON: `{"kind":"bookmark|thread|page|drawing|artifact|recording|mini|table|item","target":"https://… or an id","title":"…"}`;
+- Embed JSON: `{"kind":"bookmark|thread|page|drawing|recording|table|item","target":"https://… or an id","title":"…"}`;
   item targets are `plugin:id` from `studio_list_items`; a table target may
   be `<table id>/view/<view id>`; a drawing (whiteboard) embed may set
   `"height"` in pixels (160–1200).
 
-Images: prefer an artifact embed. Save the image as an artifact
-(`apps (op: create)` with type `"artifact"`), then embed it with
-` ```embed {"kind":"artifact","target":"art_…"} `. A Markdown image with a
+A Markdown image with a
 local path (`![Chart](/…/chart.png)`) is imported into the page when Studio
 supports it: a PNG, JPEG, GIF or WebP of up to 10 MB inside your thread's
 workspace or thread storage is copied into the page, so it keeps working after
@@ -525,23 +518,6 @@ asks for one, then resolve it.
 
 When you create or change a page, put its card on its own line in your
 reply, `::page{id="pg_…"}`, so the user can open it beside the chat.
-
-### Apps
-
-An app is a saved output or an interactive tool with its own data. Studio
-shows both as one kind, Apps; each keeps its own id prefix and tools.
-
-- A saved app (an artifact, `art_…`) is a finished file the user keeps: an
-  image, an HTML page, a report, a data file. Save one with `apps (op: create)`
-  (type `"artifact"`); the `artifacts` skill has the details.
-Find saved apps with `apps (op: list)`, read any one with `apps (op: read)`,
-create one with `apps (op: create)` (type `"artifact"`), and drive any live HTML
-artifact (`art_…`) with `apps (op: live)`.
-
-Show an app with the card line the tool's result gives, on its own line in
-your reply: `::artifact{id="art_…"}` (or `::app{id="art_…"}` when Studio's App
-cards setting is on). Embed one in a page with an embed block
-`{"kind":"artifact","target":"art_…"}`.
 
 ### Kinds
 

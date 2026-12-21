@@ -12,9 +12,9 @@ import { needsYouOf, type ThreadFacts } from "../bot/threads";
 import { errorText } from "../hub";
 import { PERSONAL_PROJECT_ID } from "../project-lead";
 import { pushLevels } from "../push-levels";
-import { readAsks, type AreaAsk } from "../needs-you/asks";
+import { readAsks } from "../needs-you/asks";
 import { needsYouClientContract, needsYouMobileContract, needsYouPluginContract, APPROVAL_ASK_RENDERER } from "../needs-you/contract";
-import { NEEDS_YOU_EVERY_MS, NEEDS_YOU_STATE_KEY, NeedsYouMarks, type MarksState, type NeedsYouDeps } from "../needs-you/marks";
+import { NEEDS_YOU_EVERY_MS, NEEDS_YOU_STATE_KEY, NeedsYouMarks, type MarksState } from "../needs-you/marks";
 import { PluginAsks } from "../needs-you/plugin-asks";
 import { NeedsYouPushes } from "../needs-you/push";
 import { threadHolds } from "../thread-holds";
@@ -30,22 +30,15 @@ export interface NeedsYouWiringDeps {
   bots: Bots;
   botThreads: ReturnType<typeof registerBotThreads>;
   onNeedsYouChanged(listener: () => void): () => void;
-  areaAsks(): AreaAsk[] | null;
-  /** Handled on one area item, where the areas are kept (src/server/tasks-areas.ts). */
-  handleAreaItem: NeedsYouDeps["handleAreaItem"];
-  /** Handled on the area items behind one task (src/server/tasks-areas.ts). */
-  handleAreaTask: NeedsYouDeps["handleAreaTask"];
   pushRpc: (call: Parameters<BbPluginApi["sdk"]["plugins"]["callRpc"]>[0]) => ReturnType<BbPluginApi["sdk"]["plugins"]["callRpc"]>;
   triggers: TriggerEngine;
   /** Before a push that quiets the running turn's reply goes out about a conversation (src/main-push.ts). */
   pushing(conversationId: string): void;
-  /** Registers a check to run when the areas are read at start (src/server/tasks-areas.ts). */
-  onAreasRead(listener: () => void): void;
 }
 
 type Caller = { experimental_caller?: { kind: string; pluginId?: string } } | undefined;
 
-export function setupNeedsYou({ bb, db, bots, botThreads, onNeedsYouChanged, areaAsks, handleAreaItem, handleAreaTask, pushRpc, triggers, pushing, onAreasRead }: NeedsYouWiringDeps) {
+export function setupNeedsYou({ bb, db, bots, botThreads, onNeedsYouChanged, pushRpc, triggers, pushing }: NeedsYouWiringDeps) {
   const store = botThreads.store;
   const live = (threadId: string) => {
     const rec = store.get(threadId);
@@ -73,7 +66,7 @@ export function setupNeedsYou({ bb, db, bots, botThreads, onNeedsYouChanged, are
         const level = (await pushLevels(pushRpc, [threadId]))?.get(threadId);
         return !!level && [level.own, level.cap].includes("muted");
       },
-      areaAsks,
+      areaAsks: () => [],
       botOf: (threadId) => bots.forThread(threadId)?.id ?? store.get(threadId)?.botId ?? null,
     }).catch((error: unknown) => { bb.log.warn(`Needs you: reading what waits on the user failed: ${errorText(error)}`); return null; }),
     marks: () => store.needsYouFlags(),
@@ -83,8 +76,6 @@ export function setupNeedsYou({ bb, db, bots, botThreads, onNeedsYouChanged, are
     tell: async (threadId, text) => {
       await bb.sdk.threads.send({ threadId: await threadHolds.redirect(threadId), mode: "steer-if-active", input: [{ type: "text", text, mentions: [] }] } as never);
     },
-    handleAreaItem,
-    handleAreaTask,
     load: async () => ((await bb.storage.kv.get(NEEDS_YOU_STATE_KEY)) as MarksState | undefined) ?? null,
     save: async (state) => { await bb.storage.kv.set(NEEDS_YOU_STATE_KEY, state); },
     seeded: async () => !!(await bb.storage.kv.get(NEEDS_YOU_MOVED_KEY)),
@@ -139,7 +130,6 @@ export function setupNeedsYou({ bb, db, bots, botThreads, onNeedsYouChanged, are
       return { threads: recs.flatMap((rec) => { const why = needsYouOf(rec, facts.get(rec.threadId)); return why ? [{ threadId: rec.threadId, ...why }] : []; }) };
     },
     "needsYou.handled": async ({ threadId, askRef }, context) => { userClient(context); return { ok: await needsYou.handled(threadId, askRef) }; },
-    "needsYou.itemHandled": async ({ taskId }, context) => { userClient(context); return await needsYou.itemHandled(taskId); },
   });
   bb.rpc.register(needsYouPluginContract, {
     "needsYou.ask": (spec, context) => {
@@ -155,8 +145,7 @@ export function setupNeedsYou({ bb, db, bots, botThreads, onNeedsYouChanged, are
   });
 
   const stop = onNeedsYouChanged(() => needsYou.poke());
-  onAreasRead(() => needsYou.poke());
-  // A question or approval starts waiting; a thread's turn ends (the wait may be over, an area run ended); and every few minutes.
+  // A question or approval starts waiting; a thread's turn ends (the wait may be over); and every few minutes.
   for (const event of ["interaction.pending", "thread.active", "thread.idle", "thread.failed"] as const) bb.events.on(event, () => needsYou.poke());
   // Runtime-backed attention: when a conversation ends with an open ::next{reply="…"} decision or fails, surface it in Needs you.
   bb.events.on("thread.idle", ({ thread, lastAssistantText }) => {

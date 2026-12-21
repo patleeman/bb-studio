@@ -2,36 +2,6 @@
   "scope": "Native Swift RPC call sites; method parity only. Handwritten payloads require decoder/transport tests. Dynamic dispatch and external plugins are listed separately.",
   "calls": [
     {
-      "file": "ios/Shared/Artifacts.swift",
-      "plugin": "studio",
-      "method": "artifacts.get",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/Artifacts.swift",
-      "plugin": "studio",
-      "method": "artifacts.text",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/Artifacts.swift",
-      "plugin": "studio",
-      "method": "artifacts.threadArtifacts",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/Artifacts.swift",
-      "plugin": "studio",
-      "method": "artifacts.candidates",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/Artifacts.swift",
-      "plugin": "studio",
-      "method": "artifacts.saveFiles",
-      "coverage": "generated method"
-    },
-    {
       "file": "ios/Shared/Automations.swift",
       "plugin": "automations",
       "method": "automations_overview",
@@ -719,12 +689,6 @@
       "file": "ios/iOS/Capture/CaptureSheet.swift",
       "plugin": "studio",
       "method": "pages.create",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/iOS/Capture/CaptureSheet.swift",
-      "plugin": "studio",
-      "method": "artifacts.importFile",
       "coverage": "generated method"
     },
     {

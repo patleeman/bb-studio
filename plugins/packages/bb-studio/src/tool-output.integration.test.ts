@@ -110,40 +110,6 @@ describe("conversations", () => {
   });
 });
 
-describe("areas", () => {
-  it("lists every area once as a short line, in parts", async () => {
-    for (let index = 0; index < 50; index++) expect(await run("area", { op: "update", area: `Area ${String(index).padStart(2, "0")}`, covers: "Things", status: "ok", now: `Fine. ${"Nothing new to report here today. ".repeat(8)}` })).not.toMatch(/^Error/);
-    const replies = await walk(await run("area", { op: "list" }));
-    expect(replies.length).toBeGreaterThan(1);
-    const seen = all(replies, /"name":"(Area \d+)"/g);
-    expect(new Set(seen).size).toBe(50);
-    expect(seen.length).toBe(50);
-    expect(await run("area", { op: "list", after: "not-a-cursor" })).toMatch(/Start again: area \{ op: "list" \}/);
-  });
-});
-
-describe("apps", () => {
-  it("reads a long artifact in parts that add up to its text", async () => {
-    const content = Array.from({ length: 900 }, (_, index) => `Line ${index}: ${"text ".repeat(8)}`).join("\n");
-    const created = await run("apps", { op: "create", type: "artifact", input: { title: "Notes", name: "notes.md", content } });
-    const id = /art_[A-Za-z0-9]+/.exec(created)![0];
-    const replies = await walk(await run("apps", { op: "read", id }));
-    expect(replies.length).toBeGreaterThan(2);
-    expect(replies[0]).toMatch(/Next: apps \{ op: "read", id: "art_/);
-    for (let index = 0; index < 900; index += 97) expect(replies.filter((reply) => reply.includes(`Line ${index}: `)).length).toBe(1);
-    expect(await run("apps", { op: "read", id, offset: 9_999_999 })).toMatch(/past its end/);
-  });
-
-  it("lists apps in parts", async () => {
-    for (let index = 0; index < 120; index++) await run("apps", { op: "create", type: "artifact", input: { title: `App ${String(index).padStart(3, "0")} ${"long name part ".repeat(3)}`, name: `app-${index}.md`, content: "hello" } });
-    const replies = await walk(await run("apps", { op: "list" }));
-    expect(replies.length).toBeGreaterThan(1);
-    const seen = all(replies, /\(id (art_[A-Za-z0-9]+)/g);
-    expect(new Set(seen).size).toBe(seen.length);
-    expect(seen.length).toBeGreaterThanOrEqual(121);
-  });
-});
-
 describe("pages", () => {
   it("lists every page once, in parts", async () => {
     for (let index = 0; index < 150; index++) await run("pages_create", { title: `Page ${String(index).padStart(3, "0")} ${"with a long title ".repeat(2)}`, markdown: "x" });
@@ -240,8 +206,8 @@ describe("parts while the data changes", () => {
     for (const reply of replies) expect(reply).not.toMatch(/\\ud83d"/);
   });
 
-  it("follows cursors for skills and areas with the longest names, non-ASCII ones too", async () => {
-    // A 64-character skill name and an 80-character CJK area name make the longest keyset cursors.
+  it("follows cursors for skills with the longest names", async () => {
+    // A 64-character skill name makes a long keyset cursor.
     const skills = Array.from({ length: 30 }, (_, index) => `long-${String(index).padStart(2, "0")}-${"x".repeat(56)}`);
     expect(skills[0]!.length).toBe(64);
     for (const name of skills) await run("bot_skill", { op: "edit", change: "write", name, description: `Use when ${"something specific happens ".repeat(10)}`, body: "Do it." });
@@ -249,13 +215,6 @@ describe("parts while the data changes", () => {
     const shownSkills = all(skillReplies, /^- (long-\d+-x+)/gm);
     expect(shownSkills.sort()).toEqual(skills);
     expect(skillReplies.slice(0, -1).some((reply) => (nextCall(reply)!.args.after as string).length > 64)).toBe(true);
-    const areas = Array.from({ length: 40 }, (_, index) => `${String(index).padStart(2, "0")}${"区域名称".repeat(19)}和`);
-    expect(areas[0]!.length).toBe(79);
-    for (const area of areas) expect(await run("area", { op: "update", area: `${area}é`, covers: "Things", status: "ok", now: `Fine. ${"Nothing new. ".repeat(20)}` })).not.toMatch(/^Error/);
-    const areaReplies = await walk(await run("area", { op: "list" }));
-    const shownAreas = all(areaReplies, /"name":"(\d\d区域[^"]+)"/g);
-    expect(shownAreas.sort()).toEqual(areas.map((area) => `${area}é`));
-    expect(areaReplies.slice(0, -1).some((reply) => (nextCall(reply)!.args.after as string).length > 200)).toBe(true);
   });
 
   it("caps talk lists by creation, the order its parts go in, and keeps each part near its budget", async () => {

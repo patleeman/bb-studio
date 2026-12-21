@@ -241,33 +241,6 @@ struct CaptureSheet: View {
     private func saveFiles() async {
         guard !files.isEmpty else { return }
         savedArtifactId = nil
-        error = nil
-        saving = true
-        defer { saving = false }
-        do {
-            let projects = try await client.projects()
-            let saved = AppGroup.defaults.string(forKey: ServerScope.key("newThreadProjectId", serverURL: client.baseURL))
-            let project = projects.first { $0.id == saved }?.id ?? projects.first?.id
-            for file in files {
-                guard file.data.count <= 25 * 1024 * 1024 else {
-                    throw BBError(status: 413, message: "\(file.name) is over 25 MB.")
-                }
-                let input: JSONValue = [
-                    "name": .string(file.name),
-                    "mime": .string(file.mimeType),
-                    "bytes": .string(file.data.base64EncodedString()),
-                    "projectId": project.map { .string($0) } ?? .null,
-                ]
-                let result: Studio.ArtifactsImportFileOutput = try await client.rpc("studio", Studio.Method.artifacts_importFile, input)
-                guard let id = result.id else { throw BBError(status: 500, message: "Unexpected artifact response.") }
-                savedArtifactId = id
-                files.removeAll { $0.id == file.id }
-            }
-            error = nil
-            Task { await StudioStore.shared.load(client) }
-        } catch {
-            self.error = BBClient.describe(error, server: client.baseURL)
-            if savedArtifactId != nil { Task { await StudioStore.shared.load(client) } }
-        }
+        error = "File artifact uploads were retired from Studio."
     }
 }

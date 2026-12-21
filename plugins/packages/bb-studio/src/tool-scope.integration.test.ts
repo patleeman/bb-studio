@@ -60,7 +60,7 @@ describe("configure() by provider", () => {
     expect(names(claude.tools)).toContain("design_screen");
     expect(names(claude.tools)).not.toContain("design_write_screen");
     expect(names(claude.tools)).not.toContain("studio_tool_search");
-    expect(names(acp.tools)).toEqual(expect.arrayContaining(["studio_tool_search", "studio_tool_describe", "studio_tool_call", "pages_edit", "area", "schedule", "bot_info"]));
+    expect(names(acp.tools)).toEqual(expect.arrayContaining(["studio_tool_search", "studio_tool_describe", "studio_tool_call", "pages_edit", "schedule", "bot_info"]));
     expect(names(acp.tools).length).toBeLessThan(names(claude.tools).length);
     expect(names(lean.tools)).toEqual(["bot_needs_you", "studio_tool_search", "studio_tool_describe", "studio_tool_call"]);
     expect(lean.skills).toEqual([]);
@@ -83,17 +83,15 @@ describe("a lean session finds and runs tools through search", () => {
   const thread = "thr_lean";
   beforeAll(() => { configure(context(thread, "acp-opencode", "inkling-local/inkling-2-mini", { metadata: { bot: botId } })); });
 
-  it("finds pages_create and area_update", async () => {
+  it("finds pages_create and schedule", async () => {
     const pages = JSON.parse(await run("studio_tool_search", { query: "create page" }, thread)) as { tools: { id: string }[] };
     expect(pages.tools[0]!.id).toBe("pages_create");
-    const area = JSON.parse(await run("studio_tool_search", { query: "area update" }, thread)) as { tools: { id: string }[] };
-    expect(area.tools[0]!.id).toBe("area");
     // An old name finds its merged tool too ("Replaces automation_create" in its description).
     const byOldName = JSON.parse(await run("studio_tool_search", { query: "automation_create" }, thread)) as { tools: { id: string }[] };
     expect(byOldName.tools[0]!.id).toBe("schedule");
-    const described = JSON.parse(await run("studio_tool_describe", { ids: ["pages_create", "area", "area_update", "nope"] }, thread)) as { tools: { id: string; inputSchema: unknown; replacedBy?: string }[]; notFound: string[] };
-    expect(described.tools.map((tool) => tool.id)).toEqual(["pages_create", "area", "area_update"]);
-    expect(described.tools[2]!.replacedBy).toBe('area { op: "update" }');
+    const described = JSON.parse(await run("studio_tool_describe", { ids: ["pages_create", "schedule", "automation_create", "nope"] }, thread)) as { tools: { id: string; inputSchema: unknown; replacedBy?: string }[]; notFound: string[] };
+    expect(described.tools.map((tool) => tool.id)).toEqual(["pages_create", "schedule", "automation_create"]);
+    expect(described.tools[2]!.replacedBy).toBe('schedule { op: "create" }');
     expect(JSON.stringify(described.tools[1]!.inputSchema)).toContain("Needs: ");
     expect(described.notFound).toEqual(["nope"]);
   });
@@ -101,10 +99,10 @@ describe("a lean session finds and runs tools through search", () => {
   it("runs them with their own checks", async () => {
     const page = await run("studio_tool_call", { id: "pages_create", args: { title: "Lean test", markdown: "Hello" } }, thread);
     expect(page).toMatch(/pg_/);
-    const area = await run("studio_tool_call", { id: "area", args: { op: "list" } }, thread);
-    expect(area).not.toMatch(/can't take that|isn't available|error/i);
+    const recordings = await run("studio_tool_call", { id: "talk", args: { op: "list" } }, thread);
+    expect(recordings).not.toMatch(/can't take that|isn't available|error/i);
     // The old name still works for one release.
-    const old = await run("studio_tool_call", { id: "area_list", args: {} }, thread);
+    const old = await run("studio_tool_call", { id: "talk_list", args: {} }, thread);
     expect(old).not.toMatch(/can't take that|isn't available|error/i);
     const bad = await run("studio_tool_call", { id: "pages_create", args: { title: 5 } }, thread);
     expect(bad).toMatch(/pages_create can't take that/);
@@ -169,7 +167,7 @@ describe("every tool an instruction names is there", () => {
     if (provider === "acp-opencode" && !model.includes("local")) {
       // The thread really is that kind: its loaded tools say so.
       const signature: Record<string, [string[], string[]]> = {
-        main: [["schedule", "design_screen", "bot_needs_you", "area", "bot_info"], ["automation_create", "design_write_screen", "memory"]],
+        main: [["schedule", "design_screen", "bot_needs_you", "bot_info"], ["automation_create", "design_write_screen", "memory"]],
         conversation: [["bot_needs_you", "bot_info"], ["schedule"]],
         lead: [["pages_edit"], ["bot_info", "bot_needs_you"]],
         worker: [["pages_create"], ["bot_needs_you", "bot_info", "memory"]],
@@ -265,8 +263,8 @@ describe("a loaded merged tool's shown ops", () => {
   it("through the trio, shows the loaded ops only, yet runs the others; Claude Code shows them all", async () => {
     const acp = configure(context("thr_main_ops", "acp-opencode", "glm", { metadata: { bot: botId } }));
     const claude = configure(context("thr_main_ops", "claude-code", "claude-opus-5-5", { metadata: { bot: botId } }));
-    expect(opsShown(claude.tools, "area")).toEqual(["list", "get", "update"]);
-    expect(opsShown(acp.tools, "area")).toEqual(["list", "get", "update"]);
+    expect(opsShown(claude.tools, "schedule")).toContain("list");
+    expect(opsShown(acp.tools, "schedule")).toContain("list");
     db().prepare("INSERT OR IGNORE INTO bot_threads (thread_id, bot_id, kind, is_main, source, created_at, updated_at) VALUES ('thr_kind_worker2', ?, 'worker', 0, 'created', 1, 1)").run(botId);
     const worker = configure(context("thr_kind_worker2", "acp-opencode", "glm"));
     expect(JSON.stringify(worker.tools.find((each) => typeof each === "object" && each.name === "pages_read"))).not.toContain("comments");

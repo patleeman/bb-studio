@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { ARTIFACT_LIVE_TABLES } from "./artifacts/live/store";
-import { ARTIFACT_TABLES, ArtifactStore } from "./artifacts/server/store";
-import { artifactProvider } from "./artifacts/server/provider";
+import { DrawingStore } from "./draw/server/store";
+import { drawingProvider } from "./draw/server/provider";
 import { STUDIO_BUILTINS } from "./kit/contract";
 import { BUILTIN_PLUGIN_IDS, builtinItemAt, builtinSegment, canonicalPath, legacyChatPath } from "./builtins";
 import { StudioHub, type HubSdk } from "./hub";
+import { MIGRATIONS } from "./migrations";
 import { parseWorkspace } from "./ui/workspace-state";
 import Database from "better-sqlite3";
 
@@ -92,10 +92,9 @@ describe("built-in kinds' addresses", () => {
 describe("the hub with a built-in kind", () => {
   function setup(installed: string[]) {
     const db = new Database(":memory:");
-    db.exec(ARTIFACT_TABLES);
-    db.exec(ARTIFACT_LIVE_TABLES);
-    const store = new ArtifactStore(db);
-    store.save({ name: "notes.md", mime: "text/markdown", bytes: new Uint8Array(Buffer.from("# Notes")), projectId: null, by: "agent" });
+    for (const sql of MIGRATIONS.filter(Boolean)) db.exec(sql);
+    const store = new DrawingStore(db);
+    store.create({ name: "Sketch", projectId: null, by: "app" });
     const calls: string[] = [];
     const sdk: HubSdk = {
       plugins: {
@@ -104,17 +103,17 @@ describe("the hub with a built-in kind", () => {
         callRpc: async ({ pluginId, method }) => { calls.push(`${pluginId}.${method}`); throw new Error("no RPC expected"); },
       },
     };
-    return { hub: new StudioHub(sdk, [{ pluginId: "artifacts", name: "Artifacts", handlers: artifactProvider({ store, changed: () => {} }) }]), calls };
+    return { hub: new StudioHub(sdk, [{ pluginId: "excalidraw", name: "Whiteboards", handlers: drawingProvider({ store, changed: () => {} }) }]), calls };
   }
 
   it("lists and reads it in-process, and ignores an installed plugin with its old id", async () => {
-    const { hub, calls } = setup(["artifacts"]);
+    const { hub, calls } = setup(["excalidraw"]);
     const { providers, items } = await hub.overview();
-    expect(providers).toEqual([expect.objectContaining({ pluginId: "artifacts", state: "ready", panel: null })]);
-    expect(items).toEqual([expect.objectContaining({ pluginId: "artifacts", kind: "artifact", title: "notes.md", href: expect.stringMatching(/^\/plugins\/studio\/studio\/artifacts\/art_/) })]);
-    expect(await hub.get("artifacts", [items[0]!.id])).toHaveLength(1);
+    expect(providers).toEqual([expect.objectContaining({ pluginId: "excalidraw", state: "ready", panel: null })]);
+    expect(items).toEqual([expect.objectContaining({ pluginId: "excalidraw", kind: "drawing", title: "Sketch", href: expect.stringMatching(/^\/plugins\/studio\/studio\/drawings\/drw_/) })]);
+    expect(await hub.get("excalidraw", [items[0]!.id])).toHaveLength(1);
     // Inputs are parsed like an RPC call's.
-    await expect(hub.call("artifacts", "studio_get", { ids: "nope" } as never)).rejects.toThrow();
+    await expect(hub.call("excalidraw", "studio_get", { ids: "nope" } as never)).rejects.toThrow();
     expect(calls).toEqual([]);
   });
 });

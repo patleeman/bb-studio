@@ -1,7 +1,6 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { z } from "zod";
 import { createLiveBbPool, registerAccounts } from "../accounts/register";
-import type { registerArtifacts } from "../artifacts/server";
 import { registerAuth } from "../auth/register";
 import type { Automations } from "../automations";
 import type { Bots } from "../bot/bot";
@@ -38,7 +37,6 @@ export interface PlatformLifecycleDeps {
   kindSettings: KindSettingsStore;
   refreshRoutes: () => Promise<KindRoute[]>;
   pages: ReturnType<typeof registerPages>;
-  artifacts: ReturnType<typeof registerArtifacts>;
   drawings: ReturnType<typeof registerDraw>;
   designs: ReturnType<typeof registerDesign>;
   recordings: Awaited<ReturnType<typeof registerTalk>>;
@@ -68,7 +66,6 @@ export function setupPlatformLifecycle({
   kindSettings,
   refreshRoutes,
   pages,
-  artifacts,
   drawings,
   designs,
   recordings,
@@ -109,7 +106,6 @@ export function setupPlatformLifecycle({
     kindSettings,
     refreshRoutes,
     pages,
-    artifacts,
     drawings,
     designs,
     recordings,

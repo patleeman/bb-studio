@@ -6,8 +6,6 @@ import { PagesService } from "./pages/service";
 import { readMarkdown } from "./pages/doc";
 import { recordingProvider } from "./talk/server/studio";
 import { memoryStore as talkStore, addSegment } from "./talk/test/db";
-import { artifactProvider } from "./artifacts/server/provider";
-import { memoryStore as artifactStore, bytes } from "./artifacts/test/db";
 import { providerConformance, type ProviderHarness } from "./test/provider-conformance";
 
 function registration() {
@@ -59,19 +57,6 @@ for (const kind of ["recording", "dictation"] as const) providerConformance(`Tal
     },
     notificationCount: () => changed.length,
     editTitle: (id, title) => { store.rename(id, title, "user"); },
-    close: () => { db.close(); },
-  };
-});
-
-providerConformance("Artifacts", () => {
-  const { db, store } = artifactStore();
-  const changed: string[] = [];
-  const handlers = artifactProvider({ store, changed: (id) => { changed.push(id); } }) as unknown as ProviderHarness["handlers"];
-  return {
-    pluginId: "artifacts", kind: "artifact", handlers, expectedContent: "Conformance artifact body",
-    seed: (projectId) => store.save({ name: "conformance.md", mime: "text/markdown", bytes: bytes("Conformance artifact body"), projectId, by: "agent" }).artifact.id,
-    notificationCount: () => changed.length,
-    editTitle: (id, title) => { store.update(id, { title }, "app"); },
     close: () => { db.close(); },
   };
 });

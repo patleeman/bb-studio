@@ -1,7 +1,6 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import type Database from "better-sqlite3";
 import { join } from "node:path";
-import type { registerArtifacts } from "../artifacts/server";
 import { registerBackup } from "../backup/register";
 import { BackupService } from "../backup/service";
 import { studioDataBackup } from "../backup/studio-data";
@@ -34,7 +33,6 @@ export interface PlatformRpcsDeps {
   kindSettings: KindSettingsStore;
   refreshRoutes: () => Promise<KindRoute[]>;
   pages: ReturnType<typeof registerPages>;
-  artifacts: ReturnType<typeof registerArtifacts>;
   drawings: ReturnType<typeof registerDraw>;
   designs: ReturnType<typeof registerDesign>;
   recordings: Awaited<ReturnType<typeof registerTalk>>;
@@ -51,7 +49,6 @@ export function registerPlatformRpcs({
   kindSettings,
   refreshRoutes,
   pages,
-  artifacts,
   drawings,
   designs,
   recordings,
@@ -130,7 +127,6 @@ export function registerPlatformRpcs({
     }),
     builtins: {
       pages: { name: "Studio Pages", handlers: pages.backup },
-      artifacts: { name: "Studio Artifacts", handlers: artifacts.backup },
       excalidraw: { name: "Studio Draw", handlers: drawings.backup },
       design: { name: "Studio Design", handlers: designs.backup },
       talk: { name: "Studio Talk", handlers: recordings.backup },

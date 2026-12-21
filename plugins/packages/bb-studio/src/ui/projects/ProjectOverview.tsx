@@ -32,7 +32,7 @@ import { cleanText, isLiveRunning } from "./helpers";
 
 type ThreadScope = "active" | "archived";
 type NoteFilter = "all" | "tasks";
-type DocFilter = "all" | "doc" | "design" | "artifact";
+type DocFilter = "all" | "doc" | "design";
 
 interface BbProjectSummary {
   id: string;
@@ -71,9 +71,7 @@ function itemHref(pluginId: string, itemId: string, kind: string): string {
   if (pluginId === "pages" || kind === "doc") return `/plugins/studio/studio/pages/${encodeURIComponent(itemId)}`;
   if (pluginId === "drawings" || kind === "whiteboard") return `/plugins/studio/studio/drawings/${encodeURIComponent(itemId)}`;
   if (pluginId === "designs" || kind === "design") return `/plugins/studio/studio/designs/${encodeURIComponent(itemId)}`;
-  if (pluginId === "artifacts" || kind === "artifact") return `/plugins/studio/studio/artifacts/${encodeURIComponent(itemId)}`;
   if (pluginId === "recordings" || kind === "recording") return `/plugins/studio/studio/recordings/${encodeURIComponent(itemId)}`;
-  if (pluginId === "minis" || kind === "mini") return `/plugins/studio/studio/apps/${encodeURIComponent(itemId)}`;
   return `/plugins/studio/studio/browse`;
 }
 
@@ -1774,7 +1772,7 @@ export default function ProjectOverview({ projectId }: { projectId: string }) {
                   className="h-7 rounded border border-border/70 bg-background px-2 text-xs text-foreground outline-none focus:border-ring"
                 />
                 <div className="flex items-center gap-1">
-                  {(["all", "doc", "design", "artifact"] as const).map((k) => (
+                  {(["all", "doc", "design"] as const).map((k) => (
                     <button
                       key={k}
                       type="button"

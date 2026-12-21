@@ -2,8 +2,6 @@ import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { existsSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { z } from "zod";
-import type { registerArtifacts } from "../artifacts/server";
-import { versionType as artifactVersionType } from "../artifacts/server/store";
 import type { Automations } from "../automations";
 import type { Bots } from "../bot/bot";
 import type { BotCacheWarmer } from "../bot/cache";
@@ -61,7 +59,6 @@ export interface BotThreadsDeps {
   recordings: Awaited<ReturnType<typeof registerTalk>>;
   services: StudioServices;
   stars: StarStore;
-  artifacts: ReturnType<typeof registerArtifacts>;
   isDisposed: () => boolean;
   getActing: () => (threadId: string | undefined) => Promise<{ botId: string } | null>;
   extraTurnContext?: (threadId: string) => string | null;
@@ -89,7 +86,6 @@ export function setupBotThreads({
   recordings,
   services,
   stars,
-  artifacts,
   isDisposed,
   getActing,
 }: BotThreadsDeps) {
@@ -200,7 +196,7 @@ export function setupBotThreads({
     originThreads: () => services.originThreads(),
     creatorThreads: () => services.creatorThreads(),
     starred: () => new Set(stars.map().keys()),
-    fileFormats: () => new Map(artifacts.store.list().map((artifact) => [`artifacts:${artifact.id}`, artifactVersionType(artifact.version)] as const)),
+    fileFormats: () => new Map(),
     botItems: () => new Map(bots.list().flatMap((bot) => (bot.memoryPageId ? [[`pages:${bot.memoryPageId}`, bot.id] as const] : []))),
     // Many events in a row reload open views once.
     changed: botThreadsChanged,

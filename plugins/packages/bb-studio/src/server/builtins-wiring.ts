@@ -1,5 +1,4 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
-import { registerArtifacts } from "../artifacts/server";
 import type { Bots } from "../bot/bot";
 import type { ChangeLog } from "../changes";
 import { registerCode } from "../code/server";
@@ -68,8 +67,6 @@ export async function setupBuiltins({
 }: BuiltinsWiringDeps) {
   // Kinds built into Studio (docs/merging-add-ons.md); the hub calls them in-process.
   let appCards = false;
-  const artifacts = registerArtifacts(bb, db, services, notifyBuiltin, () => appCards);
-  bb.onDispose(() => artifacts.dispose());
   const drawings = registerDraw(bb, db, services, notifyBuiltin);
   bb.onDispose(() => drawings.dispose());
   const designs = registerDesign(bb, db, services, notifyBuiltin);
@@ -141,8 +138,6 @@ export async function setupBuiltins({
     },
     drawing: drawings.getDrawing,
     saveDrawing: drawings.saveDrawing,
-    artifact: artifacts.getArtifact,
-    artifactText: artifacts.readText,
     recording: (id) => {
       const recording = recordings.store.recording(id);
       return recording ? { recording, segments: recordings.store.segments(id) } : null;
@@ -165,7 +160,6 @@ export async function setupBuiltins({
   const hub = new StudioHub(bb.sdk, [
     { pluginId: "studio-code", name: "VS Code", handlers: code.provider },
     { pluginId: "pages", name: "Pages", handlers: pages.provider },
-    { pluginId: "artifacts", name: "Artifacts", handlers: artifacts.provider },
     { pluginId: "excalidraw", name: "Whiteboards", handlers: drawings.provider },
     { pluginId: "design", name: "Designs", handlers: designs.provider },
     { pluginId: "talk", name: "Recordings", handlers: recordings.provider },
@@ -187,7 +181,6 @@ export async function setupBuiltins({
   void refreshRoutes();
 
   return {
-    artifacts,
     drawings,
     designs,
     settings,

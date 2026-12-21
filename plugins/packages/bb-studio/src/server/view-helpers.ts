@@ -1,9 +1,6 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { join } from "node:path";
 import { z } from "zod";
-import type { registerArtifacts } from "../artifacts/server";
-import { versionType as artifactVersionType } from "../artifacts/server/store";
-import { FILE_KIND_LABELS, isArtifactId } from "../artifacts/shared";
 import { automationTable, bbFromFile, bbFromOverview, readStudioEntries, readThreadOwners } from "../automation-table";
 import { automationRefId, parseAutomationRefId } from "../automation-table-contract";
 import type { Automations } from "../automations";
@@ -24,7 +21,6 @@ import type { StarStore } from "../stars";
 import { ITEM_KINDS, type TabKindId } from "../tab-kinds";
 import { itemAtPath, type TabStore } from "../tabs";
 import type { ItemRef } from "../ids";
-import { taskTitle } from "../tasks/store";
 import type { ThreadTitles } from "../thread-titles";
 import { scheduleKey, type EngineScheduler } from "../triggers/scheduler";
 
@@ -41,7 +37,6 @@ export interface ViewHelpersDeps {
   botThreads: ReturnType<typeof registerBotThreads>;
   automations: Automations;
   scheduler: EngineScheduler;
-  artifacts: ReturnType<typeof registerArtifacts>;
   searchIndex: SearchIndex;
   threadTitles: ThreadTitles;
   importedAt: () => number | null;
@@ -62,7 +57,6 @@ export function createViewHelpers({
   botThreads,
   automations,
   scheduler,
-  artifacts,
   searchIndex,
   threadTitles,
   importedAt,
@@ -175,11 +169,7 @@ export function createViewHelpers({
   // Studio's rows on the side panel's New Tab page (src/newtab.ts): every kind of the tab kinds registry the server can list.
   const NEW_TAB_ITEM_KINDS = ITEM_KINDS.map((each) => each.tabKind as string);
   const itemKindsOf = (kinds: readonly TabKindId[]) => ITEM_KINDS.filter((each) => kinds.includes(each.id)).map((each) => each.tabKind as string);
-  const fileKindName = (id: string) => {
-    const artifact = isArtifactId(id) ? artifacts.store.get(id) : null;
-    return artifact ? FILE_KIND_LABELS[artifactVersionType(artifact.version)] : null;
-  };
-  const itemRows = (hits: readonly SearchHit[]) => hits.map((hit) => ({ id: hit.ref.id, title: hit.title, updatedAt: hit.updatedAt, kindName: fileKindName(hit.ref.id) }));
+  const itemRows = (hits: readonly SearchHit[]) => hits.map((hit) => ({ id: hit.ref.id, title: hit.title, updatedAt: hit.updatedAt, kindName: null as string | null }));
   const botThreadRows = async (records: readonly { threadId: string; kind: "conversation" | "worker"; title: string | null; updatedAt: number; isMain?: boolean }[]) => {
     const titles = await threadTitles.titles(records.filter((rec) => !rec.title?.trim()).map((rec) => rec.threadId));
     return records.map((rec) => ({ threadId: rec.threadId, kind: rec.kind, title: rec.title?.trim() || titles.get(rec.threadId) || "", updatedAt: rec.updatedAt, isMain: rec.isMain === true }));
@@ -226,7 +216,7 @@ export function createViewHelpers({
   };
   const automationTableFor = async (botId?: string) => buildAutomationTable(botId, await readAutomationsOverview());
   const entryTitle = async (kind: "automation" | "todo", id: string): Promise<string | null> => {
-    if (kind === "todo") return taskTitle(db, id);
+    if (kind === "todo") return null;
     const ref = parseAutomationRefId(id);
     if (!ref || !bots.list().some((bot) => bot.id === ref.botId)) return null;
     return (await automationTableFor(ref.botId)).rows.find((row) => row.id === ref.rowId)?.name ?? null;
@@ -253,7 +243,7 @@ export function createViewHelpers({
     bots: botRows,
   };
   const newTabSearchSources: NewTabSearchSources = {
-    items: (query, limit) => searchIndex.search(query, { kinds: NEW_TAB_ITEM_KINDS, limit }).map((hit) => ({ row: { id: hit.ref.id, title: hit.title, updatedAt: hit.updatedAt, kindName: fileKindName(hit.ref.id) }, score: hit.score })),
+    items: (query, limit) => searchIndex.search(query, { kinds: NEW_TAB_ITEM_KINDS, limit }).map((hit) => ({ row: { id: hit.ref.id, title: hit.title, updatedAt: hit.updatedAt, kindName: null as string | null }, score: hit.score })),
     itemsOfKinds: (kinds, limit) => kinds.length ? itemRows(searchIndex.recent(limit, { kinds: itemKindsOf(kinds) })) : [],
     botThreads: async (query, limit) => {
       const hits = await externalResults(bb, query, { kinds: ["thread"], limit: limit * 3 });

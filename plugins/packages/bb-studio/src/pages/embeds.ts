@@ -3,7 +3,6 @@
 import { untitled } from "../kit/format";
 import type { StudioIndexItem } from "../kit/server/index";
 import type { BuiltinDrawings } from "../draw/server";
-import type { BuiltinArtifacts } from "../artifacts/server";
 import type { Recording, Segment } from "../talk/shared/contract";
 import { changesData, parseScene, renderWhiteboard, whiteboardChanges, type WhiteboardStroke, type WhiteboardView } from "./whiteboard";
 import type { RecordingCard } from "./contract";
@@ -13,8 +12,6 @@ export interface EmbedServices {
   create(pluginId: string, kind: string, projectId: string | null): Promise<StudioIndexItem>;
   drawing: BuiltinDrawings["getDrawing"];
   saveDrawing: BuiltinDrawings["saveDrawing"];
-  artifact: BuiltinArtifacts["getArtifact"];
-  artifactText: BuiltinArtifacts["readText"];
   recording(id: string): { recording: Recording; segments: Segment[] } | null;
 }
 
@@ -66,18 +63,8 @@ export function studioEmbeds(services: EmbedServices) {
       if (!view) throw new Error("This drawing is gone.");
       return view;
     },
-    async artifactView(id: string) {
-      // Artifacts are built into Studio (its `artifacts.*` methods).
-      const artifact = services.artifact(id);
-      if (!artifact) return null;
-      const { version } = artifact;
-      let text: string | null = null;
-      if (version.type === "markdown" || version.type === "code" || version.type === "text") {
-        const result = services.artifactText(id, version.id);
-        text = result.text === null ? null : result.text.slice(0, MAX_TEXT) + (result.text.length > MAX_TEXT || result.truncated ? "\n…" : "");
-      }
-      const query = `artifact=${encodeURIComponent(artifact.id)}&version=${encodeURIComponent(version.id)}`;
-      return { type: version.type === "audio" || version.type === "video" ? "other" as const : version.type, name: version.name, url: `/api/v1/plugins/studio/http/artifacts/content?${query}`, text };
+    async artifactView(_id: string) {
+      return null;
     },
   };
 }

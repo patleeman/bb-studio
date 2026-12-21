@@ -74,13 +74,10 @@ import { MEMORY_SUBPATH, memoryBotFromPath } from "./src/memory/shared";
 
 /** The apps family's segment: /plugins/studio/studio/apps/<id> opens any app type. */
 const APPS_SEGMENT = "apps";
-import { ArtifactCard } from "./src/artifacts/ui/artifact-card";
-import { isArtifactId } from "./src/artifacts/shared";
 import { isDrawingId } from "./src/draw/shared";
 import { DrawingDirective } from "./src/draw/ui/drawing-directive";
 import { isDesignId, QUESTIONS_RENDERER } from "./src/design/shared";
 import { DesignCard } from "./src/design/ui/design-card";
-import { registerAppCards } from "./src/ui/app-card";
 import { QuestionFormView } from "./src/design/ui/question-form";
 import { APPROVAL_ASK_RENDERER } from "./src/needs-you/renderer";
 import { ApprovalAskForm } from "./src/needs-you/ui/ApprovalAskForm";
@@ -89,7 +86,6 @@ import { registerTalkApp } from "./src/talk/ui/register";
 import { isPageId, PageCard } from "./src/pages/ui/PageCard";
 import { enabledKinds, STUDIO_TAB, STUDIO_TAB_ICON } from "./src/ui/studio-tab/model";
 import { TalkBridge } from "./src/pages/ui/talk-bridge";
-import { ComposerBridge } from "./src/kit/composer";
 import { registerDatasetReviewApp } from "./src/dataset-review/app";
 import { REVIEWS_SUBPATH } from "./src/dataset-review/shared";
 import "./src/pages/ui/styles.css";
@@ -119,7 +115,6 @@ import { runVsCode } from "./src/code/open-vscode";
 import { onMainWindowPath } from "./src/launcher/main-actions";
 import { VSCODE_MAIN_PATH } from "./src/launcher/shared";
 import { readKindsSnapshot, whenOn } from "./src/ui/kinds-snapshot";
-import { TaskDirective } from "./src/tasks/ui/TaskCard";
 import { OFF_NEW_TAB, onThreadTabOpen, registerThreadTab, ThreadTabReceiver } from "./src/kit/app/thread-panel";
 import { forgetView } from "./src/ui/studio-tab/view-state";
 import { registerThreadHeader } from "./src/ui/thread-header";
@@ -166,7 +161,6 @@ const BUILTIN_VIEWS: Record<string, { isId(id: string): boolean; View: Component
   // Old addresses of a workspace's VS Code and the picker: VS Code has its own nav panel now (src/code/vscode-panel.tsx).
   workspaces: { isId: isCodePageId, View: OldCodeAddress },
   pages: { isId: isPageId, View: lazy(() => import("./src/pages/ui/route")) },
-  artifacts: { isId: isArtifactId, View: lazy(() => import("./src/artifacts/ui/route")) },
   // Excalidraw is big: it loads when a drawing first opens, not with Studio.
   drawings: { isId: isDrawingId, View: lazy(() => import("./src/draw/ui/route")) },
   designs: { isId: isDesignId, View: lazy(() => import("./src/design/ui/route")) },
@@ -372,11 +366,10 @@ export default definePluginApp((app) => {
   // open one; this bare banner in every thread's composer takes the request.
   app.composer.customize({ id: "thread-tabs", scopes: ["thread"], banners: [{ id: "requests", chrome: "bare", component: ThreadTabReceiver }] });
   app.slots.messageDirective({ id: BOT_THREAD_DIRECTIVE, component: BotThreadDirective });
-  // Old to-do cards: `::loop{id="loop_…"}` draws the to-do read-only, and
-  // the old `::loops{more="3"}` and `::loops{open="pane"}` lines draw nothing.
-  app.slots.messageDirective({ id: "loop", component: TaskDirective });
+  // Retired directives from old tasks/loops/work cards draw nothing so older chats stay clean.
+  app.slots.messageDirective({ id: "loop", component: NoDirective });
   app.slots.messageDirective({ id: "loops", component: NoDirective });
-  app.slots.messageDirective({ id: "work", component: TaskDirective });
+  app.slots.messageDirective({ id: "work", component: NoDirective });
   // The Bot's other pages as tabs (Memory, Library, Automations, the Archive) and the New Tab page's "New …" actions (src/tab-kinds.ts).
   registerTabKindTabs(app);
   registerThreadTab(app, { id: SIDE_THREAD_ACTION, title: "Side thread", icon: "MessageSquare", layout: "flush", component: SideThreadPanel, ...OFF_NEW_TAB });
@@ -437,14 +430,12 @@ export default definePluginApp((app) => {
     app.slots.experimental_appOverlay({ id: "talk-bridge", component: TalkBridge });
   }
   app.slots.messageDirective({ id: "page", component: whenOn(kinds, "page", PageCard) });
-  // Retired directives from Explore, Next row, and legacy smart reactions render nothing so older chats stay clean.
+  // Retired directives from Explore, Next row, legacy smart reactions, and artifacts render nothing so older chats stay clean.
   app.slots.messageDirective({ id: "explore", component: NoDirective });
   app.slots.messageDirective({ id: "next", component: NoDirective });
   app.slots.messageDirective({ id: "reactions", component: NoDirective });
-  // Keeps the composer bridge mounted for artifacts/live-frame drafting.
-  app.composer.customize({ id: "studio-composer-bridge", banners: [{ id: "composer-bridge", chrome: "bare", component: ComposerBridge }] });
-  // Apps (built in): `::app{id="…"}` and `::artifact{…}` cards in replies (src/ui/app-card.tsx).
-  registerAppCards(app, { saved: whenOn(kinds, "artifact", ArtifactCard) });
+  app.slots.messageDirective({ id: "artifact", component: NoDirective });
+  app.slots.messageDirective({ id: "app", component: NoDirective });
   // Whiteboards (drawings, built in): the read-only `::drawing{id="…"}` card
   // older replies carry. New replies link the page the whiteboard is in.
   app.slots.messageDirective({ id: "drawing", component: whenOn(kinds, "drawing", DrawingDirective) });

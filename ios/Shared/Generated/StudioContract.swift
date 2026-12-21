@@ -76,16 +76,6 @@ public enum Studio {
     public static let datasetReview_saveVerdict = "datasetReview.saveVerdict"
     public static let datasetReview_setBlind = "datasetReview.setBlind"
     public static let datasetReview_sendFeedback = "datasetReview.sendFeedback"
-    public static let artifacts_get = "artifacts.get"
-    public static let artifacts_text = "artifacts.text"
-    public static let artifacts_update = "artifacts.update"
-    public static let artifacts_delete = "artifacts.delete"
-    public static let artifacts_move = "artifacts.move"
-    public static let artifacts_threadArtifacts = "artifacts.threadArtifacts"
-    public static let artifacts_candidates = "artifacts.candidates"
-    public static let artifacts_saveFiles = "artifacts.saveFiles"
-    public static let artifacts_importFile = "artifacts.importFile"
-    public static let artifacts_saveAsPage = "artifacts.saveAsPage"
     public static let drawings_listDrawings = "drawings.listDrawings"
     public static let drawings_getDrawing = "drawings.getDrawing"
     public static let drawings_newWhiteboardPage = "drawings.newWhiteboardPage"
@@ -209,8 +199,6 @@ public enum Studio {
   public typealias BotConversationApprovals = BotConversationApprovalsOutput
 
   public typealias BotWorkerApprovalResolve = BotWorkerApprovalResolveOutput
-
-  public typealias ArtifactsImportFile = ArtifactsImportFileOutput
 
   public typealias DrawingsNewWhiteboardPage = DrawingsNewWhiteboardPageOutput
 
@@ -2892,14 +2880,6 @@ public enum Studio {
 
     public init(approval: BotWorkerApprovalResolveOutputApproval? = nil) {
       self.approval = approval
-    }
-  }
-
-  public struct ArtifactsImportFileOutput: Sendable, Hashable, Codable {
-    public var id: String?
-
-    public init(id: String? = nil) {
-      self.id = id
     }
   }
 

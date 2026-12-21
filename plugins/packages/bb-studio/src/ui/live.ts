@@ -4,9 +4,7 @@ import { errorMessage } from "../kit/format";
 import { requestGeneration } from "../kit/ui/request-generation";
 import { STUDIO_REALTIME_CHANNEL } from "../kit/contract";
 import type { rpcContract } from "../contract";
-import type { rpcContract as workContract } from "../work/contract";
-import type { tasksContract } from "../tasks/rpc-contract";
-import type { scheduledContract } from "../tasks/scheduled";
+import type { scheduledContract } from "../scheduled";
 import type { authContract } from "../auth/contract";
 import type { accountsContract } from "../accounts/contract";
 import type { needsYouClientContract } from "../needs-you/contract";
@@ -15,7 +13,7 @@ import { useRealtime, useRealtimeConnectionState, useRpc, type PluginRpcCallArgs
 import { useCallback, useEffect, useRef, useSyncExternalStore } from "react";
 import { isPerfHudEnabled, recordLiveRpcTiming } from "../perf/metrics";
 
-type Contract = typeof rpcContract & typeof scheduledContract & typeof workContract & typeof tasksContract & typeof authContract & typeof accountsContract & typeof needsYouClientContract & typeof councilsContract;
+type Contract = typeof rpcContract & typeof scheduledContract & typeof authContract & typeof accountsContract & typeof needsYouClientContract & typeof councilsContract;
 export type Method = keyof Contract;
 export type RpcInput<M extends Method> = PluginRpcCallArgs<Contract[M]>[0];
 type Call = <M extends Method>(method: M, input: RpcInput<M>) => Promise<PluginRpcResult<Contract[M]>>;

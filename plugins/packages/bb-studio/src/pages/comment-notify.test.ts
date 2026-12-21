@@ -81,7 +81,7 @@ describe("comments on a page an agent made", () => {
     const pages = registerPages(host.bb, db, { snapshotsPerPage: () => 10 }, services, async () => {}, {
       items: async () => [], create: async () => { throw new Error("not in this test"); },
       drawing: () => null, saveDrawing: () => { throw new Error("not in this test"); },
-      artifact: () => null, artifactText: () => ({ text: null, truncated: false }), recording: () => null,
+      recording: () => null,
     });
     const call = (method: string, input: unknown) => host.harness.behavior.callRpc(method, input);
     const firstBlock = async (id: string) => ((await call("pages.commentBlocks", { id })) as { blocks: { id: string }[] }).blocks[0]!.id;

@@ -7,14 +7,13 @@ import { requestGeneration } from "../../kit/ui/request-generation";
 // ./model.ts for params and kinds.
 import { hasGlobalWorkbench } from "../../kit/app/host-sdk";
 import { sharedItemView } from "../global-workbench";
-import { ICON_BUTTON, Icon, OUTLINE_BUTTON, PRIMARY_BUTTON, cn, openAppPath } from "../../kit/app/index";
+import { Icon, OUTLINE_BUTTON, PRIMARY_BUTTON, cn, openAppPath } from "../../kit/app/index";
 import { errorMessage } from "../../kit/format";
 import { useRealtime, useRpc, useSdk, type JsonValue } from "@get-bb/plugin-sdk/app";
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type SyntheticEvent } from "react";
 import { toast } from "sonner";
 import type { ProviderView, rpcContract } from "../../contract";
 import type { rpcContract as pagesContract } from "../../pages/contract";
-import { ARTIFACT_UPDATE_TYPE, REALTIME_CHANNEL as ARTIFACTS_CHANNEL } from "../../artifacts/shared";
 import { REALTIME_CHANNEL as DESIGN_CHANNEL } from "../../design/shared";
 import { REALTIME_CHANNEL as DRAW_CHANNEL } from "../../draw/shared";
 import { REALTIME_CHANNEL as PAGES_CHANNEL } from "../../pages/constants";
@@ -29,10 +28,8 @@ import { applyScroll, elementPath, loadView, onViewForgotten, sameTarget, saveVi
 const PageView = lazy(() => import("../../pages/ui/PagePanel").then((module) => ({ default: module.PageTab })));
 const DrawingView = lazy(() => import("../../draw/ui/drawing-editor").then((module) => ({ default: module.DrawingEditor })));
 const DesignView = lazy(() => import("../../design/ui/design-tab").then((module) => ({ default: module.TabCanvas })));
-const ArtifactView = lazy(() => import("../../artifacts/ui/artifact-viewer").then((module) => ({ default: module.ArtifactViewer })));
 const RecordingView = lazy(() => import("../../talk/ui/recordings-panel").then((module) => ({ default: module.RecordingDetail })));
 const DatasetReviewView = lazy(() => import("../../dataset-review/ui/DatasetReviewView").then((module) => ({ default: module.DatasetReviewView })));
-const SavePicker = lazy(() => import("../../artifacts/ui/save-picker").then((module) => ({ default: module.SavePicker })));
 
 const BACK = "Library";
 
@@ -49,7 +46,7 @@ export function ItemView({ kind, id, threadId, onBack }: { kind: TabKind; id: st
         : kind === "design" ? <DesignView key={id} designId={id} {...props} />
         : kind === "recording" || kind === "dictation" ? <RecordingView key={id} id={id} onBack={onBack} />
         : kind === "review" ? <DatasetReviewView key={id} reviewId={id} />
-        : <ArtifactView key={id} artifactId={id} threadId={threadId} {...props} />}
+        : null}
     </Suspense>
   );
 }
@@ -94,29 +91,11 @@ function TabView({ threadId, target, enabled, onTarget, onBack: back }: {
   onBack(): void;
 }) {
   if (target.view === "item") return <ItemView kind={target.kind} id={target.id} threadId={threadId} onBack={back} />;
-  if (target.view === "save") {
-    return (
-      <div className="studio-root flex h-full flex-col bg-background text-foreground">
-        <header className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-3">
-          <button type="button" aria-label={`Back to ${BACK}`} title={`Back to ${BACK}`} className={ICON_BUTTON} onClick={back}>
-            <Icon name="ArrowLeft" className="size-4" />
-          </button>
-          <span className="text-sm font-medium">Save files</span>
-        </header>
-        <div className="min-h-0 flex-1">
-          <Suspense fallback={null}>
-            <SavePicker threadId={threadId} params={target.seq === null ? null : { seq: target.seq }} />
-          </Suspense>
-        </div>
-      </div>
-    );
-  }
   return (
     <Collection
       threadId={threadId}
       enabled={enabled}
       onOpen={(kind, id) => onTarget({ view: "item", kind, id })}
-      onSave={() => onTarget({ view: "save", seq: null })}
     />
   );
 }
@@ -214,13 +193,6 @@ function useKindChanges(onChange: () => void) {
     }, KIND_CHANGE_COALESCE_MS);
   }, []);
 
-  const onArtifactEvent = useCallback((payload: unknown) => {
-    if (payload && typeof payload === "object" && "type" in payload && (payload as { type?: unknown }).type !== ARTIFACT_UPDATE_TYPE) {
-      return;
-    }
-    schedule();
-  }, [schedule]);
-
   useEffect(() => {
     if (typeof document === "undefined") return;
     const onVisibility = () => {
@@ -242,8 +214,6 @@ function useKindChanges(onChange: () => void) {
   useRealtime(PAGES_CHANNEL, schedule);
   useRealtime(DRAW_CHANNEL, schedule);
   useRealtime(DESIGN_CHANNEL, schedule);
-  // Mini apps also stream state and records here; only item changes matter.
-  useRealtime(ARTIFACTS_CHANNEL, onArtifactEvent);
   useRealtime(RECORDING_CHANGED, schedule);
 }
 
@@ -257,12 +227,10 @@ function Collection({
   threadId,
   enabled,
   onOpen,
-  onSave,
 }: {
   threadId: string;
   enabled: readonly TabKindInfo[];
   onOpen(kind: TabKind, id: string): void;
-  onSave(): void;
 }) {
   const studioOpen = useStudioOpen();
   const rpc = useRpc<typeof rpcContract>();
@@ -356,11 +324,6 @@ function Collection({
 
   const headerActions = (
     <>
-      {enabled.some((each) => each.kind === "artifact") ? (
-        <button type="button" className={ICON_BUTTON} title="Save a reply's files" aria-label="Save a reply's files" onClick={onSave}>
-          <Icon name="studio/artifact-save" fallback="Download" className="size-4" />
-        </button>
-      ) : null}
       {creatable.length ? (
         <div className="relative">
           <button type="button" className={PRIMARY_BUTTON} aria-haspopup="menu" aria-expanded={menu} disabled={creating || !thread} onClick={() => setMenu((open) => !open)}>

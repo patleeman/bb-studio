@@ -42,9 +42,10 @@
 // The first check after the move from the feed (or on a fresh install) is
 // quiet: what is open then was already pushed.
 import { createHash } from "node:crypto";
-import type { AreaTaskClose } from "../areas/contract";
 import type { AskRead } from "./asks";
 import { AREA_SOURCE } from "./asks";
+
+export type AreaTaskClose = "closed" | "already-closed" | "missing" | "refused";
 
 export const NEEDS_YOU_STATE_KEY = "needs-you.marks";
 export const NEEDS_YOU_DELAY_MS = 1_000;

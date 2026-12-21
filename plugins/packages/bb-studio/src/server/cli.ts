@@ -4,7 +4,6 @@ import { homedir } from "node:os";
 import { isAbsolute, join, resolve as resolvePath } from "node:path";
 import { ACCOUNTS_USAGE, accountsCli } from "../accounts/cli";
 import type { registerAccounts } from "../accounts/register";
-import type { registerArtifacts } from "../artifacts/server";
 import { AUTH_USAGE, authCli } from "../auth/cli";
 import type { AuthService } from "../auth/service";
 import { backupFileName } from "../backup/register";
@@ -56,7 +55,6 @@ export interface StudioCliDeps {
   studioSettings: Parameters<typeof settingsCli>[1];
   auth: AuthService;
   accounts: ReturnType<typeof registerAccounts>;
-  artifacts: ReturnType<typeof registerArtifacts>;
   drawings: ReturnType<typeof registerDraw>;
   designs: ReturnType<typeof registerDesign>;
   recordings: Awaited<ReturnType<typeof registerTalk>>;
@@ -86,7 +84,6 @@ export function registerStudioCli({
   studioSettings,
   auth,
   accounts,
-  artifacts,
   drawings,
   designs,
   recordings,
@@ -109,7 +106,7 @@ export function registerStudioCli({
 }: StudioCliDeps): void {
   bb.cli.register(studioCliRegistration({
     name: "studio",
-    summary: "BB Studio: pages, recordings, drawings, designs, artifacts and other add-ons' items",
+    summary: "BB Studio: pages, recordings, drawings, designs and other add-ons' items",
     commands: [
       { name: "settings", summary: "List, read and change Studio's settings (API keys: bb plugin config studio)", usage: SETTINGS_USAGE },
       { name: "list", summary: "List items in the current project and global ones", usage: "bb studio list [query…] [--all] [--json], e.g. bb studio list kind:page pricing, or family:app for every app" },
@@ -123,7 +120,6 @@ export function registerStudioCli({
       { name: "reindex", summary: "Rebuild the Studio search index", usage: "bb studio reindex" },
       { name: "backup", summary: "Save every Studio item, from every add-on, into one .zip file", usage: "bb studio backup [--out <file|folder>]" },
       { name: "restore", summary: "Restore a Studio backup; shows what would change first", usage: "bb studio restore <file> [--dry-run | --yes]" },
-      { name: "artifacts", summary: "Save and read artifacts: save, list, show, export, delete", usage: "bb studio artifacts <save|list|show|export|delete> …" },
       { name: "whiteboards", summary: "Create, read and edit whiteboards (old name: drawings)", usage: "bb studio whiteboards <list|create|show|rename|delete|merge|remove-elements> …" },
       { name: "designs", summary: "List and read designs: list, show, html, rename, delete", usage: "bb studio designs <list|show|html|rename|delete> …" },
       { name: "recordings", summary: "Read Talk recordings and their transcripts: list, show, transcript, notes", usage: "bb studio recordings <list|show|transcript|notes> …" },
@@ -140,7 +136,6 @@ export function registerStudioCli({
       if (argv[0] === "settings") return settingsCli(argv.slice(1), studioSettings);
       if (argv[0] === "auth") return authCli(argv.slice(1), auth, { signal: ctx.signal });
       if (argv[0] === "accounts") return accountsCli(argv.slice(1), { accounts: accounts.service, auth }, { signal: ctx.signal });
-      if (argv[0] === "artifacts") return artifacts.cli(argv.slice(1), ctx);
       // `drawings` is the old name of `whiteboards`; both stay.
       if (argv[0] === "whiteboards" || argv[0] === "drawings") return drawings.cli(argv.slice(1), ctx);
       if (argv[0] === "designs") return designs.cli(argv.slice(1), ctx);
@@ -246,7 +241,7 @@ export function registerStudioCli({
             return { exitCode: 0, stdout: `Indexed ${count} Studio items.\n` };
           }
           default:
-            return usage("bb studio <list|starred|move|providers|health|setup|reindex|backup|restore|pages|artifacts|whiteboards|designs|recordings|theme|presence> …");
+            return usage("bb studio <list|starred|move|providers|health|setup|reindex|backup|restore|pages|whiteboards|designs|recordings|theme|presence> …");
         }
       } catch (error) {
         return { exitCode: 1, stderr: `${errorText(error)}\n` };

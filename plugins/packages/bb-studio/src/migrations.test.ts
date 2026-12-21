@@ -177,8 +177,6 @@ describe("the empty-table cleanup", () => {
 describe("reminders become todos", () => {
   it("copies each reminder into the todos once, keeps the old rows, and runs again safely", async () => {
     const { default: Database } = await import("better-sqlite3");
-    const { TaskStore } = await import("./tasks/store");
-    const { inLoopView, toLoop } = await import("./tasks/views");
     const db = new Database(":memory:");
     const copy = MIGRATIONS.findIndex((sql) => sql.includes("'loop_reminder_' || a.id"));
     expect(copy).toBeGreaterThan(0);
@@ -193,17 +191,15 @@ describe("reminders become todos", () => {
     const before = db.prepare("SELECT * FROM bot_automations ORDER BY id").all();
     db.exec(MIGRATIONS[copy]!);
     db.exec(MIGRATIONS[copy]!);
-    for (const sql of MIGRATIONS.slice(copy + 1).filter(Boolean)) db.exec(sql);
-    const { migrateToTasks } = await import("./tasks/migrate");
-    expect(migrateToTasks(db).adopted.loops).toBe(4);
-    const todos = new TaskStore(db).all().filter(inLoopView).map(toLoop).sort((a, b) => a.id.localeCompare(b.id));
-    expect(todos.map((todo) => [todo.id, todo.title, todo.owner, todo.status, todo.trigger, todo.closedAt, todo.source])).toEqual([
-      ["loop_reminder_aut_done", "Ops check", "thread:thr_ops", "done", { type: "time", at: 7_000 }, 7_100, { kind: "automation", ref: "aut_done" }],
-      ["loop_reminder_aut_live", "Deploy", "cos", "queued", { type: "time", at: 5_000 }, null, { kind: "automation", ref: "aut_live" }],
-      ["loop_reminder_aut_paused", "Paused one", "cos", "dropped", { type: "time", at: 6_000 }, 20, { kind: "automation", ref: "aut_paused" }],
-      ["loop_reminder_aut_thread", "Thread one", "thread:thr_side", "queued", { type: "time", at: 8_000 }, null, { kind: "automation", ref: "aut_thread" }],
+    const rows = (db.prepare("SELECT id, record FROM bot_loops ORDER BY id").all() as { id: string; record: string }[])
+      .map((r) => { const rec = JSON.parse(r.record) as { id: string; title: string; owner: string; status: string }; return { id: rec.id, title: rec.title, owner: rec.owner, status: rec.status }; });
+    expect(rows).toEqual([
+      { id: "loop_reminder_aut_done", title: "Ops check", owner: "thread:thr_ops", status: "done" },
+      { id: "loop_reminder_aut_live", title: "Deploy", owner: "cos", status: "queued" },
+      { id: "loop_reminder_aut_paused", title: "Paused one", owner: "cos", status: "dropped" },
+      { id: "loop_reminder_aut_thread", title: "Thread one", owner: "thread:thr_side", status: "queued" },
     ]);
-    expect(todos[1]).toMatchObject({ why: "Check the deploy.", kind: "do", priority: "normal", push: false, createdAt: 10, updatedAt: 20 });
+    for (const sql of MIGRATIONS.slice(copy + 1).filter(Boolean)) db.exec(sql);
     expect(db.prepare("SELECT * FROM bot_automations ORDER BY id").all()).toMatchObject(before);
   });
 });

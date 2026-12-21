@@ -569,38 +569,18 @@ describe("Handled's RPCs through the wiring", () => {
     db.prepare("INSERT INTO bot_threads (thread_id, bot_id, kind, is_main, source, created_at, updated_at, archived_at) VALUES ('thr_main', 'bot_a', 'conversation', 1, 'created', 1, 1, NULL)").run();
     const bots = { list: () => [{ id: "bot_a", threadId: "thr_main", primary: true }], forThread: (id: string) => (id === "thr_main" ? { id: "bot_a" } : null), stored: () => ({ id: "bot_a", threadId: "thr_main" }) } as unknown as Bots;
     const triggers = new TriggerEngine(db);
-    const byTask: string[] = [];
-    const byItem: unknown[] = [];
-    const lease = { threadId: "thr_main", ref: "area_1:lease signing", area: "Home", item: "Lease signing", at: 3_000, areaId: "area_1", taskId: "task_lease", tellThread: "thr_lead" };
     const { needsYou } = setupNeedsYou({
-      bb: host.bb, db, bots, botThreads: { store: threads, isAsk: () => false } as never, onNeedsYouChanged: () => () => {}, areaAsks: () => [lease],
-      handleAreaItem: (each) => { byItem.push(each); return { task: "closed" }; },
-      handleAreaTask: (taskId) => { byTask.push(taskId); return taskId === "task_lease" ? { task: "closed", items: [{ areaId: "area_1", title: "Lease signing" }] } : { task: "refused", items: [] }; },
-      pushRpc: async () => ({}) as never, triggers, pushing: () => {}, onAreasRead: () => {},
+      bb: host.bb, db, bots, botThreads: { store: threads, isAsk: () => false } as never, onNeedsYouChanged: () => () => {},
+      pushRpc: async () => ({}) as never, triggers, pushing: () => {},
     });
     const call = host.harness.behavior.callRpc.bind(host.harness.behavior) as (method: string, input: unknown, context?: unknown) => Promise<unknown>;
-    return { call, byTask, byItem, lease, needsYou, threads };
+    return { call, needsYou, threads };
   }
   const plugin = { experimental_caller: { kind: "plugin" as const, pluginId: "evil" } };
 
-  it("needsYou.itemHandled closes by task id for a client call, refuses another plugin's, and answers what became of the task", async () => {
-    const w = wired();
-    await expect(w.call("needsYou.itemHandled", { taskId: "task_lease" }, plugin)).rejects.toThrow();
-    expect(w.byTask).toEqual([]);
-    expect(await w.call("needsYou.itemHandled", { taskId: "task_lease" })).toEqual({ ok: true, task: "closed" });
-    expect(await w.call("needsYou.itemHandled", { taskId: "task_other" })).toEqual({ ok: false, task: "refused" });
-    expect(w.byTask).toEqual(["task_lease", "task_other"]);
-  });
-
-  it("needsYou.handled takes the push's askRef: another item's ref handles nothing; a plugin's call is refused", async () => {
+  it("needsYou.handled refuses a plugin's call and succeeds for a client call", async () => {
     const w = wired();
     await expect(w.call("needsYou.handled", { threadId: "thr_main", askRef: "0".repeat(24) }, plugin)).rejects.toThrow();
     expect(await w.call("needsYou.handled", { threadId: "thr_main", askRef: "0".repeat(24) })).toEqual({ ok: true });
-    expect(w.byItem).toEqual([]);
-    const ref = askRef({ kind: "area", botId: "bot_a", conversation: "thr_main", pushTo: null, ...w.lease });
-    await w.needsYou.check();
-    expect(w.threads.needsYouFlags()).toHaveLength(1);
-    expect(await w.call("needsYou.handled", { threadId: "thr_main", askRef: ref })).toEqual({ ok: true });
-    expect(w.byItem).toEqual([{ areaId: "area_1", title: "Lease signing", taskId: "task_lease" }]);
   });
 });

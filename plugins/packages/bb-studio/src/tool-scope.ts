@@ -31,7 +31,6 @@ const PAGES = ["pages_list", "pages_read", "pages_create", "pages_edit", "pages_
 const CONVERSATION = ["bot_conversations", "bot_needs_you", "bot_activity_lookup", "bot_finish_done", "conversation_continue_new", "studio_project"];
 const BOT = ["bot_get", "bot_profile_update", "bot_state", "bot_activity"];
 const BOT_OWN = ["bot_skill_list", "bot_skill_view", "bot_skill_edit", "bot_skill_lint", "bot_history_search", "automation_list", "automation_create", "automation_update", "automation_pause", "automation_resume", "automation_run_now", "automation_delete"];
-const AREA = ["area_update", "area_list", "area_get"];
 const DESIGN = ["design_save_style", "design_styles", "design_rename", "design_ask", "design_ready", "design_write_screen", "design_edit_screen", "design_capture_screen", "design_comments", "design_resolve_comments", "design_reply_comment"];
 const CODE = ["code_workspace_open", "code_editor_state", "code_show", "code_edit", "code_comments", "code_comment_reply"];
 const WORKBENCH = ["workbench_list", "workbench_open", "workbench_stage", "workbench_tab", "workbench_arrange"];
@@ -52,11 +51,9 @@ export const ASK_READS: readonly string[] = [
   "studio_list_items", "pages_read", "pages_list",
   "bot_get", "bot_activity", "bot_conversations", "bot_activity_lookup",
   "bot_skill_list", "bot_skill_view", "bot_history_search", "automation_list",
-  "area_list", "area_get",
   "design_styles", "design_comments",
   "apps_list", "apps_read",
   "talk_list", "talk_read", "talk_search",
-  "make_image",
 ];
 /** Kinds that get only an allowlist of Studio's tools, whatever else their session would have. */
 const ONLY: Partial<Record<ScopeKind, readonly string[]>> = { ask: ASK_READS };
@@ -64,7 +61,7 @@ const ONLY: Partial<Record<ScopeKind, readonly string[]>> = { ask: ASK_READS };
 /** Tools each kind loads up front (those the kind has; a kind turned off in Setup stays off). */
 export const LOADED: Record<ScopeKind, readonly string[]> = {
   // Main: design 114 calls and code_show 34 in a week, so they load here.
-  main: [...PAGES, ...CONVERSATION, "conversation_adopt", ...BOT, ...BOT_OWN, ...AREA, ...DESIGN, "code_show"],
+  main: [...PAGES, ...CONVERSATION, "conversation_adopt", ...BOT, ...BOT_OWN, ...DESIGN, "code_show"],
   conversation: [...PAGES, ...CONVERSATION],
   lead: [...PAGES],
   worker: ["pages_read", "pages_create", "pages_edit"],
@@ -89,7 +86,7 @@ const NEVER: Record<ScopeKind, readonly string[] | "all"> = {
   main: [],
   conversation: [],
   lead: [...BOT_OWN, ...LOOKS],
-  worker: [...CONVERSATION, ...BOT, ...BOT_OWN, ...AREA, ...CODE, ...WORKBENCH, ...ITEM_TABS, ...ITEM_CHANGES, ...LOOKS, "worker_spawn"],
+  worker: [...CONVERSATION, ...BOT, ...BOT_OWN, ...CODE, ...WORKBENCH, ...ITEM_TABS, ...ITEM_CHANGES, ...LOOKS, "worker_spawn"],
   // A runner's job is free text: it reaches pages, designs, apps, recordings and memory on demand, never the user's screen or the Bot's own tools.
   runner: [...CONVERSATION, ...BOT, ...BOT_OWN, ...CODE, ...WORKBENCH, ...ITEM_TABS, ...ITEM_CHANGES, ...LOOKS, "worker_spawn"],
   classifier: "all",
@@ -165,7 +162,7 @@ export function scopeEntries(scope: Scope, shown: { slim(name: string): Record<s
 const GROUP_LABELS: [RegExp, string][] = [
   [/^design(_|$)/, "designs"], [/^(apps|minis)(_|$)/, "apps"], [/^talk(_|$)/, "recordings"], [/^whiteboard(_|$)/, "whiteboards"],
   [/^code(_|$)/, "VS Code"], [/^workbench(_|$)/, "the workbench"], [/^(schedule|automation_)/, "schedules"], [/^(bot_skill|bot_history)/, "skills and history"],
-  [/^area(_|$)/, "areas"], [/^(theme|presence)$/, "themes"], [/^(bots_list|bot_tell)$/, "other Bots"], [/^dataset_review$/, "dataset reviews"], [/^bot_/, "the Bot"], [/^pages_/, "pages"], [/^studio_tag/, "tags"], [/^router_/, "model routing"], [/^make_image$/, "images"],
+  [/^(theme|presence)$/, "themes"], [/^(bots_list|bot_tell)$/, "other Bots"], [/^dataset_review$/, "dataset reviews"], [/^bot_/, "the Bot"], [/^pages_/, "pages"], [/^studio_tag/, "tags"], [/^router_/, "model routing"],
 ];
 
 /** One line telling the agent what it can reach through the trio. */

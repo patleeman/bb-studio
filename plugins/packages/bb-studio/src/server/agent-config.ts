@@ -1,8 +1,6 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import { experimental_PluginRpcRefusal } from "@get-bb/plugin-sdk";
 import { studioInstructions } from "../agent-instructions";
-import { AREA_TOOLS } from "../areas/register";
-import { ARTIFACT_TOOLS } from "../artifacts/server";
 import type { Bots } from "../bot/bot";
 import { BOT_TELL_TOOLS } from "../bot/tell-tools";
 import { WORKER_SPAWN_TOOLS } from "../bot/worker-spawn";
@@ -21,7 +19,6 @@ import { DESIGN_TOOLS } from "../design/server";
 import { DRAW_TOOLS } from "../draw/server";
 import { APP_TOOLS, appTools, familyTool, ToolBook, type AgentTool } from "../family-tools";
 import { errorText } from "../hub";
-import { IMAGE_GEN_TOOLS } from "../image-gen";
 import type { ItemIndex } from "../item-index";
 import { ITEM_TYPES, type ItemType } from "../item-model";
 import { BUILTIN_KINDS, routingInstructions, type KindRoute, type KindSettingsStore } from "../kinds";
@@ -90,7 +87,6 @@ export function chatgptDotInstructions(botName?: string | null): string {
 
 const KIND_TOOLS: Record<string, readonly string[]> = {
   page: PAGE_TOOLS,
-  artifact: ARTIFACT_TOOLS,
   drawing: DRAW_TOOLS,
   design: DESIGN_TOOLS,
   recording: TALK_TOOLS,
@@ -245,7 +241,7 @@ export async function setupAgentConfig({
   const conversationTools = (off: ReadonlySet<string>): string[] => {
     const kindTools = BUILTIN_KINDS.filter((each) => !off.has(each.kind)).flatMap((each) => [...(KIND_TOOLS[each.kind] ?? [])]);
     const apps = ITEM_TYPES.some((each) => each.family === "app" && !off.has(each.kind)) ? APP_TOOLS : [];
-    return [...kindTools, ...apps, ...CODE_TOOLS, ...WORKBENCH_TOOLS, ...BOT_TOOLS, ...BOT_TELL_TOOLS, ...WORKER_SPAWN_TOOLS, ...COUNCIL_TOOLS, ...DATASET_REVIEW_TOOLS, ...AREA_TOOLS, ...FLUID_THREAD_TOOLS, ...IMAGE_GEN_TOOLS, ...BOT_OWN_TOOLS, ...CONVERSATION_TOOLS, ...THEME_TOOLS, ...PRESENCE_TOOLS];
+    return [...kindTools, ...apps, ...CODE_TOOLS, ...WORKBENCH_TOOLS, ...BOT_TOOLS, ...BOT_TELL_TOOLS, ...WORKER_SPAWN_TOOLS, ...COUNCIL_TOOLS, ...DATASET_REVIEW_TOOLS, ...FLUID_THREAD_TOOLS, ...BOT_OWN_TOOLS, ...CONVERSATION_TOOLS, ...THEME_TOOLS, ...PRESENCE_TOOLS];
   };
   const configureStudio = (context: Parameters<Parameters<typeof bb.agents.configure>[0]>[0]) => {
     if (Date.now() - getRoutesCheckedAt() > 30_000) void refreshRoutes();
@@ -284,7 +280,7 @@ export async function setupAgentConfig({
       return { tools: fixedTools(context, names), skills: ["studio-code"], instructions: text, rescope: (extra: readonly string[]) => ({ tools: fixedTools(context, [...names, ...extra]), instructions: text }) };
     }
     const which = bot ? conversationNote(context.thread.id, context.pluginMetadata, !!own) : "";
-    const full = [...tools, ...BOT_TOOLS, ...BOT_TELL_TOOLS, ...WORKER_SPAWN_TOOLS, ...COUNCIL_TOOLS, ...DATASET_REVIEW_TOOLS, ...AREA_TOOLS, ...FLUID_THREAD_TOOLS, ...IMAGE_GEN_TOOLS, ...(bot ? [...BOT_OWN_TOOLS, ...CONVERSATION_TOOLS, ...THEME_TOOLS, ...PRESENCE_TOOLS] : []), ...(own ? MAIN_TOOLS : [])];
+    const full = [...tools, ...BOT_TOOLS, ...BOT_TELL_TOOLS, ...WORKER_SPAWN_TOOLS, ...COUNCIL_TOOLS, ...DATASET_REVIEW_TOOLS, ...FLUID_THREAD_TOOLS, ...(bot ? [...BOT_OWN_TOOLS, ...CONVERSATION_TOOLS, ...THEME_TOOLS, ...PRESENCE_TOOLS] : []), ...(own ? MAIN_TOOLS : [])];
     const kind: ScopeKind = own ? "main" : bot ? "conversation" : isLead(context.thread.id) ? "lead" : conversation?.kind === "worker" ? "worker" : "conversation";
     const lean = leanFor(leanModes.current, context.provider.id, context.provider.model);
     if (context.provider.id === CHATGPT_DOT_PROVIDER_ID) {

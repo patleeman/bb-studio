@@ -9,7 +9,6 @@ export const TOOL_LABELS: Readonly<Record<string, Labels>> = {
   talk: ["Using recordings", "Used recordings"],
   bot_skill: ["Working on skills", "Worked on skills"],
   bot_info: ["Reading about the Bot", "Read about the Bot"],
-  area: ["Working on Areas", "Worked on Areas"],
   code: ["Using VS Code", "Used VS Code"],
   design_screen: ["Working on a design", "Worked on a design"],
   design_review: ["Reviewing a design", "Reviewed a design"],
@@ -41,9 +40,6 @@ export const TOOL_LABELS: Readonly<Record<string, Labels>> = {
   talk_read: ["Reading a recording", "Read a recording"],
   talk_search: ["Searching recordings", "Searched recordings"],
   talk_make_notes: ["Writing notes", "Wrote notes"],
-  area_update: ["Updating an area", "Updated an area"],
-  area_list: ["Listing areas", "Listed areas"],
-  area_get: ["Reading an area", "Read an area"],
   bot_conversations: ["Listing conversations", "Listed conversations"],
   bot_needs_you: ["Flagging for you", "Flagged for you"],
   conversation_continue_new: ["Continuing in a new conversation", "Continued in a new conversation"],
@@ -77,8 +73,7 @@ export const TOOL_LABELS: Readonly<Record<string, Labels>> = {
   studio_open_items: ["Opening files", "Opened files"],
   studio_close_tabs: ["Closing tabs", "Closed tabs"],
   studio_move_items: ["Moving files", "Moved files"],
-  // Bot & image tools
-  make_image: ["Generating an image", "Generated an image"],
+  // Bot tools
   bots_list: ["Listing Bots", "Listed Bots"],
   bot_tell: ["Messaging a Bot", "Messaged a Bot"],
   dataset_review: ["Opening dataset review", "Opened dataset review"],

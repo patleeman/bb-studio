@@ -9,8 +9,6 @@ import { BotOwnedThreads } from "../bot/owned";
 import { errorText } from "../hub";
 import { STUDIO_PLUGIN_ID } from "../kit/contract";
 import type { ProjectLeads } from "../project-lead";
-import type { AutomationTasks } from "../tasks/automations";
-import { tasksUnavailable } from "../tasks/store";
 import type { TriggerEngine } from "../triggers/engine";
 import type { EngineScheduler } from "../triggers/scheduler";
 import { STUDIO_LINE_NOTE } from "./bots-core";
@@ -27,7 +25,6 @@ export interface RunnersAutomationsDeps {
   tagsChanged: () => void;
   automationsChanged: () => void;
   automationBot: (botId?: string) => { id: string; name: string; threadId: string | null; state: "active" | "paused" | "stopped"; primary: boolean; kind: "studio" | "external" } | null;
-  automationTasks: AutomationTasks;
   getResumeSweep: () => () => void;
   getThreadResumeSweep: () => () => void;
   getMaintenance: () => BotMaintenance;
@@ -48,7 +45,6 @@ export function setupRunnersAndAutomations({
   tagsChanged,
   automationsChanged,
   automationBot,
-  automationTasks,
   getResumeSweep,
   getThreadResumeSweep,
   getMaintenance,
@@ -91,7 +87,6 @@ export function setupRunnersAndAutomations({
     sdk: bb.sdk,
     scheduler,
     changed: automationsChanged,
-    findings: (watcherId, finding, raw, at, failed) => (tasksUnavailable(db) ? null : automationTasks.watcherRun(watcherId, finding, raw, at, failed)),
     bot: automationBot,
     notify: async (botId, line) => { const bot = bots.stored(botId); if (bot?.threadId) await alertBot(bb.sdk, { botThreadId: bot.threadId, line, note: STUDIO_LINE_NOTE }); },
     // With bb's automations plugin off (a BB Studio copy), watchers run here and bb's rows are read from its data file (src/automation-table.ts).

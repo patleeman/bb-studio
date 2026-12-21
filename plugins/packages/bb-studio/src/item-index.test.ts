@@ -3,7 +3,6 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import Database from "better-sqlite3";
 import { afterEach, describe, expect, it } from "vitest";
-import { ArtifactStore } from "./artifacts/server/store";
 import { designBackupHandlers } from "./design/server/backup";
 import { DesignStore } from "./design/server/store";
 import { DrawingStore } from "./draw/server/store";
@@ -40,7 +39,8 @@ function seed(db: Database.Database) {
   const design = designs.create({ name: "Onboarding deck", projectId: "proj_a", by: "app" });
   const mini = { id: "mini_0123456789abcdef" };
   db.prepare("INSERT INTO minis (id, name, project_id, created_at, updated_at, updated_by) VALUES (?, 'Tracker', NULL, 1, 1, 'user')").run(mini.id);
-  const { artifact } = new ArtifactStore(db).save({ title: "Report", name: "report.md", mime: "text/markdown", bytes: new Uint8Array(Buffer.from("# Report")), projectId: null, by: "agent" });
+  const artifact = { id: "art_0123456789abcdef" };
+  db.prepare("INSERT INTO artifacts (id, title, project_id, created_at, updated_at, updated_by) VALUES (?, 'Report', NULL, 1, 1, 'agent')").run(artifact.id);
   return { page, drawing, design, mini, artifact, designs };
 }
 
@@ -101,7 +101,7 @@ describe("the item index in step with each type's store", () => {
     const db = database();
     const index = new ItemIndex(db);
     const { page, drawing, design, mini, artifact } = seed(db);
-    new ArtifactStore(db).setArchived(artifact.id, true);
+    db.prepare("UPDATE artifacts SET archived_at = 2 WHERE id = ?").run(artifact.id);
     expect(index.list({ family: "page" }).map((item) => item.id).sort()).toEqual([page.id, drawing.id, design.id].sort());
     expect(index.list({ family: "app" }).map((item) => item.id).sort()).toEqual([mini.id]);
     expect(index.list({ family: "app", includeArchived: true }).map((item) => item.type).sort()).toEqual(["artifact", "mini"]);

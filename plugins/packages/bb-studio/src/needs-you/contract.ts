@@ -19,7 +19,6 @@
 //   needs-you push it held at the desk.
 import { defineRpcContract } from "@get-bb/plugin-sdk";
 import { z } from "zod";
-import { AREA_TASK_CLOSE } from "../areas/contract";
 
 const threadId = z.string().min(1).max(200);
 const text = (max: number) => z.string().trim().min(1).max(max);
@@ -59,20 +58,6 @@ export const needsYouClientContract = defineRpcContract({
   "needsYou.handled": {
     input: z.object({ threadId, askRef: z.string().min(1).max(100).optional() }),
     output: z.object({ ok: z.boolean() }),
-  },
-  /**
-   * Handled on the area items behind one task, named by its id: the task
-   * closes as the user closes a task ("done", closed by the user), the items
-   * leave their areas' open lists, their marks clear and the threads that
-   * keep those areas hear of it. `task` says what happened to the task; one
-   * closed already or gone is ok. Refused (ok false, nothing changed) when
-   * the task isn't the user's, isn't tied to the area that lists it, or is
-   * behind no open item that needs the user. Refuses other plugins' calls
-   * (not the bb CLI's).
-   */
-  "needsYou.itemHandled": {
-    input: z.object({ taskId: z.string().min(1).max(200) }),
-    output: z.object({ ok: z.boolean(), task: z.enum(AREA_TASK_CLOSE).nullable() }),
   },
 });
 

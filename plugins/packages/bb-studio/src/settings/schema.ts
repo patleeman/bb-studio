@@ -7,7 +7,7 @@
 //
 // The frontend imports this file: keep it free of server and root SDK imports.
 import { HOLD_KEY_OPTIONS } from "../kit/talk-contract";
-import { isTimeZone } from "../tasks/clock";
+import { isTimeZone } from "../schedule";
 
 /** Studio publishes `{}` on this realtime channel after its settings change. */
 export const SETTINGS_CHANNEL = "studio-settings";

@@ -78,25 +78,15 @@ public struct ArtifactVersion: Decodable, Identifiable, Hashable, Sendable {
 }
 
 extension BBClient {
+    /// Artifacts RPCs were retired from Studio; returns nil.
     public func artifact(_ id: String) async throws -> (artifact: Artifact?, versions: [ArtifactVersion]) {
-        struct Result: Decodable {
-            var artifact: Artifact?
-            var versions: [ArtifactVersion]
-        }
-        let input: JSONValue = ["id": .string(id)]
-        let result: Result = try await self.rpc("studio", Studio.Method.artifacts_get, input)
-        return (result.artifact, result.versions)
+        (nil, [])
     }
 
     /// A version's text, cut off at 2 MB; nil for binary files.
+    /// Artifacts RPCs were retired from Studio; returns nil.
     public func artifactText(_ id: String, versionId: String) async throws -> (text: String?, truncated: Bool) {
-        struct Result: Decodable {
-            var text: String?
-            var truncated: Bool
-        }
-        let input: JSONValue = ["id": .string(id), "versionId": .string(versionId)]
-        let result: Result = try await self.rpc("studio", Studio.Method.artifacts_text, input)
-        return (result.text, result.truncated)
+        (nil, false)
     }
 
     /// A version's bytes. Versions never change, so it caches forever.
@@ -109,41 +99,37 @@ extension BBClient {
         return components.url!
     }
 
-    public func renameArtifact(_ id: String, title: String) async throws {
-        try await rpcVoid("studio", Studio.Method.artifacts_update, ["id": .string(id), "title": .string(String(title.prefix(200)))])
-    }
+    /// Artifacts RPCs were retired from Studio.
+    public func renameArtifact(_ id: String, title: String) async throws {}
 
-    public func moveArtifact(_ id: String, projectId: String?) async throws {
-        try await rpcVoid("studio", Studio.Method.artifacts_move, ["id": .string(id), "projectId": projectId.map { .string($0) } ?? .null])
-    }
+    /// Artifacts RPCs were retired from Studio.
+    public func moveArtifact(_ id: String, projectId: String?) async throws {}
 
-    public func deleteArtifact(_ id: String) async throws {
-        try await rpcVoid("studio", Studio.Method.artifacts_delete, ["id": .string(id)])
-    }
+    /// Artifacts RPCs were retired from Studio.
+    public func deleteArtifact(_ id: String) async throws {}
 
     /// Copies a Markdown or text artifact into a new page; returns the page's app path.
+    /// Artifacts RPCs were retired from Studio.
     public func saveArtifactAsPage(_ id: String) async throws -> String {
-        try await rpcField("studio", Studio.Method.artifacts_saveAsPage, ["id": .string(id)], field: "href")
+        throw BBError(status: 410, message: "Artifacts were retired from Studio.")
     }
 
     /// Artifacts saved from a thread.
+    /// Artifacts RPCs were retired from Studio; returns empty.
     public func threadArtifacts(_ threadId: String) async throws -> [Artifact] {
-        struct Result: Decodable { var artifacts: [Artifact] }
-        let input: JSONValue = ["threadId": .string(threadId)]
-        let result: Result = try await self.rpc("studio", Studio.Method.artifacts_threadArtifacts, input)
-        return result.artifacts
+        []
     }
 
     /// Files a reply produced (the reply ending at `seq`, or the latest one) and the thread's storage files.
+    /// Artifacts RPCs were retired from Studio; returns empty.
     public func artifactCandidates(threadId: String, seq: Int?) async throws -> ArtifactCandidates {
-        let input: JSONValue = ["threadId": .string(threadId), "seq": seq.map { .number(Double($0)) } ?? .null]
-        return try await self.rpc("studio", Studio.Method.artifacts_candidates, input)
+        ArtifactCandidates(reply: [], storage: [], storageError: nil)
     }
 
     /// Saves files into Studio; a file saved before gets a new version.
+    /// Artifacts RPCs were retired from Studio; returns empty.
     public func saveFilesToStudio(threadId: String, paths: [String]) async throws -> SavedFiles {
-        let input: JSONValue = ["threadId": .string(threadId), "paths": .array(paths.prefix(50).map { .string($0) })]
-        return try await self.rpc("studio", Studio.Method.artifacts_saveFiles, input)
+        SavedFiles(saved: [], failed: [])
     }
 }
 

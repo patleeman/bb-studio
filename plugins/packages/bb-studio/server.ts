@@ -31,9 +31,8 @@ import { registerScheduleTools } from "./src/server/schedule-tools";
 import { registerBotSkillTools } from "./src/server/skill-tools";
 import { bootstrapStorage } from "./src/server/storage-bootstrap";
 import { setupMainPush } from "./src/server/main-push-wiring";
-import { setupAreas, setupTasks } from "./src/server/tasks-areas";
 import { createViewHelpers } from "./src/server/view-helpers";
-import { registerImageGenTool } from "./src/image-gen";
+import { scheduledContract, scheduledItems } from "./src/scheduled";
 import { registerBotTellTools } from "./src/bot/tell-tools";
 import { registerWorkerSpawnTool } from "./src/bot/worker-spawn";
 import { setupDatasetReview } from "./src/dataset-review/server";
@@ -90,17 +89,11 @@ export default async function plugin(bb: BbPluginApi) {
     getAutomations: () => runnersWiring.automations,
   });
 
-  const tasksWiring = setupTasks({
-    bb, db, bots: botsCore.bots, scheduler, studioSettings: builtins.studioSettings,
-    tagsChanged: hubWiring.tagsChanged, postToBot: botsCore.postToBot,
-    onAreaRunEnd: () => { areasWiring.areaStep("run end", () => areasWiring.areas.sync()); },
-  });
-
   const runnersWiring = setupRunnersAndAutomations({
     bb, db, bots: botsCore.bots, projectLeads: botsCore.projectLeads,
     scheduler, triggers, hostEvents: hubWiring.hostEvents, importedAt: botsCore.importedAt,
-    tagsChanged: hubWiring.tagsChanged, automationsChanged: tasksWiring.automationsChanged,
-    automationBot: botsCore.automationBot, automationTasks: tasksWiring.automationTasks,
+    tagsChanged: hubWiring.tagsChanged, automationsChanged: hubWiring.tagsChanged,
+    automationBot: botsCore.automationBot,
     getResumeSweep: () => botCare.resumeSweep,
     getThreadResumeSweep: () => botCare.threadResumeSweep,
     getMaintenance: () => botCare.maintenance,
@@ -108,14 +101,20 @@ export default async function plugin(bb: BbPluginApi) {
 
   const conversationBot = (threadId: string | null | undefined): string | null => botThreadsWiring.botThreads.store.conversationBot(threadId);
 
-  const areasWiring = setupAreas({
-    bb, db, bots: botsCore.bots, automations: runnersWiring.automations,
-    studioSettings: builtins.studioSettings, triggers,
-    automationTasks: tasksWiring.automationTasks, taskStep: tasksWiring.taskStep,
-    syncAutomationTasks: tasksWiring.syncAutomationTasks, linkStore: tasksWiring.linkStore,
-    taskThreads: tasksWiring.taskThreads, threadFacts: tasksWiring.threadFacts,
-    getBotThreads: () => botThreadsWiring.botThreads, conversationBot,
-    getAutomationTableFor: (botId) => views.automationTableFor(botId),
+  bb.rpc.register(scheduledContract, {
+    "loops.scheduled": async ({ threadId }) => ({
+      items: scheduledItems({
+        bots: await Promise.all(botsCore.bots.list().map(async (bot) => ({
+          id: bot.id,
+          name: bot.name,
+          threadId: bot.threadId ?? null,
+          primary: !!bot.primary,
+          automations: await runnersWiring.automations.list(bot.id),
+          table: (await views.automationTableFor(bot.id)).rows,
+        }))),
+        threadId,
+      }),
+    }),
   });
 
   const botCare = setupBotCare({
@@ -133,7 +132,7 @@ export default async function plugin(bb: BbPluginApi) {
     sideThreads: botCare.sideThreads, ownedThreads: runnersWiring.ownedThreads,
     learning: botCare.learning, scheduler, settings: builtins.settings,
     threadWorkspace: builtins.threadWorkspace, itemIndex, kindSettings: builtins.kindSettings,
-    recordings: builtins.recordings, services, stars: hubWiring.stars, artifacts: builtins.artifacts,
+    recordings: builtins.recordings, services, stars: hubWiring.stars,
     isDisposed, getActing: () => acting,
   });
 
@@ -176,7 +175,7 @@ export default async function plugin(bb: BbPluginApi) {
   const views = createViewHelpers({
     bb, db, hub: builtins.hub, tabs: hubWiring.tabs, stars: hubWiring.stars,
     bots: botsCore.bots, botThreads: botThreadsWiring.botThreads, automations: runnersWiring.automations,
-    scheduler, artifacts: builtins.artifacts,
+    scheduler,
     searchIndex: hubWiring.searchIndex, threadTitles: hubWiring.threadTitles,
     importedAt: botsCore.importedAt, tagsChanged: hubWiring.tagsChanged,
   });
@@ -254,7 +253,7 @@ export default async function plugin(bb: BbPluginApi) {
   const { health, auth, accounts, forestWeather, setup, backups, moveProvider } = setupPlatformLifecycle({
     bb, db, changes, itemIndex, searchIndex: hubWiring.searchIndex, kindSettings: builtins.kindSettings,
     refreshRoutes: builtins.refreshRoutes,
-    pages: builtins.pages, artifacts: builtins.artifacts, drawings: builtins.drawings, designs: builtins.designs,
+    pages: builtins.pages, drawings: builtins.drawings, designs: builtins.designs,
     recordings: builtins.recordings,
     triggers, scheduler, bots: botsCore.bots, projectLeads: botsCore.projectLeads,
     automations: runnersWiring.automations, learning: botCare.learning,
@@ -265,7 +264,7 @@ export default async function plugin(bb: BbPluginApi) {
   registerStudioCli({
     bb, hub: builtins.hub, moveProvider, toolDelivery: agentConfig.toolDelivery,
     studioSettings: builtins.studioSettings, auth, accounts,
-    artifacts: builtins.artifacts, drawings: builtins.drawings, designs: builtins.designs,
+    drawings: builtins.drawings, designs: builtins.designs,
     recordings: builtins.recordings, presenceService: botsCore.presenceService,
     themeService: botsCore.themeService, forestWeather,
     pages: builtins.pages, health, setup, backups,
@@ -279,15 +278,10 @@ export default async function plugin(bb: BbPluginApi) {
   setupNeedsYou({
     bb, db, bots: botsCore.bots, botThreads: botThreadsWiring.botThreads,
     onNeedsYouChanged: botThreadsWiring.onNeedsYouChanged,
-    areaAsks: areasWiring.areaAsks, handleAreaItem: areasWiring.handleAreaItem, handleAreaTask: areasWiring.handleAreaTask, pushRpc: botThreadsWiring.pushRpc, triggers,
+    pushRpc: botThreadsWiring.pushRpc, triggers,
     pushing: (conversationId) => needsYouPushedAt.set(conversationId, Date.now()),
-    onAreasRead: areasWiring.onAreasRead,
   });
 
-  registerImageGenTool(bb, {
-    artifacts: builtins.artifacts,
-    getSettings: () => builtins.getSettingValues() as import("./src/bot/worker-spawn").WorkerSpawnSettings,
-  });
   registerBotTellTools({
     bb,
     bots: botsCore.bots,

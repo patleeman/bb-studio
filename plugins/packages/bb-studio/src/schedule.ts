@@ -373,3 +373,13 @@ export function scheduleBadge(schedule: Schedule): string {
   if (hourStep) return intervalBadge(Number(hourStep[1]), "hours");
   return badgeAt(days, hours.map((hour) => hour * 60 + minutes[0]!));
 }
+
+export function isTimeZone(zone: string): boolean {
+  if (!zone.trim()) return false;
+  try {
+    new Intl.DateTimeFormat("en-US", { timeZone: zone.trim() }).format();
+    return true;
+  } catch {
+    return false;
+  }
+}

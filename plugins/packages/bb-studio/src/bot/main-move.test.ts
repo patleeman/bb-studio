@@ -1,7 +1,6 @@
 import { createFakePluginHost, makeThreadResponse } from "@get-bb/plugin-sdk/testing";
 import { afterEach, expect, it, vi } from "vitest";
 import { migratedPluginDb } from "../test/migrated-db";
-import { TaskStore } from "../tasks/store";
 import { threadHolds } from "../thread-holds";
 import { AGENT_REFUSAL, MainMoves, mainMigrateCli, mainMoveRpc, MOVES_KEY, type MainMoveDeps, type MoveRecord } from "./main-move";
 
@@ -90,9 +89,7 @@ function setup(extra: Partial<MainMoveDeps> = {}) {
 
 it("moves Main to another machine: held while the handoff is built, Main pointed at the new thread, everything re-pointed, the old one archived quietly", async () => {
   const t = setup();
-  const tasks = new TaskStore(t.db as never);
   t.db.prepare("INSERT INTO bot_threads (thread_id, bot_id, kind, is_main, owner_conversation_id, source, created_at, updated_at) VALUES ('thr_w', 'bot_main', 'worker', 0, 'thr_main', 'agent', 1, 1)").run();
-  const task = await seedTask(tasks);
 
   const result = await t.moves.migrate({ machine: "box-b" });
 
@@ -113,25 +110,12 @@ it("moves Main to another machine: held while the handoff is built, Main pointed
   expect(t.callRpc.mock.calls.filter(([c]) => c.method === "automations_pause").map(([c]) => c.input.automationId)).toEqual(["a_main"]);
   expect(t.automations[0]).toMatchObject({ enabled: true, execution: { targetThreadId: "thr_new1", environment: { type: "reuse", environmentId: "env_new1" }, prompt: "Check mail" } });
   expect(t.automations[1]).toMatchObject({ enabled: true, execution: { targetThreadId: "thr_other" } });
-  // Tasks through TaskStore: the record it reads, not only the index column.
-  expect(tasks.find(task)).toMatchObject({ owner: "thread:thr_new1", conversation: "thr_new1" });
-  expect(t.db.prepare("SELECT owner, conversation FROM tasks").get()).toEqual({ owner: "thread:thr_new1", conversation: "thr_new1" });
   expect(t.db.prepare("SELECT owner_conversation_id FROM bot_threads WHERE thread_id = 'thr_w'").get()).toEqual({ owner_conversation_id: "thr_new1" });
   expect(t.pushSet).toHaveBeenCalledWith({ threadId: "thr_new1", level: "all" });
   expect(t.db.prepare("SELECT old_thread_id, new_thread_id, project_id, lead, archived FROM project_thread_handoffs").all()).toEqual([{ old_thread_id: "thr_main", new_thread_id: "thr_new1", project_id: "proj_personal", lead: 1, archived: 1 }]);
   expect(t.records()).toEqual([expect.objectContaining({ phase: "moved", oldThreadId: "thr_main", newThreadId: "thr_new1", hostId: "host_b", target: "host:host_b", fromHostId: "host_laptop", handoffSeq: 10, paused: [], warnings: [] })]);
-  expect(t.records()[0]!.repointed).toMatchObject({ automations: 1, tasks: 1, workers: 1, pushLevel: true });
+  expect(t.records()[0]!.repointed).toMatchObject({ automations: 1, tasks: 0, workers: 1, pushLevel: true });
 });
-
-
-/** A task owned by the old Main in its conversation, made the way Studio makes them. */
-async function seedTask(tasks: TaskStore): Promise<string> {
-  const { task: taskSchema } = await import("../tasks/contract");
-  const now = Date.now();
-  const task = taskSchema.parse({ id: "task_1", title: "Pay the bill", owner: "thread:thr_main", conversation: "thr_main", state: "todo", origin: "task", createdAt: now, updatedAt: now });
-  tasks.write(task);
-  return task.id;
-}
 
 it("is idempotent, and knows a Main already on the server without a record", async () => {
   const t = setup();

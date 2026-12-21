@@ -9,10 +9,10 @@ const CONVERSATION_FULL = [
   "apps_list", "apps_read", "apps_create", "apps_live",
   "code_workspace_open", "code_editor_state", "code_show", "code_edit", "code_comments", "code_comment_reply",
   "workbench_list", "workbench_open", "workbench_tab", "workbench_arrange",
-  "bot_get", "bot_profile_update", "bot_state", "bot_activity", "area_update", "area_list", "area_get",
+  "bot_get", "bot_profile_update", "bot_state", "bot_activity",
   "bot_skill_list", "bot_skill_view", "bot_skill_edit", "bot_skill_lint", "bot_history_search",
   "automation_list", "automation_create", "automation_update", "automation_pause", "automation_resume", "automation_run_now", "automation_delete",
-  "bot_conversations", "bot_needs_you", "bot_activity_lookup", "bot_finish_done", "conversation_continue_new", "theme", "presence", "make_image",
+  "bot_conversations", "bot_needs_you", "bot_activity_lookup", "bot_finish_done", "conversation_continue_new", "theme", "presence",
 ];
 const scope = (kind: ScopeKind, providerId: string, options: { lean?: boolean; defer?: boolean; full?: string[] } = {}) =>
   scopeTools({ kind, full: options.full ?? CONVERSATION_FULL, providerId, lean: options.lean ?? false, deferSupported: options.defer ?? false });
@@ -31,7 +31,7 @@ describe("tool scope by thread kind", () => {
   it("keeps a worker away from the Bot's and the user's screen tools, even on demand", () => {
     const worker = scope("worker", "acp-opencode");
     expect(worker.loaded).toEqual(["pages_read", "pages_create", "pages_edit"]);
-    for (const name of ["bot_get", "bot_conversations", "automation_create", "area_update", "code_show", "workbench_open", "theme", "bot_needs_you"]) expect(worker.onDemand).not.toContain(name);
+    for (const name of ["bot_get", "bot_conversations", "automation_create", "code_show", "workbench_open", "theme", "bot_needs_you"]) expect(worker.onDemand).not.toContain(name);
     expect(worker.onDemand).toEqual(expect.arrayContaining(["design_write_screen", "apps_create", "talk_read", "pages_comments"]));
   });
 
@@ -39,7 +39,7 @@ describe("tool scope by thread kind", () => {
     const runner = scope("runner", "acp-opencode", { full: CONVERSATION_FULL });
     expect([...runner.loaded].sort()).toEqual(["pages_edit", "pages_read"]);
     expect(runner.delivery).toBe("trio");
-    expect(runner.onDemand).toEqual(expect.arrayContaining(["pages_create", "design_write_screen", "apps_create", "talk_read", "area_update"]));
+    expect(runner.onDemand).toEqual(expect.arrayContaining(["pages_create", "design_write_screen", "apps_create", "talk_read"]));
     for (const name of ["bot_needs_you", "bot_get", "bot_conversations", "automation_create", "code_show", "workbench_open", "theme"]) expect(runner.onDemand).not.toContain(name);
   });
 

@@ -21,7 +21,7 @@ it("links pages and checklist handoffs directly, and reports activity failures w
   const pages = registerPages(host.bb, db, { snapshotsPerPage: () => 10 }, services, async () => {}, {
     items: async () => [], create: async () => { throw new Error("not in this test"); },
     drawing: () => null, saveDrawing: () => { throw new Error("not in this test"); },
-    artifact: () => null, artifactText: () => ({ text: null, truncated: false }), recording: () => null,
+    recording: () => null,
   });
   try {
     const notesId = await pages.notes.create({ projectId: null, title: "Meeting notes", markdown: "First version" });
@@ -78,7 +78,7 @@ it("embeds whiteboards in a page and finds the pages each drawing is in", async 
   const pages = registerPages(host.bb, db, { snapshotsPerPage: () => 10 }, new StudioServices(db), async () => {}, {
     items: async () => [], create: async () => { throw new Error("not in this test"); },
     drawing: () => null, saveDrawing: () => { throw new Error("not in this test"); },
-    artifact: () => null, artifactText: () => ({ text: null, truncated: false }), recording: () => null,
+    recording: () => null,
   });
   try {
     const { whiteboards } = pages;

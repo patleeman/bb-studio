@@ -13,7 +13,6 @@ vi.mock("../kit/app/nav", () => nav);
 vi.mock("../kit/app/host-sdk", async (original) => ({ ...(await original<typeof import("../kit/app/host-sdk")>()), hasGlobalWorkbench: true, workbenchOf: () => ({ layout: () => ({ panes: [{}] }), open: async () => "key" }) }));
 vi.mock("../kit/ui/icon", () => ({ Icon: () => null }));
 
-import { artifactHref } from "../artifacts/shared";
 import { designHref } from "../design/shared";
 import { drawingHref } from "../draw/shared";
 import { ItemDirectiveCard } from "../kit/app/directive-card";
@@ -25,7 +24,6 @@ import { parseLink } from "./router";
 const CARDS = [
   { directive: "design", kind: "design", href: designHref("dsn_0123456789abcdef"), id: "dsn_0123456789abcdef" },
   { directive: "page", kind: "page", href: pagePath("pg_0123456789abcdef"), id: "pg_0123456789abcdef" },
-  { directive: "artifact", kind: "artifact", href: artifactHref("art_0123456789abcdef"), id: "art_0123456789abcdef" },
   { directive: "drawing", kind: "whiteboard", href: drawingHref("drw_0123456789abcdef"), id: "drw_0123456789abcdef" },
   { directive: "recording", kind: "recording", href: recordingHref("rec_0123456789abcdef"), id: "rec_0123456789abcdef" },
 ] as const;

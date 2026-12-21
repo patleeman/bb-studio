@@ -55,7 +55,6 @@ describe("createViewHelpers automations overview caching", () => {
           ],
         } as unknown as ViewHelpersDeps["automations"],
         scheduler: { has: () => false } as unknown as ViewHelpersDeps["scheduler"],
-        artifacts: {} as ViewHelpersDeps["artifacts"],
         searchIndex: {} as ViewHelpersDeps["searchIndex"],
         threadTitles: {} as ViewHelpersDeps["threadTitles"],
         importedAt: () => null,

@@ -34,7 +34,6 @@ import { withStudioCli } from "../cli-name";
 import { PUSH_PLUGIN_ID, pushLevels } from "../push-levels";
 import { resolveRunnerMachine, runnerEnvironment } from "../runner-machines";
 import { PERSONAL_PROJECT_ID } from "../project-lead";
-import { TaskStore } from "../tasks/store";
 import { threadHolds } from "../thread-holds";
 import { archiveQuietly } from "./finish";
 import { rejectPluginCaller } from "../app-window";
@@ -388,7 +387,6 @@ export class MainMoves {
       }
     });
     await step("Check-ins", () => { out.checkins = this.run("UPDATE bot_automations SET target_thread_id = ? WHERE target_thread_id = ?", to, from); });
-    await step("Tasks", () => { out.tasks = new TaskStore(this.deps.db, () => this.deps.changed()).repointThread(from, to); });
     await step("Workers", () => { out.workers = this.run("UPDATE bot_threads SET owner_conversation_id = ? WHERE owner_conversation_id = ?", to, from); });
     await step("Workbench", () => {
       out.workbench += this.run("UPDATE OR IGNORE thread_workbench_tabs SET thread_id = ? WHERE thread_id = ?", to, from);

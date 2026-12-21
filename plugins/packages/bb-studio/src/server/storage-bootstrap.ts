@@ -8,7 +8,6 @@ import { MIGRATIONS } from "../migrations";
 import { ensureColumns, ensureTables } from "../schema-columns";
 import { StudioServices } from "../services";
 import { claimFirstLoad, finishStudioImport } from "../studio-data/start";
-import { adoptAtStart } from "../tasks/migrate";
 import { TriggerEngine } from "../triggers/engine";
 import { EngineScheduler } from "../triggers/scheduler";
 
@@ -67,7 +66,6 @@ export async function bootstrapStorage(bb: BbPluginApi) {
   // Tables and columns added by checking, not by index (src/schema-columns.ts).
   ensureTables(db);
   ensureColumns(db);
-  adoptAtStart(db, bb.log);
   // Pages and Apps: the item index (src/item-index.ts). Triggers keep it in
   // step; this check puts right whatever one missed, before anything reads it.
   const itemIndex = new ItemIndex(db);

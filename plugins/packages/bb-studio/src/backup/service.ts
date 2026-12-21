@@ -13,7 +13,7 @@ import { ADDONS } from "../setup-addons";
 import { extractEntries, readEntry, readZip, zipDirectory, type ZipLimits, DEFAULT_LIMITS } from "./zip";
 
 /** The kinds built into Studio whose items a backup holds, by their old add-on ids, in restore order. */
-export const BACKUP_ADDONS = ["pages", "talk", "excalidraw", "artifacts", "design"] as const;
+export const BACKUP_ADDONS = ["pages", "talk", "excalidraw", "design"] as const;
 
 /** Sections an older backup may hold for kinds BB Studio no longer has: skipped on restore, with nothing left to do. */
 const REMOVED_SECTIONS: Readonly<Record<string, string>> = {

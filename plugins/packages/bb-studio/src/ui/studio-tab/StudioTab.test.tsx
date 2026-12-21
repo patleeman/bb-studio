@@ -111,7 +111,6 @@ describe("Studio tab", () => {
     [{ kind: "page", id: "pg_1" }, "PageTab:pg_1"],
     [{ kind: "drawing", id: "drw_0123456789abcdef" }, "DrawingEditor:drw_0123456789abcdef"],
     [{ kind: "design", id: "dsn_0123456789abcdef" }, "TabCanvas:dsn_0123456789abcdef"],
-    [{ kind: "artifact", id: "art_0123456789abcdef" }, "ArtifactViewer:art_0123456789abcdef"],
     [{ kind: "recording", id: "rec_aaaaaaaa" }, "RecordingDetail:rec_aaaaaaaa"],
     [{ kind: "dictation", id: "rec_bbbbbbbb" }, "RecordingDetail:rec_bbbbbbbb"],
     [{ kind: "review", id: "rev_0123456789abcdef" }, "DatasetReviewView:rev_0123456789abcdef"],
@@ -163,11 +162,6 @@ describe("Studio tab", () => {
     } finally { rpcCall.mockImplementation(original); }
   });
 
-  it("opens the save picker from Studio params", async () => {
-    await render(<StudioTab threadId="thr_1" params={{ view: "save", seq: 2 }} />);
-    expect(shown()).toBe('{"seq":2}');
-  });
-
   it("follows a card that opens it on another item", async () => {
     await render(<StudioTab threadId="thr_1" params={{ kind: "page", id: "pg_1" }} />);
     await render(<StudioTab threadId="thr_1" params={{ kind: "design", id: "dsn_0123456789abcdef" }} />);
@@ -187,7 +181,6 @@ describe("coming back to the Studio tab", () => {
     ["page", "pg_1", "PageTab:pg_1"],
     ["drawing", "drw_0123456789abcdef", "DrawingEditor:drw_0123456789abcdef"],
     ["design", "dsn_0123456789abcdef", "TabCanvas:dsn_0123456789abcdef"],
-    ["artifact", "art_0123456789abcdef", "ArtifactViewer:art_0123456789abcdef"],
     ["recording", "rec_aaaaaaaa", "RecordingDetail:rec_aaaaaaaa"],
   ])("shows the %s it had open", async (kind, id, expected) => {
     const info = TAB_KINDS.find((each) => each.kind === kind)!;
@@ -215,10 +208,7 @@ describe("coming back to the Studio tab", () => {
     expect(container.querySelector("[data-library]")).not.toBeNull();
   });
 
-  it("keeps the save picker and an item a card's instance moved on to", async () => {
-    await render(<StudioTab threadId="thr_1" params={{ view: "save", seq: 2 }} />);
-    await remount(<StudioTab threadId="thr_1" params={{ view: "save", seq: 2 }} />);
-    expect(shown()).toBe('{"seq":2}');
+  it("keeps an item a card's instance moved on to", async () => {
     const card = { kind: "page", id: "pg_1" };
     await remount(<StudioTab threadId="thr_1" params={card} />);
     await act(async () => button("PageTab:pg_1").click());

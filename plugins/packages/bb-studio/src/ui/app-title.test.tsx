@@ -1,5 +1,4 @@
 // @vitest-environment happy-dom
-import { readFileSync } from "node:fs";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it, vi } from "vitest";
@@ -18,9 +17,4 @@ it("titles both app views alike: the name, then a Saved or Interactive badge", (
     expect([badge.textContent, badge.getAttribute("aria-label")]).toEqual([label, `${label} app`]);
   }
   act(() => root.unmount());
-});
-
-it("is the header title of the artifact viewer", () => {
-  const source = (path: string) => readFileSync(new URL(path, import.meta.url), "utf8");
-  expect(source("../artifacts/ui/artifact-viewer.tsx")).toContain('<AppTitle type="saved"');
 });

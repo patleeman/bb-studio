@@ -12,7 +12,6 @@ const { GLASS_ATTRIBUTE, PAGE_HEADER, THEME_CSS } = await import("../../theme/to
 
 const CARDS = [
   "src/kit/app/directive-card.tsx",
-  "src/tasks/ui/TaskCard.tsx",
   "src/ui/conversations/finish.tsx",
   "src/ui/conversations/ContinuedCard.tsx",
   "src/ui/conversations/ApprovalCard.tsx",
