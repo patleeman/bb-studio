@@ -40,37 +40,6 @@ struct ConversationsView: View {
 
     var body: some View {
         List {
-            if !studioProjects.projects.isEmpty {
-                Section("Projects") {
-                    ForEach(studioProjects.projects) { project in
-                        NavigationLink {
-                            ProjectDetailView(projectId: project.id, bot: bot, store: store)
-                        } label: {
-                            VStack(alignment: .leading, spacing: 3) {
-                                HStack(spacing: 6) {
-                                    Circle()
-                                        .fill(project.needsYouCount > 0 ? Color.orange : (project.runningCount > 0 ? Color.green : Color.secondary.opacity(0.45)))
-                                        .frame(width: 7, height: 7)
-                                    Text(project.icon.map { "\($0) \(project.name)" } ?? project.name)
-                                        .font(.subheadline.weight(.semibold))
-                                    Spacer()
-                                    if project.threadCount > 0 {
-                                        Text("\(project.threadCount)")
-                                            .font(.caption)
-                                            .foregroundStyle(.secondary)
-                                    }
-                                }
-                                if !project.statusSummary.isEmpty {
-                                    Text(project.statusSummary)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
             Section("Bots") {
                 ForEach(bots) { sectionBot in
                     let sectionView = store.view(for: sectionBot.id)
@@ -99,6 +68,24 @@ struct ConversationsView: View {
                             Spacer()
                             if sectionBot.needsYou {
                                 Circle().fill(Color.orange).frame(width: 7, height: 7)
+                            }
+                        }
+                    }
+                }
+            }
+            if !studioProjects.projects.isEmpty {
+                Section("Projects") {
+                    ForEach(studioProjects.projects) { project in
+                        NavigationLink {
+                            ProjectDetailView(projectId: project.id, bot: bot, store: store)
+                        } label: {
+                            HStack(spacing: 8) {
+                                Circle()
+                                    .fill(project.needsYouCount > 0 ? Color.orange : (project.runningCount > 0 ? Color.green : Color.secondary.opacity(0.45)))
+                                    .frame(width: 7, height: 7)
+                                Text(project.name)
+                                    .font(.subheadline.weight(.medium))
+                                    .lineLimit(1)
                             }
                         }
                     }

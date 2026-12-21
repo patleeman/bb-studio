@@ -3,6 +3,7 @@ import { randomBytes } from "node:crypto";
 import type {
   StudioProjectDetail,
   StudioProjectItemView,
+  StudioProjectNoteView,
   StudioProjectRef,
   StudioProjectRepoView,
   StudioProjectSummary,
@@ -30,6 +31,7 @@ export interface LiveThreadFact {
   botId: string | null;
   botName: string | null;
   status: "running" | "needs-you" | "failed" | "idle";
+  archived?: boolean;
   unread: boolean;
   updatedAt: number;
   latest: string | null;
@@ -360,6 +362,169 @@ export class StudioProjectStore {
     }));
   }
 
+  worklogForThread(projectId: string, threadId: string, limit = 10): StudioProjectWorklogView[] {
+    const rows = this.db
+      .prepare(
+        `SELECT id, project_id AS projectId, thread_id AS threadId, bot_id AS botId, summary, created_at AS createdAt
+         FROM studio_project_worklog WHERE project_id = ? AND thread_id = ? ORDER BY created_at DESC LIMIT ?`,
+      )
+      .all(projectId, threadId, limit) as Array<{
+      id: string;
+      projectId: string;
+      threadId: string | null;
+      botId: string | null;
+      summary: string;
+      createdAt: number;
+    }>;
+    return rows.map((row) => ({
+      ...row,
+      botName: this.deps.botName?.(row.botId) ?? null,
+    }));
+  }
+
+  listNotes(projectId: string): StudioProjectNoteView[] {
+    const rows = this.db
+      .prepare(
+        `SELECT id, project_id, title, body, is_task, done, pinned, linked_thread_id, created_at, updated_at
+         FROM studio_project_notes
+         WHERE project_id = ?
+         ORDER BY pinned DESC, done ASC, updated_at DESC`,
+      )
+      .all(projectId) as Array<{
+      id: string;
+      project_id: string;
+      title: string;
+      body: string;
+      is_task: number;
+      done: number;
+      pinned: number;
+      linked_thread_id: string | null;
+      created_at: number;
+      updated_at: number;
+    }>;
+    return rows.map((r) => ({
+      id: r.id,
+      projectId: r.project_id,
+      title: r.title,
+      body: r.body,
+      isTask: Boolean(r.is_task),
+      done: Boolean(r.done),
+      pinned: Boolean(r.pinned),
+      linkedThreadId: r.linked_thread_id,
+      createdAt: r.created_at,
+      updatedAt: r.updated_at,
+    }));
+  }
+
+  createNote(input: {
+    projectId: string;
+    title: string;
+    body?: string;
+    isTask?: boolean;
+    pinned?: boolean;
+    linkedThreadId?: string | null;
+  }): StudioProjectNoteView {
+    const cur = this.getRow(input.projectId);
+    if (!cur) throw new Error(`Project not found: ${input.projectId}`);
+    const id = makeId("pnote");
+    const ts = this.now();
+    this.db
+      .prepare(
+        `INSERT INTO studio_project_notes (id, project_id, title, body, is_task, done, pinned, linked_thread_id, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?)`,
+      )
+      .run(
+        id,
+        cur.id,
+        input.title.trim(),
+        input.body ?? "",
+        input.isTask ? 1 : 0,
+        input.pinned ? 1 : 0,
+        input.linkedThreadId ?? null,
+        ts,
+        ts,
+      );
+    this.db.prepare("UPDATE studio_projects SET updated_at = ? WHERE id = ?").run(ts, cur.id);
+    this.changed();
+    return {
+      id,
+      projectId: cur.id,
+      title: input.title.trim(),
+      body: input.body ?? "",
+      isTask: Boolean(input.isTask),
+      done: false,
+      pinned: Boolean(input.pinned),
+      linkedThreadId: input.linkedThreadId ?? null,
+      createdAt: ts,
+      updatedAt: ts,
+    };
+  }
+
+  updateNote(
+    noteId: string,
+    patch: {
+      title?: string;
+      body?: string;
+      isTask?: boolean;
+      done?: boolean;
+      pinned?: boolean;
+      linkedThreadId?: string | null;
+    },
+  ): StudioProjectNoteView {
+    const cur = this.db
+      .prepare(
+        `SELECT id, project_id, title, body, is_task, done, pinned, linked_thread_id, created_at, updated_at
+         FROM studio_project_notes WHERE id = ?`,
+      )
+      .get(noteId) as
+      | {
+          id: string;
+          project_id: string;
+          title: string;
+          body: string;
+          is_task: number;
+          done: number;
+          pinned: number;
+          linked_thread_id: string | null;
+          created_at: number;
+          updated_at: number;
+        }
+      | undefined;
+    if (!cur) throw new Error(`Project note not found: ${noteId}`);
+    const nextIsTask = patch.isTask !== undefined ? patch.isTask : Boolean(cur.is_task);
+    const nextDone = nextIsTask ? (patch.done !== undefined ? patch.done : Boolean(cur.done)) : false;
+    const nextPinned = patch.pinned !== undefined ? patch.pinned : Boolean(cur.pinned);
+    const nextTitle = patch.title !== undefined ? patch.title.trim() : cur.title;
+    const nextBody = patch.body !== undefined ? patch.body : cur.body;
+    const nextLinked = patch.linkedThreadId !== undefined ? patch.linkedThreadId : cur.linked_thread_id;
+    const ts = this.now();
+    this.db
+      .prepare(
+        `UPDATE studio_project_notes
+         SET title = ?, body = ?, is_task = ?, done = ?, pinned = ?, linked_thread_id = ?, updated_at = ?
+         WHERE id = ?`,
+      )
+      .run(nextTitle, nextBody, nextIsTask ? 1 : 0, nextDone ? 1 : 0, nextPinned ? 1 : 0, nextLinked, ts, cur.id);
+    this.changed();
+    return {
+      id: cur.id,
+      projectId: cur.project_id,
+      title: nextTitle,
+      body: nextBody,
+      isTask: nextIsTask,
+      done: nextDone,
+      pinned: nextPinned,
+      linkedThreadId: nextLinked,
+      createdAt: cur.created_at,
+      updatedAt: ts,
+    };
+  }
+
+  deleteNote(noteId: string): void {
+    this.db.prepare("DELETE FROM studio_project_notes WHERE id = ?").run(noteId);
+    this.changed();
+  }
+
   private async buildSummary(row: ProjectRow, threadFacts: Map<string, LiveThreadFact>): Promise<StudioProjectSummary> {
     const threadLinks = this.threadIdsForProject(row.id);
     const threads: StudioProjectThreadView[] = threadLinks
@@ -371,6 +536,7 @@ export class StudioProjectStore {
           botId: fact?.botId ?? null,
           botName: fact?.botName ?? null,
           status: fact?.status ?? "idle",
+          archived: Boolean(fact?.archived),
           unread: fact?.unread ?? false,
           updatedAt: fact?.updatedAt ?? link.attachedAt,
           latest: fact?.latest ?? null,
@@ -378,10 +544,12 @@ export class StudioProjectStore {
         };
       })
       .sort((a, b) => {
+        if (a.archived !== b.archived) return Number(a.archived) - Number(b.archived);
         const rank = (s: StudioProjectThreadView["status"]) =>
           s === "needs-you" ? 0 : s === "running" ? 1 : s === "failed" ? 2 : 3;
         return rank(a.status) - rank(b.status) || b.updatedAt - a.updatedAt;
       });
+    const activeThreads = threads.filter((t) => !t.archived);
     const itemCount = (
       this.db.prepare("SELECT COUNT(*) AS c FROM studio_project_items WHERE project_id = ?").get(row.id) as { c: number }
     ).c;
@@ -406,11 +574,11 @@ export class StudioProjectStore {
       archivedAt: row.archived_at,
       createdAt: row.created_at,
       updatedAt: row.updated_at,
-      runningCount: threads.filter((t) => t.status === "running").length,
-      needsYouCount: threads.filter((t) => t.status === "needs-you").length,
-      failedCount: threads.filter((t) => t.status === "failed").length,
-      unreadCount: threads.filter((t) => t.unread).length,
-      threadCount: threads.length,
+      runningCount: activeThreads.filter((t) => t.status === "running").length,
+      needsYouCount: activeThreads.filter((t) => t.status === "needs-you").length,
+      failedCount: activeThreads.filter((t) => t.status === "failed").length,
+      unreadCount: activeThreads.filter((t) => t.unread).length,
+      threadCount: activeThreads.length,
       itemCount,
       repoCount,
       threads,
@@ -469,6 +637,7 @@ export class StudioProjectStore {
       items,
       repos: this.reposForProject(row.id),
       worklog: this.worklogForProject(row.id, 30),
+      notes: this.listNotes(row.id),
     };
   }
 
@@ -493,6 +662,12 @@ export class StudioProjectStore {
         );
       }
       if (row.brief_page_id) lines.push(`  Brief page: @page:${row.brief_page_id}`);
+      const openTasks = this.listNotes(row.id)
+        .filter((n) => (n.isTask && !n.done) || n.pinned)
+        .slice(0, 5);
+      if (openTasks.length > 0) {
+        lines.push(`  Notes/Tasks: ${openTasks.map((n) => `${n.isTask ? "[ ] " : ""}${n.title}`).join(" | ")}`);
+      }
       const recent = this.worklogForProject(row.id, 3);
       if (recent.length > 0) {
         lines.push(`  Recent work: ${recent.map((w) => w.summary).join(" | ")}`);

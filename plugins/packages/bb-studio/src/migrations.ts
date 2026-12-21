@@ -1666,4 +1666,18 @@ export const MIGRATIONS: string[] = [
   // Drop legacy tags tables (replaced by Studio Projects).
   `DROP TABLE IF EXISTS item_tags;
    DROP TABLE IF EXISTS tags;`,
+  // Unified user-authored Project Notes (tasks are notes with is_task = 1 and done = 0/1).
+  `CREATE TABLE IF NOT EXISTS studio_project_notes (
+       id TEXT PRIMARY KEY,
+       project_id TEXT NOT NULL,
+       title TEXT NOT NULL,
+       body TEXT NOT NULL DEFAULT '',
+       is_task INTEGER NOT NULL DEFAULT 0,
+       done INTEGER NOT NULL DEFAULT 0,
+       pinned INTEGER NOT NULL DEFAULT 0,
+       linked_thread_id TEXT,
+       created_at INTEGER NOT NULL,
+       updated_at INTEGER NOT NULL
+     );
+   CREATE INDEX IF NOT EXISTS studio_project_notes_project ON studio_project_notes (project_id, pinned DESC, updated_at DESC);`,
 ];

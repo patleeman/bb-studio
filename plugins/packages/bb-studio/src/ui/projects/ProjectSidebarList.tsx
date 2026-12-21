@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { toast } from "sonner";
 import type { BotSpace } from "../../bot/threads-contract";
 import type { CouncilSummary } from "../../councils/contract";
@@ -33,7 +33,7 @@ export const PROJECTS_SUBPATH = "projects";
 export const projectPath = (projectId: string) =>
   `/plugins/studio/studio/${PROJECTS_SUBPATH}/${encodeURIComponent(projectId)}`;
 
-const COLLAPSED_KEY = "bb.studio.collapsedProjects";
+const EXPANDED_KEY = "bb.studio.expandedProjects";
 const BUSY_LIVE = new Set(["starting", "active", "stopping", "provisioning", "running", "working"]);
 
 function isLiveRunning(t: LiveThread | undefined): boolean {
@@ -43,9 +43,9 @@ function isLiveRunning(t: LiveThread | undefined): boolean {
   return (t.activeBackgroundAgentCount ?? 0) > 0;
 }
 
-function readCollapsedProjects(): Set<string> {
+function readExpandedProjects(): Set<string> {
   try {
-    const raw = localStorage.getItem(COLLAPSED_KEY);
+    const raw = localStorage.getItem(EXPANDED_KEY);
     if (!raw) return new Set();
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed) ? new Set(parsed.filter((v): v is string => typeof v === "string")) : new Set();
@@ -54,9 +54,9 @@ function readCollapsedProjects(): Set<string> {
   }
 }
 
-function writeCollapsedProjects(ids: Set<string>): void {
+function writeExpandedProjects(ids: Set<string>): void {
   try {
-    localStorage.setItem(COLLAPSED_KEY, JSON.stringify([...ids]));
+    localStorage.setItem(EXPANDED_KEY, JSON.stringify([...ids]));
   } catch {
     // ignore storage errors
   }
@@ -76,11 +76,11 @@ export interface ProjectSidebarListProps {
 }
 
 /**
- * Unified sidebar `Projects` section:
- * - Projects start expanded so threads are 1 click away.
- * - Hover `+` on every Project header creates a new thread right in that Project.
- * - Each thread shows the Bot's living presence icon on the left (animated + ringed when running/needs-you),
- *   the Provider mark, relative time, hover Archive / `···` menu, and full right-click ContextMenu.
+ * Unified sidebar `Projects` section (below `Bots`, above `Threads`):
+ * - Projects start collapsed by default with the expand caret on the right side (flush-left names).
+ * - Opening a thread in full view automatically expands its parent project so the thread is highlighted.
+ * - Expanded thread items use a clean 2-level layout (Line 1: icon + title + age, Line 2: current activity)
+ *   with no left border, full right-click ContextMenu, and hover Archive / `···` controls.
  */
 export function ProjectSidebarList({
   bots,
@@ -98,7 +98,7 @@ export function ProjectSidebarList({
   const call = useCall();
   const projectsLive = useLive("studio_projects_list", { includeArchived: false }, { pollMs: 15_000 });
   const councilsLive = useLive("councils.list", {}, { pollMs: 15_000 });
-  const [collapsed, setCollapsed] = useState<Set<string>>(readCollapsedProjects);
+  const [expanded, setExpanded] = useState<Set<string>>(readExpandedProjects);
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState("");
   const [renamingId, setRenamingId] = useState<string | null>(null);
@@ -109,6 +109,20 @@ export function ProjectSidebarList({
   const projects = projectsLive.data?.projects ?? [];
   const botsById = useMemo(() => new Map(bots.map((b) => [b.id, b])), [bots]);
   const primaryBotId = useMemo(() => bots.find((b) => b.primary)?.id ?? bots[0]?.id ?? null, [bots]);
+
+  // When the user opens a full thread that belongs to a Project, expand that Project in the sidebar.
+  useEffect(() => {
+    if (!activeThreadId || projects.length === 0) return;
+    const owning = projects.filter((p) => p.threads.some((t) => !t.archived && t.threadId === activeThreadId));
+    if (owning.length === 0) return;
+    setExpanded((prev) => {
+      if (owning.every((p) => prev.has(p.id))) return prev;
+      const next = new Set(prev);
+      for (const p of owning) next.add(p.id);
+      writeExpandedProjects(next);
+      return next;
+    });
+  }, [activeThreadId, projects]);
 
   const groupsByProject = useMemo(() => {
     const byId = new Map((councilsLive.data?.councils ?? []).map((g) => [g.id, g]));
@@ -122,12 +136,12 @@ export function ProjectSidebarList({
     return map;
   }, [projects, councilsLive.data?.councils]);
 
-  const toggleCollapse = useCallback((projectId: string) => {
-    setCollapsed((prev) => {
+  const toggleExpand = useCallback((projectId: string) => {
+    setExpanded((prev) => {
       const next = new Set(prev);
       if (next.has(projectId)) next.delete(projectId);
       else next.add(projectId);
-      writeCollapsedProjects(next);
+      writeExpandedProjects(next);
       return next;
     });
   }, []);
@@ -224,7 +238,7 @@ export function ProjectSidebarList({
   );
 
   return (
-    <section data-testid="projects-sidebar-section" className="mb-1 flex flex-col gap-0.5 px-1">
+    <section data-testid="projects-sidebar-section" className="mt-2 mb-1 flex flex-col gap-0.5 px-1">
       <div className="flex h-7 items-center justify-between px-1.5">
         <span className="text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">
           Projects
@@ -288,15 +302,16 @@ export function ProjectSidebarList({
         const href = projectPath(project.id);
         const isSelected = pathname === href || pathname === `/plugins/studio/studio/${PROJECTS_SUBPATH}/${project.slug}`;
         const projectGroups = groupsByProject.get(project.id) ?? [];
-        const hasChildren = project.threads.length > 0 || projectGroups.length > 0;
-        const isOpen = hasChildren && !collapsed.has(project.id);
+        const activeProjectThreads = project.threads.filter((t) => !t.archived);
+        const hasChildren = activeProjectThreads.length > 0 || projectGroups.length > 0;
+        const isOpen = hasChildren && expanded.has(project.id);
         const isRenaming = renamingId === project.id;
 
-        const anyRunning = project.runningCount > 0 || project.threads.some((t) => isLiveRunning(liveThreads.get(t.threadId)));
-        const anyNeedsYou = project.needsYouCount > 0 || project.threads.some((t) => liveThreads.get(t.threadId)?.hasPendingInteraction);
-        const anyUnread = project.unreadCount > 0 || project.threads.some((t) => liveThreads.get(t.threadId)?.isUnread);
+        const anyRunning = project.runningCount > 0 || activeProjectThreads.some((t) => isLiveRunning(liveThreads.get(t.threadId)));
+        const anyNeedsYou = project.needsYouCount > 0 || activeProjectThreads.some((t) => liveThreads.get(t.threadId)?.hasPendingInteraction);
+        const anyUnread = project.unreadCount > 0 || activeProjectThreads.some((t) => liveThreads.get(t.threadId)?.isUnread);
         const IDLE_FADE_MS = 12 * 3_600_000;
-        const latestActivity = project.threads.reduce((max, t) => Math.max(max, t.updatedAt, liveThreads.get(t.threadId)?.updatedAt ?? 0), project.updatedAt);
+        const latestActivity = activeProjectThreads.reduce((max, t) => Math.max(max, t.updatedAt, liveThreads.get(t.threadId)?.updatedAt ?? 0), project.updatedAt);
         const projectIdle = !isSelected && !anyRunning && !anyNeedsYou && !anyUnread && latestActivity > 0 && now - latestActivity > IDLE_FADE_MS;
 
         return (
@@ -307,23 +322,10 @@ export function ProjectSidebarList({
                   data-testid="project-sidebar-row"
                   data-project-id={project.id}
                   data-studio-no-drag="all"
-                  className={`group/proj flex h-7 items-center gap-1 rounded-md px-1 text-left transition-opacity ${
+                  className={`group/proj flex h-7 items-center gap-1 rounded-md px-1.5 text-left transition-opacity ${
                     isSelected ? "bg-accent text-foreground" : "text-foreground/90 hover:bg-state-hover"
                   } ${projectIdle ? "opacity-50 hover:opacity-100" : ""}`}
                 >
-                  <button
-                    type="button"
-                    aria-label={isOpen ? "Collapse project" : "Expand project"}
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      if (hasChildren) toggleCollapse(project.id);
-                    }}
-                    className={`flex size-4 shrink-0 items-center justify-center rounded text-muted-foreground hover:text-foreground ${
-                      hasChildren ? "" : "pointer-events-none opacity-0"
-                    }`}
-                  >
-                    <Icon name={isOpen ? "ChevronDown" : "ChevronRight"} className="size-3" />
-                  </button>
                   {isRenaming ? (
                     <form
                       onSubmit={(e) => {
@@ -354,14 +356,20 @@ export function ProjectSidebarList({
                       <button
                         type="button"
                         onClick={() => openAppPath(href)}
-                        className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+                        className="flex min-w-0 flex-1 items-center gap-2 text-left"
                       >
-                        <span className="truncate text-[12.5px] font-semibold">{project.name}</span>
-                        {!isOpen && anyNeedsYou ? (
-                          <span aria-label="Needs you" className="size-1.5 shrink-0 rounded-full bg-warning" />
-                        ) : !isOpen && anyRunning ? (
-                          <span aria-label="Running" className="size-2 shrink-0 animate-spin rounded-full border-[1.5px] border-success border-r-transparent" />
-                        ) : null}
+                        <span
+                          className={`size-1.5 shrink-0 rounded-full ${
+                            anyNeedsYou
+                              ? "bg-warning"
+                              : anyRunning
+                                ? "bg-success"
+                                : anyUnread
+                                  ? "bg-primary"
+                                  : "bg-muted-foreground/35"
+                          }`}
+                        />
+                        <span className="truncate text-[12.5px] font-medium">{project.name}</span>
                       </button>
                       <Tooltip label={`New thread in ${project.name}`} side="top">
                         <button
@@ -377,6 +385,19 @@ export function ProjectSidebarList({
                           <Icon name="Plus" className="size-3.5" />
                         </button>
                       </Tooltip>
+                      <button
+                        type="button"
+                        aria-label={isOpen ? "Collapse project" : "Expand project"}
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          if (hasChildren) toggleExpand(project.id);
+                        }}
+                        className={`flex size-5 shrink-0 items-center justify-center rounded text-muted-foreground hover:bg-background/60 hover:text-foreground ${
+                          hasChildren ? "" : "pointer-events-none opacity-0"
+                        }`}
+                      >
+                        <Icon name={isOpen ? "ChevronDown" : "ChevronRight"} className="size-3" />
+                      </button>
                     </>
                   )}
                 </div>
@@ -416,7 +437,7 @@ export function ProjectSidebarList({
             </ContextMenu>
 
             {isOpen ? (
-              <div className="ml-3.5 flex flex-col gap-0.5 border-l border-border/40 pl-1.5 pb-1">
+              <div className="flex flex-col gap-0.5 pl-3 pb-1">
                 {projectGroups.map((group) => {
                   const groupHref = `/plugins/studio/studio/councils/${encodeURIComponent(group.id)}`;
                   const active = pathname === groupHref;
@@ -440,7 +461,7 @@ export function ProjectSidebarList({
                     </button>
                   );
                 })}
-                {project.threads.slice(0, 10).map((thread) => {
+                {activeProjectThreads.slice(0, 10).map((thread) => {
                   const lt = liveThreads.get(thread.threadId);
                   const active = thread.threadId === activeThreadId;
                   const running = thread.status === "running" || isLiveRunning(lt);
@@ -519,15 +540,15 @@ export function ProjectSidebarList({
                             </div>
                             {running ? (
                               <span className="truncate pl-[22px] text-[11px] leading-[15px] text-success">
-                                Working…
+                                {thread.latest ? `Working · ${thread.latest.replace(/[#*_`>]+/g, "").replace(/\s+/g, " ").trim()}` : "Working…"}
                               </span>
                             ) : needsYou ? (
                               <span className="truncate pl-[22px] text-[11px] leading-[15px] text-warning">
-                                Needs you
+                                {thread.latest ? `Needs you · ${thread.latest.replace(/[#*_`>]+/g, "").replace(/\s+/g, " ").trim()}` : "Needs you"}
                               </span>
                             ) : thread.latest ? (
                               <span className="truncate pl-[22px] text-[11px] leading-[15px] text-muted-foreground/70">
-                                {thread.latest}
+                                {thread.latest.replace(/[#*_`>]+/g, "").replace(/\s+/g, " ").trim()}
                               </span>
                             ) : null}
                           </button>

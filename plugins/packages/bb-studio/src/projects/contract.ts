@@ -9,10 +9,49 @@ export const studioProjectThreadView = z.object({
   botId: z.string().nullable(),
   botName: z.string().nullable(),
   status: z.enum(["running", "needs-you", "failed", "idle"]),
+  archived: z.boolean(),
   unread: z.boolean(),
   updatedAt: z.number(),
   latest: z.string().nullable(),
   attachedAt: z.number(),
+});
+
+export const studioProjectNoteView = z.object({
+  id: z.string(),
+  projectId: z.string(),
+  title: z.string(),
+  body: z.string(),
+  isTask: z.boolean(),
+  done: z.boolean(),
+  pinned: z.boolean(),
+  linkedThreadId: z.string().nullable(),
+  createdAt: z.number(),
+  updatedAt: z.number(),
+});
+
+export const studioProjectDigestEntry = z.object({
+  time: z.number(),
+  summary: z.string(),
+  kind: z.enum(["worklog", "tool", "message"]),
+});
+
+export const studioProjectTranscriptMessage = z.object({
+  id: z.string(),
+  role: z.enum(["user", "assistant"]),
+  author: z.string(),
+  text: z.string(),
+  tools: z.array(z.string()),
+  createdAt: z.number(),
+});
+
+export const studioProjectThreadPreview = z.object({
+  threadId: z.string(),
+  status: z.enum(["running", "needs-you", "failed", "idle"]),
+  archived: z.boolean(),
+  currentActivity: z.string().nullable(),
+  pendingPrompt: z.string().nullable(),
+  digest: z.array(studioProjectDigestEntry),
+  messages: z.array(studioProjectTranscriptMessage),
 });
 
 export const studioProjectItemView = z.object({
@@ -69,6 +108,7 @@ export const studioProjectDetail = studioProjectSummary.extend({
   items: z.array(studioProjectItemView),
   repos: z.array(studioProjectRepoView),
   worklog: z.array(studioProjectWorklogView),
+  notes: z.array(studioProjectNoteView),
 });
 
 export const studioProjectRef = z.object({
@@ -86,6 +126,10 @@ export type StudioProjectThreadView = z.infer<typeof studioProjectThreadView>;
 export type StudioProjectItemView = z.infer<typeof studioProjectItemView>;
 export type StudioProjectRepoView = z.infer<typeof studioProjectRepoView>;
 export type StudioProjectWorklogView = z.infer<typeof studioProjectWorklogView>;
+export type StudioProjectNoteView = z.infer<typeof studioProjectNoteView>;
+export type StudioProjectDigestEntry = z.infer<typeof studioProjectDigestEntry>;
+export type StudioProjectTranscriptMessage = z.infer<typeof studioProjectTranscriptMessage>;
+export type StudioProjectThreadPreview = z.infer<typeof studioProjectThreadPreview>;
 
 export const studioProjectsSchemas = {
   /** Lists Studio Projects (summaries + live threads across all Bots). */
@@ -190,9 +234,58 @@ export const studioProjectsSchemas = {
     input: z.object({ projectId }),
     output: z.object({ statusSummary: z.string() }),
   },
-  /** Sends an inline follow-up reply directly to a thread from the Project Command Center. */
+  /** Sends an inline follow-up reply directly to a thread from the Project Workbench. */
   studio_projects_reply_thread: {
     input: z.object({ threadId, text: z.string().trim().min(1).max(20_000) }),
+    output: z.object({ ok: z.literal(true) }),
+  },
+  /** Returns a bounded activity digest + recent chat transcript for one thread in a Project. */
+  studio_projects_thread_preview: {
+    input: z.object({
+      projectId,
+      threadId,
+      limit: z.number().int().min(1).max(40).optional(),
+    }),
+    output: z.object({ preview: studioProjectThreadPreview }),
+  },
+  /** Archives or unarchives a thread from the Project Workbench. */
+  studio_projects_thread_archive: {
+    input: z.object({ threadId, archived: z.boolean() }),
+    output: z.object({ ok: z.literal(true) }),
+  },
+  /** Stops a running thread from the Project Workbench. */
+  studio_projects_thread_stop: {
+    input: z.object({ threadId }),
+    output: z.object({ ok: z.literal(true) }),
+  },
+  /** Creates a user-authored Project Note (or Task when isTask=true). */
+  studio_projects_note_create: {
+    input: z.object({
+      projectId,
+      title: z.string().trim().min(1).max(300),
+      body: z.string().max(20_000).optional(),
+      isTask: z.boolean().optional(),
+      pinned: z.boolean().optional(),
+      linkedThreadId: threadId.nullable().optional(),
+    }),
+    output: z.object({ note: studioProjectNoteView }),
+  },
+  /** Updates a Project Note's title, body, task status, completion, pin, or linked thread. */
+  studio_projects_note_update: {
+    input: z.object({
+      noteId: z.string().min(1).max(120),
+      title: z.string().trim().min(1).max(300).optional(),
+      body: z.string().max(20_000).optional(),
+      isTask: z.boolean().optional(),
+      done: z.boolean().optional(),
+      pinned: z.boolean().optional(),
+      linkedThreadId: threadId.nullable().optional(),
+    }),
+    output: z.object({ note: studioProjectNoteView }),
+  },
+  /** Deletes a Project Note. */
+  studio_projects_note_delete: {
+    input: z.object({ noteId: z.string().min(1).max(120) }),
     output: z.object({ ok: z.literal(true) }),
   },
 } as const;

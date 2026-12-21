@@ -67,24 +67,40 @@ export function setupStudioProjects(deps: SetupStudioProjectsDeps) {
     const out = new Map<string, LiveThreadFact>();
     if (threadIds.length === 0) return out;
     const wanted = new Set(threadIds);
-    // Fast lookup from BB threads list
-    let listed: Array<{ id: string; title?: string | null; status?: string | null; updatedAt?: number | null; lastMessagePreview?: string | null }> = [];
-    try {
-      const res = await bb.sdk.threads.list({ archived: false });
-      listed = res as unknown as typeof listed;
-    } catch {
-      listed = [];
-    }
-    const byId = new Map(listed.map((t) => [t.id, t]));
+    type RawThread = {
+      id: string;
+      title?: string | null;
+      status?: string | null;
+      updatedAt?: number | null;
+      archivedAt?: number | null;
+      isArchived?: boolean | null;
+      hasPendingInteraction?: boolean | null;
+      isUnread?: boolean | null;
+      lastMessagePreview?: string | null;
+    };
+    const [activeList, archivedList] = await Promise.all([
+      bb.sdk.threads.list({ archived: false }).catch(() => [] as unknown[]) as Promise<RawThread[]>,
+      bb.sdk.threads.list({ archived: true }).catch(() => [] as unknown[]) as Promise<RawThread[]>,
+    ]);
+    const byId = new Map<string, { raw: RawThread; archived: boolean }>();
+    for (const t of archivedList) byId.set(t.id, { raw: t, archived: true });
+    for (const t of activeList) byId.set(t.id, { raw: t, archived: Boolean(t.archivedAt || t.isArchived) });
+
     for (const threadId of wanted) {
       const rec = botThreads.store.get(threadId);
-      const raw = byId.get(threadId);
+      const entry = byId.get(threadId);
+      const raw = entry?.raw;
+      const archived = entry ? entry.archived : false;
       const botId = rec?.botId ?? bots.forThread(threadId)?.id ?? conversationBot(threadId);
       const rawStatus = raw?.status ?? "";
       let status: LiveThreadFact["status"] = "idle";
-      if (rawStatus === "running" || rawStatus === "working" || rawStatus === "active") status = "running";
-      else if (rawStatus === "failed" || rawStatus === "error") status = "failed";
-      else if (rawStatus === "waiting_for_input" || rawStatus === "needs_attention") status = "needs-you";
+      if (raw?.hasPendingInteraction || rawStatus === "waiting_for_input" || rawStatus === "needs_attention") {
+        status = "needs-you";
+      } else if (rawStatus === "running" || rawStatus === "working" || rawStatus === "active") {
+        status = "running";
+      } else if (rawStatus === "failed" || rawStatus === "error") {
+        status = "failed";
+      }
       const updatedAt = raw?.updatedAt ?? rec?.updatedAt ?? Date.now();
       const title = raw?.title?.trim() || rec?.title?.trim() || threadId;
       out.set(threadId, {
@@ -93,7 +109,8 @@ export function setupStudioProjects(deps: SetupStudioProjectsDeps) {
         botId,
         botName: botName(botId),
         status,
-        unread: false,
+        archived,
+        unread: Boolean(raw?.isUnread),
         updatedAt,
         latest: raw?.lastMessagePreview?.trim() || null,
       });
@@ -235,6 +252,158 @@ export function setupStudioProjects(deps: SetupStudioProjectsDeps) {
         input: [{ type: "text", text, mentions: [] }],
       });
       changed();
+      return { ok: true as const };
+    },
+    studio_projects_thread_archive: async ({ threadId, archived }: { threadId: string; archived: boolean }) => {
+      if (archived) await bb.sdk.threads.archive({ threadId });
+      else await bb.sdk.threads.unarchive({ threadId });
+      changed();
+      return { ok: true as const };
+    },
+    studio_projects_thread_stop: async ({ threadId }: { threadId: string }) => {
+      await bb.sdk.threads.stop({ threadId });
+      changed();
+      return { ok: true as const };
+    },
+    studio_projects_thread_preview: async ({
+      projectId,
+      threadId,
+      limit = 16,
+    }: {
+      projectId: string;
+      threadId: string;
+      limit?: number;
+    }) => {
+      const facts = await resolveThreads([threadId]);
+      const fact = facts.get(threadId);
+      const botDisplay = fact?.botName ?? "Assistant";
+      const timeline = await bb.sdk.threads
+        .timeline({ threadId, segmentLimit: "8", includeNestedRows: "true" })
+        .catch(() => null);
+
+      const messages: Array<{
+        id: string;
+        role: "user" | "assistant";
+        author: string;
+        text: string;
+        tools: string[];
+        createdAt: number;
+      }> = [];
+      const digest: Array<{ time: number; summary: string; kind: "worklog" | "tool" | "message" }> = [];
+      let pendingPrompt: string | null = null;
+      let currentActivity: string | null = fact?.latest ?? null;
+      let pendingTools: string[] = [];
+
+      const cleanSnippet = (s: string, max = 220) =>
+        s
+          .replace(/^::[a-z0-9_-]+\{[^}]*\}\s*$/gim, "")
+          .replace(/::[a-z0-9_-]+\{[^}]*\}/gi, "")
+          .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
+          .replace(/[#*_`>]+/g, "")
+          .replace(/\s+/g, " ")
+          .trim()
+          .slice(0, max);
+
+      const visit = (rows: readonly Record<string, unknown>[]) => {
+        for (const row of rows) {
+          if (row.kind === "turn" && Array.isArray(row.children)) {
+            visit(row.children as Record<string, unknown>[]);
+            continue;
+          }
+          if (row.kind === "work") {
+            const wk = typeof row.workKind === "string" ? row.workKind : "";
+            const title = typeof row.title === "string" && row.title.trim() ? row.title.trim() : null;
+            const summary = typeof row.summary === "string" && row.summary.trim() ? row.summary.trim() : null;
+            const toolName = typeof row.toolName === "string" && row.toolName.trim() ? row.toolName.trim() : null;
+            const command = typeof row.command === "string" && row.command.trim() ? row.command.trim().split(/\s+/).slice(0, 3).join(" ").slice(0, 36) : null;
+            const label = title || toolName || (summary ? summary.slice(0, 48) : null) || command || wk;
+            if (label) pendingTools.push(label);
+            if (row.status === "pending") {
+              if (wk === "question" || wk === "approval" || wk === "form") {
+                const q = summary || title || label || "Waiting for your input";
+                pendingPrompt = q;
+                currentActivity = q;
+              } else if (label) {
+                currentActivity = `Running ${label}`;
+              }
+            }
+            continue;
+          }
+          if (row.kind === "conversation") {
+            const role = row.role === "user" ? "user" : "assistant";
+            const rawText = typeof row.text === "string" ? row.text.trim() : "";
+            const createdAt = typeof row.createdAt === "number" ? row.createdAt : Date.now();
+            const id = typeof row.id === "string" ? row.id : `${createdAt}-${messages.length}`;
+            if (rawText || pendingTools.length > 0) {
+              messages.push({
+                id,
+                role,
+                author: role === "user" ? "You" : botDisplay,
+                text: rawText.replace(/^::[a-z0-9_-]+\{[^}]*\}\s*$/gim, "").trim().slice(0, 1400),
+                tools: role === "assistant" ? [...new Set(pendingTools)].slice(0, 3) : [],
+                createdAt,
+              });
+              if (role === "assistant" && rawText) {
+                const snip = cleanSnippet(rawText, 180);
+                if (snip) {
+                  digest.push({ time: createdAt, summary: snip, kind: "message" });
+                  if (!pendingPrompt) currentActivity = snip;
+                }
+              }
+              pendingTools = [];
+            }
+          }
+        }
+      };
+
+      if (timeline && "rows" in timeline && Array.isArray(timeline.rows)) {
+        visit(timeline.rows as unknown as Record<string, unknown>[]);
+      }
+
+      const worklog = store.worklogForThread(projectId, threadId, 6);
+      const mergedDigest: typeof digest = [
+        ...worklog.map((w) => ({ time: w.createdAt, summary: cleanSnippet(w.summary, 180), kind: "worklog" as const })),
+        ...digest.slice(-6).reverse(),
+      ]
+        .filter((item) => item.summary.length > 0)
+        .filter((item, idx, arr) => arr.findIndex((other) => other.summary === item.summary) === idx)
+        .sort((a, b) => b.time - a.time)
+        .slice(0, 5);
+
+      return {
+        preview: {
+          threadId,
+          status: pendingPrompt ? "needs-you" : (fact?.status ?? "idle"),
+          archived: Boolean(fact?.archived),
+          currentActivity,
+          pendingPrompt,
+          digest: mergedDigest,
+          messages: messages.slice(-limit),
+        },
+      };
+    },
+    studio_projects_note_create: (input: {
+      projectId: string;
+      title: string;
+      body?: string;
+      isTask?: boolean;
+      pinned?: boolean;
+      linkedThreadId?: string | null;
+    }) => ({ note: store.createNote(input) }),
+    studio_projects_note_update: (input: {
+      noteId: string;
+      title?: string;
+      body?: string;
+      isTask?: boolean;
+      done?: boolean;
+      pinned?: boolean;
+      linkedThreadId?: string | null;
+    }) => {
+      const { noteId, ...patch } = input;
+      return { note: store.updateNote(noteId, patch) };
+    },
+    studio_projects_note_delete: ({ noteId }: { noteId: string }) => {
+      store.deleteNote(noteId);
       return { ok: true as const };
     },
   };

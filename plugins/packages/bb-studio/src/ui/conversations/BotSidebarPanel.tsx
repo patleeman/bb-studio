@@ -1282,24 +1282,7 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
         {editingBot ? <EditSpace key={editingBot.id} bot={editingBot} bots={bots} stage={stage} onClose={() => setEditing(null)} /> : null}
         {editingInSidebar ? null : (
           <div data-testid="bot-groups" className="flex flex-col pb-2">
-            <ProjectSidebarList
-              bots={bots}
-              live={live}
-              providers={providers}
-              now={now}
-              activeThreadId={activeThreadId}
-              onOpenThread={(threadId) => {
-                openThread(threadId, null);
-                onNavigate();
-              }}
-              onPrefetchThread={prefetchThread}
-              onArchiveThread={handleArchiveThread}
-              onDeleteThread={handleDeleteThread}
-              onNewThreadInProject={(projectId) => {
-                toPanel(`projects/${encodeURIComponent(projectId)}`);
-              }}
-            />
-            <div className="mt-1 flex h-7 items-center justify-between px-2">
+            <div className="mt-0.5 flex h-7 items-center justify-between px-2">
               <span className="text-[11px] font-semibold tracking-wide text-muted-foreground uppercase">Bots</span>
             </div>
             {bots.map((space, index) => {
@@ -1370,6 +1353,23 @@ export function BotSidebarPanel({ onNavigate, activeThreadId }: Pick<PluginThrea
               />
               );
             })}
+            <ProjectSidebarList
+              bots={bots}
+              live={live}
+              providers={providers}
+              now={now}
+              activeThreadId={activeThreadId}
+              onOpenThread={(threadId) => {
+                openThread(threadId, null);
+                onNavigate();
+              }}
+              onPrefetchThread={prefetchThread}
+              onArchiveThread={handleArchiveThread}
+              onDeleteThread={handleDeleteThread}
+              onNewThreadInProject={(projectId) => {
+                toPanel(`projects/${encodeURIComponent(projectId)}`);
+              }}
+            />
             <UnassignedThreadsSection
               bots={bots}
               botThreads={allBotThreads}

@@ -4,12 +4,9 @@ struct ProjectsListView: View {
     let bot: BotSpace
     @ObservedObject var store: BotSpacesStore
     @EnvironmentObject private var app: AppModel
-    @ObservedObject private var router = Router.shared
     @StateObject private var projects = StudioProjectsStore()
     @State private var showingNew = false
     @State private var newName = ""
-    @State private var newBrief = ""
-    @State private var selectedProjectId: String?
 
     var body: some View {
         List {
@@ -18,7 +15,7 @@ struct ProjectsListView: View {
                     ContentUnavailableView {
                         Label("No Projects Yet", systemImage: "square.stack.3d.up")
                     } description: {
-                        Text("Projects tie briefs, docs, repos, and live threads together across any Bot.")
+                        Text("Projects bring threads, notes, and automations together across any Bot.")
                     } actions: {
                         Button("New Project") { showingNew = true }
                             .buttonStyle(.borderedProminent)
@@ -59,10 +56,6 @@ struct ProjectsListView: View {
                     Section("Name") {
                         TextField("Project name", text: $newName)
                     }
-                    Section("Brief (optional)") {
-                        TextField("Goals, key context, constraints…", text: $newBrief, axis: .vertical)
-                            .lineLimit(3...8)
-                    }
                 }
                 .navigationTitle("New Project")
                 .navigationBarTitleDisplayMode(.inline)
@@ -74,12 +67,10 @@ struct ProjectsListView: View {
                         Button("Create") {
                             let name = newName.trimmingCharacters(in: .whitespacesAndNewlines)
                             guard !name.isEmpty else { return }
-                            let brief = newBrief
                             showingNew = false
                             newName = ""
-                            newBrief = ""
                             Task {
-                                _ = await projects.create(name: name, brief: brief, client: app.client)
+                                _ = await projects.create(name: name, client: app.client)
                             }
                         }
                         .disabled(newName.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
@@ -102,44 +93,28 @@ private struct ProjectSummaryRow: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
-                Circle()
-                    .fill(statusColor)
-                    .frame(width: 8, height: 8)
-                Text(project.icon.map { "\($0) \(project.name)" } ?? project.name)
-                    .font(.headline)
-                    .lineLimit(1)
-                Spacer()
-                if project.runningCount > 0 {
-                    Text("\(project.runningCount) live")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.green)
-                } else if project.threadCount > 0 {
-                    Text("\(project.threadCount)")
-                        .font(.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-            if !project.statusSummary.isEmpty {
-                Text(project.statusSummary)
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
-            } else {
-                Text("\(project.itemCount) doc\(project.itemCount == 1 ? "" : "s") · \(project.repoCount) repo\(project.repoCount == 1 ? "" : "s")")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            }
+        HStack(spacing: 10) {
+            Circle()
+                .fill(statusColor)
+                .frame(width: 8, height: 8)
+            Text(project.name)
+                .font(.headline)
+                .lineLimit(1)
         }
         .padding(.vertical, 3)
     }
 }
 
 struct ProjectDetailView: View {
-    enum Tab: String, CaseIterable {
-        case overview = "Overview"
-        case context = "Context"
+    enum SectionTab: String, CaseIterable {
+        case threads = "Threads"
+        case notes = "Notes"
+        case automations = "Automations"
+    }
+
+    enum ThreadScope: String, CaseIterable {
+        case active = "Active"
+        case archived = "Archived"
     }
 
     let projectId: String
@@ -149,12 +124,18 @@ struct ProjectDetailView: View {
     @ObservedObject private var router = Router.shared
 
     @State private var detail: StudioProjectDetail?
+    @State private var automations: [StudioProjectAutomationRow] = []
     @State private var loading = true
-    @State private var tab: Tab = .overview
-    @State private var briefDraft = ""
-    @State private var briefDirty = false
-    @State private var noteDraft = ""
-    @State private var refreshing = false
+    @State private var tab: SectionTab = .threads
+    @State private var threadScope: ThreadScope = .active
+    @State private var inspectingThread: StudioProjectThreadView?
+    @State private var showRefsSheet = false
+
+    // Unified Notes / Tasks state
+    @State private var quickNote = ""
+    @State private var quickIsTask = false
+    @State private var tasksOnly = false
+    @State private var editingNote: StudioProjectNoteView?
 
     var body: some View {
         Group {
@@ -162,7 +143,7 @@ struct ProjectDetailView: View {
                 List {
                     Section {
                         Picker("Section", selection: $tab) {
-                            ForEach(Tab.allCases, id: \.self) { t in
+                            ForEach(SectionTab.allCases, id: \.self) { t in
                                 Text(t.rawValue).tag(t)
                             }
                         }
@@ -171,28 +152,57 @@ struct ProjectDetailView: View {
                     .listRowBackground(Color.clear)
                     .listRowInsets(EdgeInsets(top: 4, leading: 0, bottom: 4, trailing: 0))
 
-                    if tab == .overview {
-                        overviewSections(project)
-                    } else {
-                        contextSections(project)
+                    switch tab {
+                    case .threads:
+                        threadsSections(project)
+                    case .notes:
+                        notesSections(project)
+                    case .automations:
+                        automationsSections(project)
                     }
                 }
                 .scrollContentBackground(.hidden)
                 .navigationTitle(project.name)
                 .toolbar {
-                    ToolbarItem(placement: .primaryAction) {
+                    ToolbarItemGroup(placement: .primaryAction) {
                         Button {
-                            Task { await refreshStatus() }
+                            showRefsSheet = true
                         } label: {
-                            if refreshing {
-                                ProgressView()
-                            } else {
-                                Image(systemName: "arrow.clockwise")
-                            }
+                            Image(systemName: "doc.text")
                         }
-                        .disabled(refreshing)
-                        .accessibilityLabel("Refresh Project Status")
+                        .accessibilityLabel("Repos and Docs")
+
+                        Button {
+                            router.newConversation(botId: bot.id)
+                        } label: {
+                            Image(systemName: "plus")
+                        }
+                        .accessibilityLabel("New Thread")
                     }
+                }
+                .sheet(item: $inspectingThread) { thread in
+                    ProjectThreadPreviewSheet(
+                        projectId: project.id,
+                        thread: thread,
+                        onOpenFull: {
+                            inspectingThread = nil
+                            router.openConversation(thread.threadId)
+                        },
+                        onChanged: {
+                            Task { await load() }
+                        }
+                    )
+                }
+                .sheet(item: $editingNote) { note in
+                    ProjectNoteEditorSheet(note: note) { title, body in
+                        Task {
+                            _ = try? await app.client.studioProjectNoteUpdate(noteId: note.id, title: title, body: body)
+                            await load()
+                        }
+                    }
+                }
+                .sheet(isPresented: $showRefsSheet) {
+                    ProjectRefsSheet(project: project)
                 }
             } else if loading {
                 ProgressView("Loading Project…")
@@ -209,90 +219,101 @@ struct ProjectDetailView: View {
     }
 
     @ViewBuilder
-    private func overviewSections(_ project: StudioProjectDetail) -> some View {
-        Section("Current Status") {
-            Text(project.statusSummary.isEmpty ? "No status summary yet. Tap refresh to synthesize one." : project.statusSummary)
-                .font(.subheadline)
-                .foregroundStyle(project.statusSummary.isEmpty ? .secondary : .primary)
-        }
+    private func threadsSections(_ project: StudioProjectDetail) -> some View {
+        let filtered = project.threads.filter { threadScope == .archived ? $0.isArchived : !$0.isArchived }
 
-        Section("Threads (\(project.threads.count))") {
-            if project.threads.isEmpty {
-                Text("No threads attached yet.")
+        Section {
+            Picker("Threads", selection: $threadScope) {
+                ForEach(ThreadScope.allCases, id: \.self) { scope in
+                    Text(scope.rawValue).tag(scope)
+                }
+            }
+            .pickerStyle(.segmented)
+        }
+        .listRowBackground(Color.clear)
+        .listRowInsets(EdgeInsets(top: 0, leading: 0, bottom: 2, trailing: 0))
+
+        Section {
+            if filtered.isEmpty {
+                Text(threadScope == .archived ? "No archived threads in this project." : "No active threads yet.")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
             } else {
-                ForEach(project.threads) { thread in
+                ForEach(filtered) { thread in
                     Button {
-                        router.openConversation(thread.threadId)
+                        inspectingThread = thread
                     } label: {
-                        HStack(spacing: 8) {
+                        HStack(spacing: 10) {
                             Circle()
-                                .fill(threadColor(thread.status))
+                                .fill(threadColor(thread))
                                 .frame(width: 7, height: 7)
-                            VStack(alignment: .leading, spacing: 2) {
+                            VStack(alignment: .leading, spacing: 3) {
                                 HStack(spacing: 6) {
                                     Text(thread.title)
-                                        .font(.subheadline.weight(.medium))
+                                        .font(.subheadline.weight(.semibold))
                                         .foregroundStyle(.primary)
                                         .lineLimit(1)
                                     if let botName = thread.botName {
                                         Text(botName)
                                             .font(.caption2)
-                                            .padding(.horizontal, 6)
-                                            .padding(.vertical, 2)
-                                            .background(Color.secondary.opacity(0.15), in: Capsule())
                                             .foregroundStyle(.secondary)
                                     }
                                 }
-                                if let latest = thread.latest, !latest.isEmpty {
-                                    Text(latest)
-                                        .font(.caption)
-                                        .foregroundStyle(.secondary)
-                                        .lineLimit(1)
-                                }
+                                Text(activityLine(thread))
+                                    .font(.caption)
+                                    .foregroundStyle(thread.status == "needs-you" ? .orange : (thread.status == "running" ? .green : .secondary))
+                                    .lineLimit(1)
                             }
                             Spacer()
                             Image(systemName: "chevron.right")
                                 .font(.caption2)
                                 .foregroundStyle(.tertiary)
                         }
+                        .padding(.vertical, 2)
                     }
-                }
-            }
-        }
-
-        if !project.repos.isEmpty {
-            Section("Linked Repos") {
-                ForEach(project.repos) { repo in
-                    Label(repo.repoName, systemImage: "folder")
-                        .font(.subheadline)
-                }
-            }
-        }
-
-        Section("Recent Work Log") {
-            HStack {
-                TextField("Log a milestone or note…", text: $noteDraft)
-                Button("Log") {
-                    let text = noteDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !text.isEmpty else { return }
-                    noteDraft = ""
-                    Task {
-                        _ = try? await app.client.studioProjectLogWork(projectId: project.id, summary: text)
-                        await load()
+                    .swipeActions(edge: .trailing) {
+                        Button {
+                            Task {
+                                try? await app.client.studioProjectThreadArchive(threadId: thread.threadId, archived: !thread.isArchived)
+                                await load()
+                            }
+                        } label: {
+                            Label(thread.isArchived ? "Restore" : "Archive", systemImage: thread.isArchived ? "tray.and.arrow.up" : "archivebox")
+                        }
+                        .tint(.indigo)
                     }
-                }
-                .disabled(noteDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
-            }
-            ForEach(project.worklog) { entry in
-                VStack(alignment: .leading, spacing: 2) {
-                    Text(entry.summary)
-                        .font(.subheadline)
-                    if let botName = entry.botName {
-                        Text(botName)
-                            .font(.caption2)
-                            .foregroundStyle(.secondary)
+                    .contextMenu {
+                        Button {
+                            router.openConversation(thread.threadId)
+                        } label: {
+                            Label("Open Full Thread", systemImage: "arrow.up.right")
+                        }
+                        if thread.status == "running" {
+                            Button {
+                                Task {
+                                    try? await app.client.studioProjectThreadStop(threadId: thread.threadId)
+                                    await load()
+                                }
+                            } label: {
+                                Label("Stop", systemImage: "stop.circle")
+                            }
+                        }
+                        Button {
+                            Task {
+                                try? await app.client.studioProjectThreadArchive(threadId: thread.threadId, archived: !thread.isArchived)
+                                await load()
+                            }
+                        } label: {
+                            Label(thread.isArchived ? "Unarchive" : "Archive", systemImage: "archivebox")
+                        }
+                        Button(role: .destructive) {
+                            Task {
+                                try? await app.client.studioProjectDetachThread(projectId: project.id, threadId: thread.threadId)
+                                await load()
+                            }
+                        } label: {
+                            Label("Remove from Project", systemImage: "minus.circle")
+                        }
                     }
                 }
             }
@@ -300,63 +321,123 @@ struct ProjectDetailView: View {
     }
 
     @ViewBuilder
-    private func contextSections(_ project: StudioProjectDetail) -> some View {
+    private func notesSections(_ project: StudioProjectDetail) -> some View {
+        let allNotes = project.notes ?? []
+        let shownNotes = tasksOnly ? allNotes.filter(\.isTask) : allNotes
+
         Section {
-            TextEditor(text: Binding(
-                get: { briefDraft },
-                set: {
-                    briefDraft = $0
-                    briefDirty = true
+            HStack(spacing: 8) {
+                Button {
+                    quickIsTask.toggle()
+                } label: {
+                    Image(systemName: quickIsTask ? "checkmark.square.fill" : "square")
+                        .foregroundStyle(quickIsTask ? .orange : .secondary)
                 }
-            ))
-            .frame(minHeight: 140)
-            .font(.footnote.monospaced())
-            if briefDirty {
-                Button("Save Brief") {
-                    Task {
-                        if let updated = try? await app.client.studioProjectUpdate(project.id, brief: briefDraft) {
-                            detail = updated
-                            briefDirty = false
+                .buttonStyle(.plain)
+
+                TextField("Jot a note ([] for a task)…", text: $quickNote)
+                    .submitLabel(.done)
+                    .onSubmit { addQuickNote(project.id) }
+
+                if !quickNote.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    Button("Add") { addQuickNote(project.id) }
+                        .font(.subheadline.weight(.medium))
+                }
+            }
+
+            Toggle("Tasks only", isOn: $tasksOnly)
+                .font(.caption)
+        }
+
+        Section {
+            if shownNotes.isEmpty {
+                Text(tasksOnly ? "No tasks yet." : "Jot down your own notes or tasks here.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(shownNotes) { note in
+                    HStack(alignment: .top, spacing: 10) {
+                        if note.isTask {
+                            Button {
+                                Task {
+                                    _ = try? await app.client.studioProjectNoteUpdate(noteId: note.id, done: !note.done)
+                                    await load()
+                                }
+                            } label: {
+                                Image(systemName: note.done ? "checkmark.square.fill" : "square")
+                                    .foregroundStyle(note.done ? .secondary : .primary)
+                            }
+                            .buttonStyle(.plain)
+                            .padding(.top, 2)
+                        } else {
+                            Circle()
+                                .fill(Color.secondary.opacity(0.45))
+                                .frame(width: 6, height: 6)
+                                .padding(.top, 7)
+                        }
+
+                        VStack(alignment: .leading, spacing: 3) {
+                            HStack(spacing: 6) {
+                                Text(note.title)
+                                    .font(.subheadline.weight(.medium))
+                                    .strikethrough(note.done)
+                                    .foregroundStyle(note.done ? .secondary : .primary)
+                                if note.pinned {
+                                    Text("PINNED")
+                                        .font(.caption2.monospaced())
+                                        .foregroundStyle(.orange)
+                                }
+                            }
+                            if !note.body.isEmpty {
+                                Text(note.body)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(2)
+                            }
+                        }
+                        Spacer()
+                    }
+                    .contentShape(Rectangle())
+                    .onTapGesture { editingNote = note }
+                    .swipeActions(edge: .trailing) {
+                        Button(role: .destructive) {
+                            Task {
+                                try? await app.client.studioProjectNoteDelete(noteId: note.id)
+                                await load()
+                            }
+                        } label: {
+                            Label("Delete", systemImage: "trash")
                         }
                     }
-                }
-            }
-        } header: {
-            Text("Project Brief")
-        }
-
-        Section("Attached Docs (\(project.items.count))") {
-            if project.items.isEmpty {
-                Text("Docs created in attached threads automatically appear here.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            } else {
-                ForEach(project.items) { item in
-                    HStack {
-                        Text(item.kind.uppercased())
-                            .font(.caption2.weight(.semibold))
-                            .padding(.horizontal, 6)
-                            .padding(.vertical, 2)
-                            .background(Color.secondary.opacity(0.15), in: Capsule())
-                        Text(item.title)
-                            .font(.subheadline)
-                            .lineLimit(1)
-                    }
-                }
-            }
-        }
-
-        Section("Linked Repos (\(project.repos.count))") {
-            if project.repos.isEmpty {
-                Text("No repos linked yet.")
-                    .font(.subheadline)
-                    .foregroundStyle(.secondary)
-            } else {
-                ForEach(project.repos) { repo in
-                    VStack(alignment: .leading, spacing: 2) {
-                        Text(repo.repoName).font(.subheadline.weight(.medium))
-                        if let path = repo.repoPath, !path.isEmpty {
-                            Text(path).font(.caption2.monospaced()).foregroundStyle(.secondary)
+                    .contextMenu {
+                        Button {
+                            editingNote = note
+                        } label: {
+                            Label("Edit", systemImage: "pencil")
+                        }
+                        Button {
+                            Task {
+                                _ = try? await app.client.studioProjectNoteUpdate(noteId: note.id, isTask: !note.isTask)
+                                await load()
+                            }
+                        } label: {
+                            Label(note.isTask ? "Remove Task Status" : "Turn into Task", systemImage: "checklist")
+                        }
+                        Button {
+                            Task {
+                                _ = try? await app.client.studioProjectNoteUpdate(noteId: note.id, pinned: !note.pinned)
+                                await load()
+                            }
+                        } label: {
+                            Label(note.pinned ? "Unpin" : "Pin to Top", systemImage: "pin")
+                        }
+                        Button(role: .destructive) {
+                            Task {
+                                try? await app.client.studioProjectNoteDelete(noteId: note.id)
+                                await load()
+                            }
+                        } label: {
+                            Label("Delete", systemImage: "trash")
                         }
                     }
                 }
@@ -364,8 +445,72 @@ struct ProjectDetailView: View {
         }
     }
 
-    private func threadColor(_ status: String) -> Color {
-        switch status {
+    @ViewBuilder
+    private func automationsSections(_ project: StudioProjectDetail) -> some View {
+        let projectThreadIds = Set(project.threads.map(\.threadId))
+        let threadsById = Dictionary(uniqueKeysWithValues: project.threads.map { ($0.threadId, $0) })
+        let direct = automations.filter { row in
+            guard let tid = row.threadId else { return false }
+            return projectThreadIds.contains(tid)
+        }
+        let shown = direct.isEmpty ? automations : direct
+
+        Section {
+            if shown.isEmpty {
+                Text("No upcoming automations scheduled.")
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+            } else {
+                ForEach(shown) { auto in
+                    VStack(alignment: .leading, spacing: 4) {
+                        HStack(spacing: 8) {
+                            Circle()
+                                .fill(auto.status == "active" ? Color.green : Color.secondary.opacity(0.45))
+                                .frame(width: 7, height: 7)
+                            Text(auto.name)
+                                .font(.subheadline.weight(.medium))
+                        }
+                        if let tid = auto.threadId {
+                            Button {
+                                router.openConversation(tid)
+                            } label: {
+                                Text("↳ \(threadsById[tid]?.title ?? tid)")
+                                    .font(.caption.monospaced())
+                                    .foregroundStyle(.secondary)
+                            }
+                            .buttonStyle(.plain)
+                        }
+                        Text("\(auto.when)\(auto.lastRun.map { " · \($0.uppercased())" } ?? "")")
+                            .font(.caption2.monospaced())
+                            .foregroundStyle(.tertiary)
+                    }
+                    .padding(.vertical, 2)
+                }
+            }
+        }
+    }
+
+    private func addQuickNote(_ projectId: String) {
+        var text = quickNote.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { return }
+        var isTask = quickIsTask
+        if text.hasPrefix("[] ") {
+            isTask = true
+            text = String(text.dropFirst(3))
+        } else if text.hasPrefix("[ ] ") {
+            isTask = true
+            text = String(text.dropFirst(4))
+        }
+        quickNote = ""
+        Task {
+            _ = try? await app.client.studioProjectNoteCreate(projectId: projectId, title: text, isTask: isTask)
+            await load()
+        }
+    }
+
+    private func threadColor(_ thread: StudioProjectThreadView) -> Color {
+        if thread.isArchived { return .secondary.opacity(0.4) }
+        switch thread.status {
         case "needs-you": return .orange
         case "running": return .green
         case "failed": return .red
@@ -373,19 +518,254 @@ struct ProjectDetailView: View {
         }
     }
 
+    private func activityLine(_ thread: StudioProjectThreadView) -> String {
+        let cleaned = (thread.latest ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        if thread.status == "needs-you" {
+            return cleaned.isEmpty ? "Needs you" : "Needs you · \(cleaned)"
+        }
+        if thread.status == "running" {
+            return cleaned.isEmpty ? "Working…" : "Working · \(cleaned)"
+        }
+        return cleaned.isEmpty ? "Idle" : cleaned
+    }
+
     private func load() async {
         loading = detail == nil
-        if let loaded = try? await app.client.studioProjectGet(projectId) {
-            detail = loaded
-            if !briefDirty { briefDraft = loaded.brief }
+        async let loadedDetail = try? app.client.studioProjectGet(projectId)
+        async let loadedAutos = try? app.client.studioProjectAutomations()
+        detail = await loadedDetail
+        if let rows = await loadedAutos {
+            automations = rows
         }
         loading = false
     }
+}
 
-    private func refreshStatus() async {
-        refreshing = true
-        defer { refreshing = false }
-        _ = try? await app.client.studioProjectRefreshStatus(projectId)
-        await load()
+private struct ProjectThreadPreviewSheet: View {
+    let projectId: String
+    let thread: StudioProjectThreadView
+    let onOpenFull: () -> Void
+    let onChanged: () -> Void
+
+    @EnvironmentObject private var app: AppModel
+    @State private var preview: StudioProjectThreadPreview?
+    @State private var loading = true
+    @State private var reply = ""
+    @State private var sending = false
+    @State private var digestExpanded = true
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 0) {
+                if let preview {
+                    // Collapsible Activity Digest (with current status folded in)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Button {
+                            withAnimation(.snappy) { digestExpanded.toggle() }
+                        } label: {
+                            HStack {
+                                Text(preview.status.uppercased())
+                                    .font(.caption2.monospaced().weight(.semibold))
+                                    .foregroundStyle(preview.status == "needs-you" ? .orange : (preview.status == "running" ? .green : .secondary))
+                                Text(preview.pendingPrompt ?? preview.currentActivity ?? "No recent activity")
+                                    .font(.caption)
+                                    .foregroundStyle(.primary)
+                                    .lineLimit(1)
+                                Spacer()
+                                Image(systemName: digestExpanded ? "chevron.up" : "chevron.down")
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .buttonStyle(.plain)
+
+                        if digestExpanded && !preview.digest.isEmpty {
+                            ForEach(preview.digest.prefix(4)) { entry in
+                                Text("• \(entry.summary)")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .lineLimit(2)
+                            }
+                        }
+                    }
+                    .padding(.horizontal, 16)
+                    .padding(.vertical, 10)
+                    .background(Color.secondary.opacity(0.08))
+
+                    Divider()
+
+                    // Thread Transcript
+                    ScrollView {
+                        LazyVStack(alignment: .leading, spacing: 12) {
+                            ForEach(preview.messages) { msg in
+                                VStack(alignment: .leading, spacing: 4) {
+                                    Text(msg.author)
+                                        .font(.caption2.monospaced().weight(.semibold))
+                                        .foregroundStyle(msg.role == "user" ? .primary : .secondary)
+                                    if !msg.text.isEmpty {
+                                        Text(msg.text)
+                                            .font(.subheadline)
+                                            .foregroundStyle(msg.role == "user" ? .primary : .secondary)
+                                    }
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                        }
+                        .padding(16)
+                    }
+
+                    if !thread.isArchived {
+                        Divider()
+                        HStack(spacing: 8) {
+                            TextField("Reply in thread…", text: $reply)
+                                .textFieldStyle(.roundedBorder)
+                                .submitLabel(.send)
+                                .onSubmit { sendReply() }
+                            Button("Send") { sendReply() }
+                                .disabled(reply.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || sending)
+                        }
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 10)
+                    }
+                } else if loading {
+                    ProgressView("Loading thread…")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else {
+                    ContentUnavailableView("Couldn't Load Preview", systemImage: "exclamationmark.triangle")
+                }
+            }
+            .navigationTitle(thread.title)
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .primaryAction) {
+                    Button("Open ↗") { onOpenFull() }
+                }
+            }
+            .task {
+                await reload()
+            }
+        }
+        .presentationDetents([.large])
+    }
+
+    private func reload() async {
+        loading = preview == nil
+        preview = try? await app.client.studioProjectThreadPreview(projectId: projectId, threadId: thread.threadId)
+        loading = false
+    }
+
+    private func sendReply() {
+        let text = reply.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, !sending else { return }
+        sending = true
+        reply = ""
+        Task {
+            try? await app.client.studioProjectReplyThread(threadId: thread.threadId, text: text)
+            sending = false
+            await reload()
+            onChanged()
+        }
+    }
+}
+
+private struct ProjectNoteEditorSheet: View {
+    let note: StudioProjectNoteView
+    let onSave: (String, String) -> Void
+
+    @Environment(\.dismiss) private var dismiss
+    @State private var title: String
+    @State private var noteBody: String
+
+    init(note: StudioProjectNoteView, onSave: @escaping (String, String) -> Void) {
+        self.note = note
+        self.onSave = onSave
+        _title = State(initialValue: note.title)
+        _noteBody = State(initialValue: note.body)
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section("Title") {
+                    TextField("Note title", text: $title)
+                }
+                Section("Details") {
+                    TextEditor(text: $noteBody)
+                        .frame(minHeight: 140)
+                }
+            }
+            .navigationTitle("Edit Note")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Save") {
+                        let trimmed = title.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !trimmed.isEmpty else { return }
+                        onSave(trimmed, noteBody)
+                        dismiss()
+                    }
+                    .disabled(title.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}
+
+private struct ProjectRefsSheet: View {
+    let project: StudioProjectDetail
+    @Environment(\.dismiss) private var dismiss
+
+    var body: some View {
+        NavigationStack {
+            List {
+                Section("Linked Repos") {
+                    if project.repos.isEmpty {
+                        Text("No repos linked.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(project.repos) { repo in
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(repo.repoName).font(.subheadline.weight(.medium))
+                                if let path = repo.repoPath, !path.isEmpty {
+                                    Text(path).font(.caption2.monospaced()).foregroundStyle(.secondary)
+                                }
+                            }
+                        }
+                    }
+                }
+                Section("Studio Docs") {
+                    if project.items.isEmpty {
+                        Text("No Studio docs attached.")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(project.items) { item in
+                            HStack {
+                                Text(item.title)
+                                    .font(.subheadline)
+                                    .lineLimit(1)
+                                Spacer()
+                                Text(item.kind.uppercased())
+                                    .font(.caption2.monospaced())
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                }
+            }
+            .navigationTitle("Repos & Docs")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Done") { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
     }
 }

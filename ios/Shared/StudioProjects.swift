@@ -7,12 +7,14 @@ struct StudioProjectThreadView: Codable, Hashable, Identifiable {
     let botId: String?
     let botName: String?
     let status: String
+    let archived: Bool?
     let unread: Bool
     let updatedAt: Double
     let latest: String?
     let attachedAt: Double
 
     var id: String { threadId }
+    var isArchived: Bool { archived ?? false }
 }
 
 struct StudioProjectItemView: Codable, Hashable, Identifiable {
@@ -44,6 +46,57 @@ struct StudioProjectWorklogView: Codable, Hashable, Identifiable {
     let botName: String?
     let summary: String
     let createdAt: Double
+}
+
+struct StudioProjectNoteView: Codable, Hashable, Identifiable {
+    let id: String
+    let projectId: String
+    let title: String
+    let body: String
+    let isTask: Bool
+    let done: Bool
+    let pinned: Bool
+    let linkedThreadId: String?
+    let createdAt: Double
+    let updatedAt: Double
+}
+
+struct StudioProjectDigestEntry: Codable, Hashable, Identifiable {
+    let time: Double
+    let summary: String
+    let kind: String
+
+    var id: String { "\(time)-\(summary.prefix(24))" }
+}
+
+struct StudioProjectTranscriptMessage: Codable, Hashable, Identifiable {
+    let id: String
+    let role: String
+    let author: String
+    let text: String
+    let tools: [String]
+    let createdAt: Double
+}
+
+struct StudioProjectThreadPreview: Codable, Hashable {
+    let threadId: String
+    let status: String
+    let archived: Bool
+    let currentActivity: String?
+    let pendingPrompt: String?
+    let digest: [StudioProjectDigestEntry]
+    let messages: [StudioProjectTranscriptMessage]
+}
+
+struct StudioProjectAutomationRow: Codable, Hashable, Identifiable {
+    let id: String
+    let kind: String
+    let name: String
+    let when: String
+    let lastRunAt: Double?
+    let lastRun: String?
+    let status: String
+    let threadId: String?
 }
 
 struct StudioProjectSummary: Codable, Hashable, Identifiable {
@@ -92,6 +145,7 @@ struct StudioProjectDetail: Codable, Hashable, Identifiable {
     let items: [StudioProjectItemView]
     let repos: [StudioProjectRepoView]
     let worklog: [StudioProjectWorklogView]
+    let notes: [StudioProjectNoteView]?
 }
 
 struct StudioProjectRef: Codable, Hashable, Identifiable {
@@ -128,6 +182,18 @@ private struct StudioProjectRefreshStatusEnvelope: Codable {
 
 private struct StudioProjectLogWorkEnvelope: Codable {
     let entry: StudioProjectWorklogView
+}
+
+private struct StudioProjectNoteEnvelope: Codable {
+    let note: StudioProjectNoteView
+}
+
+private struct StudioProjectThreadPreviewEnvelope: Codable {
+    let preview: StudioProjectThreadPreview
+}
+
+private struct StudioProjectAutomationTableEnvelope: Codable {
+    let rows: [StudioProjectAutomationRow]
 }
 
 extension BBClient {
@@ -196,6 +262,88 @@ extension BBClient {
             "projectId": .string(projectId),
         ]))
         return env.statusSummary
+    }
+
+    func studioProjectThreadPreview(projectId: String, threadId: String, limit: Int = 14) async throws -> StudioProjectThreadPreview {
+        let env: StudioProjectThreadPreviewEnvelope = try await rpc("studio", "studio_projects_thread_preview", .object([
+            "projectId": .string(projectId),
+            "threadId": .string(threadId),
+            "limit": .number(Double(limit)),
+        ]))
+        return env.preview
+    }
+
+    func studioProjectReplyThread(threadId: String, text: String) async throws {
+        let _: StudioProjectOkEnvelope = try await rpc("studio", "studio_projects_reply_thread", .object([
+            "threadId": .string(threadId),
+            "text": .string(text),
+        ]))
+    }
+
+    func studioProjectThreadArchive(threadId: String, archived: Bool) async throws {
+        let _: StudioProjectOkEnvelope = try await rpc("studio", "studio_projects_thread_archive", .object([
+            "threadId": .string(threadId),
+            "archived": .bool(archived),
+        ]))
+    }
+
+    func studioProjectThreadStop(threadId: String) async throws {
+        let _: StudioProjectOkEnvelope = try await rpc("studio", "studio_projects_thread_stop", .object([
+            "threadId": .string(threadId),
+        ]))
+    }
+
+    func studioProjectNoteCreate(
+        projectId: String,
+        title: String,
+        body: String = "",
+        isTask: Bool = false,
+        pinned: Bool = false,
+        linkedThreadId: String? = nil
+    ) async throws -> StudioProjectNoteView {
+        var payload: [String: JSONValue] = [
+            "projectId": .string(projectId),
+            "title": .string(title),
+            "body": .string(body),
+            "isTask": .bool(isTask),
+            "pinned": .bool(pinned),
+        ]
+        if let linkedThreadId { payload["linkedThreadId"] = .string(linkedThreadId) }
+        let env: StudioProjectNoteEnvelope = try await rpc("studio", "studio_projects_note_create", .object(payload))
+        return env.note
+    }
+
+    func studioProjectNoteUpdate(
+        noteId: String,
+        title: String? = nil,
+        body: String? = nil,
+        isTask: Bool? = nil,
+        done: Bool? = nil,
+        pinned: Bool? = nil,
+        linkedThreadId: String?? = nil
+    ) async throws -> StudioProjectNoteView {
+        var payload: [String: JSONValue] = ["noteId": .string(noteId)]
+        if let title { payload["title"] = .string(title) }
+        if let body { payload["body"] = .string(body) }
+        if let isTask { payload["isTask"] = .bool(isTask) }
+        if let done { payload["done"] = .bool(done) }
+        if let pinned { payload["pinned"] = .bool(pinned) }
+        if let linkedThreadId {
+            payload["linkedThreadId"] = linkedThreadId.map { .string($0) } ?? .null
+        }
+        let env: StudioProjectNoteEnvelope = try await rpc("studio", "studio_projects_note_update", .object(payload))
+        return env.note
+    }
+
+    func studioProjectNoteDelete(noteId: String) async throws {
+        let _: StudioProjectOkEnvelope = try await rpc("studio", "studio_projects_note_delete", .object([
+            "noteId": .string(noteId),
+        ]))
+    }
+
+    func studioProjectAutomations() async throws -> [StudioProjectAutomationRow] {
+        let env: StudioProjectAutomationTableEnvelope = try await rpc("studio", "bot_automation_table", .object([:]))
+        return env.rows
     }
 }
 

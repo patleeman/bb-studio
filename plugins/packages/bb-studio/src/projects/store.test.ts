@@ -84,4 +84,56 @@ describe("StudioProjectStore", () => {
     expect(store.getRow(created.id)).toBeNull();
     expect(store.projectsForThread("thr_1")).toEqual([]);
   });
+
+  it("supports unified project notes (tasks are notes with status), pinning, linking, and excludes archived threads from active counts", async () => {
+    const db = migratedSqlDb();
+    let now = 2_000_000;
+    const store = new StudioProjectStore({
+      db,
+      now: () => (now += 1000),
+      resolveThreads: (ids) =>
+        new Map(
+          ids.map((id) => [
+            id,
+            {
+              threadId: id,
+              title: id,
+              botId: "bot_main",
+              botName: "Chief of Staff",
+              status: "idle" as const,
+              archived: id === "thr_old",
+              unread: false,
+              updatedAt: now,
+              latest: "Done",
+            },
+          ]),
+        ),
+    });
+
+    const p = store.create({ name: "Red5" });
+    store.attachThread(p.id, "thr_live");
+    store.attachThread(p.id, "thr_old");
+
+    const n1 = store.createNote({ projectId: p.id, title: "Order 240V PDU", isTask: true, linkedThreadId: "thr_live" });
+    const n2 = store.createNote({ projectId: p.id, title: "Tail latency observation", body: "Check p99 on GPU 0", pinned: true });
+    expect(store.listNotes(p.id).map((n) => n.id)).toEqual([n2.id, n1.id]);
+
+    const updated = store.updateNote(n1.id, { done: true });
+    expect(updated.done).toBe(true);
+    const converted = store.updateNote(n1.id, { isTask: false });
+    expect(converted.isTask).toBe(false);
+    expect(converted.done).toBe(false);
+
+    const detail = await store.detailView(p.id);
+    expect(detail?.threadCount).toBe(1);
+    expect(detail?.threads).toHaveLength(2);
+    expect(detail?.threads.find((t) => t.threadId === "thr_old")?.archived).toBe(true);
+    expect(detail?.notes).toHaveLength(2);
+
+    const ctx = store.turnContextForThread("thr_live");
+    expect(ctx).toContain("Tail latency observation");
+
+    store.deleteNote(n2.id);
+    expect(store.listNotes(p.id)).toHaveLength(1);
+  });
 });

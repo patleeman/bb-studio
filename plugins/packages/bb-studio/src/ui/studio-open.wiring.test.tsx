@@ -269,6 +269,10 @@ const ALLOWED = new Set([
   "src/ui/conversations/UnassignedThreadsSection.tsx",
   // Global keyboard shortcuts jump to Studio top-level routes (new Bot, Memory, Studio, Settings), not items.
   "src/shortcuts/vim-commands.ts",
+  // Studio Projects sidebar, project workbench, and thread-header project pills navigate to project/thread/group routes.
+  "src/ui/projects/ProjectOverview.tsx",
+  "src/ui/projects/ProjectSidebarList.tsx",
+  "src/ui/projects/ThreadProjectsPill.tsx",
 ]);
 const LOW_LEVEL = /\b(?:openAppPath|useOpenMain|useOpenThreadTab|openWorkspaceItem)\s*\(/;
 

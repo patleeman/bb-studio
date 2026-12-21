@@ -162,6 +162,7 @@ export function topicsForMethod(method: string): readonly string[] | null {
     case "studio_projects_list":
     case "studio_projects_get":
     case "studio_projects_for_thread":
+    case "studio_projects_thread_preview":
       return ["items", "pages", "recordings", "threads", "bots"];
     case "tabs":
       return ["items", "pages", "recordings", "tabs"];
