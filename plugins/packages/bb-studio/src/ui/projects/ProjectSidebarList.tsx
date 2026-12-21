@@ -294,6 +294,10 @@ export function ProjectSidebarList({
 
         const anyRunning = project.runningCount > 0 || project.threads.some((t) => isLiveRunning(liveThreads.get(t.threadId)));
         const anyNeedsYou = project.needsYouCount > 0 || project.threads.some((t) => liveThreads.get(t.threadId)?.hasPendingInteraction);
+        const anyUnread = project.unreadCount > 0 || project.threads.some((t) => liveThreads.get(t.threadId)?.isUnread);
+        const IDLE_FADE_MS = 12 * 3_600_000;
+        const latestActivity = project.threads.reduce((max, t) => Math.max(max, t.updatedAt, liveThreads.get(t.threadId)?.updatedAt ?? 0), project.updatedAt);
+        const projectIdle = !isSelected && !anyRunning && !anyNeedsYou && !anyUnread && latestActivity > 0 && now - latestActivity > IDLE_FADE_MS;
 
         return (
           <div key={project.id} className="flex flex-col">
@@ -303,9 +307,9 @@ export function ProjectSidebarList({
                   data-testid="project-sidebar-row"
                   data-project-id={project.id}
                   data-studio-no-drag="all"
-                  className={`group/proj flex h-7 items-center gap-1 rounded-md px-1 text-left transition-colors ${
+                  className={`group/proj flex h-7 items-center gap-1 rounded-md px-1 text-left transition-opacity ${
                     isSelected ? "bg-accent text-foreground" : "text-foreground/90 hover:bg-state-hover"
-                  }`}
+                  } ${projectIdle ? "opacity-50 hover:opacity-100" : ""}`}
                 >
                   <button
                     type="button"
@@ -449,6 +453,7 @@ export function ProjectSidebarList({
                   const menuKey = `${project.id}:${thread.threadId}`;
                   const menuOpen = openMenuId === menuKey;
                   const otherProjects = projects.filter((p) => p.id !== project.id);
+                  const isIdle = !active && !running && !needsYou && !unread && !failed && !menuOpen && updatedAt > 0 && now - updatedAt > IDLE_FADE_MS;
 
                   return (
                     <ContextMenu key={thread.threadId}>
@@ -458,15 +463,17 @@ export function ProjectSidebarList({
                             type="button"
                             data-sidebar-nav-item=""
                             data-thread-id={thread.threadId}
+                            data-idle={isIdle ? "" : undefined}
+                            data-unread={unread ? "" : undefined}
                             aria-current={active ? "page" : undefined}
                             onMouseEnter={() => onPrefetchThread?.(thread.threadId)}
                             onClick={() => onOpenThread(thread.threadId)}
-                            className={`flex w-full min-w-0 flex-col rounded-md px-1.5 py-1 text-left outline-none transition-colors hover:bg-state-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-[current=page]:bg-state-active ${
+                            className={`flex w-full min-w-0 flex-col rounded-md px-1.5 py-1 text-left outline-none transition-opacity hover:bg-state-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-[current=page]:bg-state-active ${
                               needsYou ? "bg-warning/10 shadow-[inset_0_0_0_1px_color-mix(in_oklab,var(--warning)_45%,transparent)]" : ""
-                            } ${menuOpen ? "bg-state-hover pr-11" : "group-hover/trow:pr-11 group-focus-within/trow:pr-11"}`}
+                            } ${isIdle ? "opacity-45 hover:opacity-100 focus-visible:opacity-100" : ""} ${menuOpen ? "bg-state-hover pr-11" : "group-hover/trow:pr-11 group-focus-within/trow:pr-11"}`}
                           >
                             <div className="flex min-w-0 items-center gap-1.5">
-                              {/* Bot icon on the left acts as both Bot identity AND running/needs-you indicator */}
+                              {/* Single clean icon on the left: Bot icon (with running/needs-you ring & unread dot), provider mark only on hover */}
                               <span
                                 title={
                                   botSpace
@@ -494,13 +501,15 @@ export function ProjectSidebarList({
                                 ) : needsYou ? (
                                   <span className="size-2 rounded-full bg-warning" />
                                 ) : (
-                                  <span className="size-1.5 rounded-full bg-muted-foreground/40" />
+                                  <ProviderMark provider={{ providerId: lt?.providerId ?? null }} providers={providers} />
                                 )}
+                                {unread && !needsYou && !running ? (
+                                  <span
+                                    aria-label="Unread"
+                                    className="absolute -top-0.5 -right-0.5 size-2 rounded-full border border-background bg-primary shadow-[0_0_5px_color-mix(in_oklab,var(--primary)_70%,transparent)]"
+                                  />
+                                ) : null}
                               </span>
-                              <ProviderMark provider={{ providerId: lt?.providerId ?? null }} providers={providers} />
-                              {unread && !needsYou ? (
-                                <span aria-label="Unread" className="size-1.5 shrink-0 rounded-full bg-primary" />
-                              ) : null}
                               <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium leading-[17px] text-foreground">
                                 {title}
                               </span>

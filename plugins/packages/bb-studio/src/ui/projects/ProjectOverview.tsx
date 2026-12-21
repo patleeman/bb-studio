@@ -74,7 +74,8 @@ export default function ProjectOverview({ projectId }: { projectId: string }) {
   }, [sidebarThreads.threads]);
 
   const [tab, setTab] = useState<TabKey>("work");
-  const [selectedBotId, setSelectedBotId] = useState<string | null>(null);
+  // undefined = not yet initialized (defaults to primary Bot); null = Neutral (no Bot)
+  const [selectedBotId, setSelectedBotId] = useState<string | null | undefined>(undefined);
   const [briefDraft, setBriefDraft] = useState("");
   const [briefDirty, setBriefDirty] = useState(false);
   const [docSearch, setDocSearch] = useState("");
@@ -89,7 +90,7 @@ export default function ProjectOverview({ projectId }: { projectId: string }) {
   }, [project?.id, project?.brief, briefDirty]);
 
   useEffect(() => {
-    if (selectedBotId === null && bots.length > 0) {
+    if (selectedBotId === undefined && bots.length > 0) {
       const primary = bots.find((b) => b.primary) ?? bots[0]!;
       setSelectedBotId(primary.id);
     }
@@ -122,7 +123,7 @@ export default function ProjectOverview({ projectId }: { projectId: string }) {
       if (!project) return;
       try {
         const res = await call("bot_conversation_start", {
-          botId: selectedBotId,
+          botId: selectedBotId ?? null,
           request: {
             ...request,
             projectId: request.projectId ?? project.repos[0]?.bbProjectId ?? null,
