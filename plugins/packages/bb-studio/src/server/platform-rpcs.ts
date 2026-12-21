@@ -15,7 +15,6 @@ import { BUILTIN_KINDS, builtinOn, frontendState, kindRowViews, rowKinds, type K
 import { kindsContract, type KindsState } from "../kinds-contract";
 import { STUDIO_PLUGIN_ID, STUDIO_REALTIME_CHANNEL } from "../kit/contract";
 import type { registerPages } from "../pages/server";
-import { importReactionsSettings, REACTIONS_PLUGIN_ID, REACTIONS_SETTINGS_IMPORTED } from "../reactions/server";
 import type { SearchIndex } from "../search-index";
 import { SetupService } from "../setup";
 import { setupContract } from "../setup-contract";
@@ -34,7 +33,6 @@ export interface PlatformRpcsDeps {
   searchIndex: SearchIndex;
   kindSettings: KindSettingsStore;
   refreshRoutes: () => Promise<KindRoute[]>;
-  reactionsImport: Parameters<typeof importReactionsSettings>[0];
   pages: ReturnType<typeof registerPages>;
   artifacts: ReturnType<typeof registerArtifacts>;
   drawings: ReturnType<typeof registerDraw>;
@@ -52,7 +50,6 @@ export function registerPlatformRpcs({
   searchIndex,
   kindSettings,
   refreshRoutes,
-  reactionsImport,
   pages,
   artifacts,
   drawings,
@@ -77,12 +74,6 @@ export function registerPlatformRpcs({
   const setup = new SetupService({
     sdk: bb.sdk,
     health: (maxAgeMs) => (maxAgeMs ? health.summary(maxAgeMs) : health.check()),
-    // Setup's Retired plugins: Studio Reactions can go once its settings are copied.
-    settingsCopied: async (pluginId) => {
-      if (pluginId !== REACTIONS_PLUGIN_ID) return true;
-      await importReactionsSettings(reactionsImport).catch(() => null);
-      return Boolean(await bb.storage.kv.get(REACTIONS_SETTINGS_IMPORTED));
-    },
   });
   bb.rpc.register(setupContract, {
     "setup.summary": ({ maxAgeMs }) => setup.summary(maxAgeMs),

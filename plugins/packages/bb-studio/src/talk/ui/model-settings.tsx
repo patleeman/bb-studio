@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { experimental_ProviderModelPicker as ProviderModelPicker, useRpc } from "@get-bb/plugin-sdk/app";
 import { Button, Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "../../kit/ui/index";
 import { errorMessage } from "../../kit/format";
-import type { ModelSelection } from "../../decisions/contract";
+import type { ModelSelection } from "../../kit/model-selection";
 import type { ModelPreferences, ModelPurpose, TalkRpcContract } from "../shared/contract";
 import { toReasoningLevelOrNull } from "../../kit/reasoning";
 
@@ -56,7 +56,7 @@ export function ModelSettings() {
             <Select value={value ? "model" : "decisions"} disabled={saving} onValueChange={(mode) => void save(id, mode === "model" ? "suggest" : null)}>
               <SelectTrigger className="w-52 max-w-full" aria-label={`${label} model source`}><SelectValue /></SelectTrigger>
               <SelectContent>
-                <SelectItem value="decisions">Studio Decisions</SelectItem>
+                <SelectItem value="decisions">Default (Local AI / provider)</SelectItem>
                 <SelectItem value="model">A specific model</SelectItem>
               </SelectContent>
             </Select>

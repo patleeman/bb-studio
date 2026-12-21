@@ -16,7 +16,7 @@ export type SettingsPatch = Record<string, SettingValue | null>;
  * window may give one a new value; every other writer (the CLI, agents, other
  * plugins, the phone) may only clear it.
  */
-export const APP_WINDOW_SETTINGS: readonly string[] = ["decisions_customJevApiKeyCommand"];
+export const APP_WINDOW_SETTINGS: readonly string[] = [];
 export const APP_WINDOW_SETTING_ERROR = "Set this in the BB Studio app on this Mac (Settings ▸ Studio); it runs a command on this computer.";
 
 export interface SetOptions {

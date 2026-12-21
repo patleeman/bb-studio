@@ -26,29 +26,12 @@ export const NEEDS_YOU_POINTER = 'Need input/approval? Ask in chat and call bot_
 /** Workbench staging: pre-stage relevant tabs before handing back to the user. */
 export const WORKBENCH_STAGE_POINTER = 'Review/decision ready? Call workbench (op: stage) to open/focus key tabs & close stale ones.';
 
-/** Reactions: lightweight emoji/Bufo tapbacks via message_react. */
-export const REACTION_POINTER = 'React via message_react (emoji or :bufo-approve:); pair with [PASS] if silent.';
-
 /** Worker delegation: only included when a Worker model is configured for this orchestrator. */
 export const WORKER_SPAWN_POINTER = [
   'Worker delegation: `worker_spawn` is available for bounded subtasks (codebase reading/search, mechanical edits, writing/running tests, log triage).',
   'Keep architecture, ambiguous debugging, and final review on the frontier orchestrator.',
   'Pass `tier: "frontier"` only when a delegated subtask itself needs frontier reasoning.',
 ].join("\n");
-
-/**
- * The end-of-reply line: the Next row (with which attributes are on and the
- * preferred quick replies) or Explore's line, or nothing when both are off.
- */
-export function endOfReplyPointer(input: { next: boolean; explore: boolean; replies: readonly string[] | null }): string | null {
-  if (input.next) {
-    const attributes = ['summary="…"', 'result="…"', input.replies ? 'reply="…"' : null, input.explore ? 'btw="…"' : null, 'do="…"'].filter(Boolean).join(" ");
-    const replies = input.replies?.length ? ` Quick replies to prefer: ${input.replies.join(" | ")}.` : input.replies ? "" : " No reply= (quick replies are off).";
-    return `When a reply has next steps, end it with one ::next{${attributes}} line; load the studio skill ("The Next row") for its rules before you write one.${replies}`;
-  }
-  if (input.explore) return 'After an answer that read code, you may end with one ::explore{items="🐛 …|🏗️ …"} line of things you noticed; its rules are in the studio skill ("Explore").';
-  return null;
-}
 
 /** The parts of a session's instructions, in the order they are joined. */
 export interface InstructionParts {
@@ -61,8 +44,6 @@ export interface InstructionParts {
   pages: boolean;
   minis: boolean;
   appCards: boolean;
-  /** endOfReplyPointer's line, or null. */
-  endOfReply: string | null;
   /** The kinds routing line (src/kinds.ts routingInstructions), or "". */
   routing: string;
   /**
@@ -70,8 +51,6 @@ export interface InstructionParts {
    * Bot conversation. Default: a conversation note is set.
    */
   needsYou?: boolean;
-  /** Whether to include the message_react pointer (defaults to `needsYou`). */
-  reactions?: boolean;
   /** False when the session lists none of Studio's skills (lean context): the pointers then don't send the agent to one. */
   skills?: boolean;
   /** True when a Worker model is configured for this orchestrator thread. */
@@ -82,8 +61,6 @@ export interface InstructionParts {
 const SKILL_PHRASES: readonly [string, string][] = [
   [" Page formats and what to save where: load the studio skill.", ""],
   ["; details are in the studio skill.", "."],
-  ['; load the studio skill ("The Next row") for its rules before you write one.', "."],
-  ['; its rules are in the studio skill ("Explore").', "."],
 ];
 
 export function withoutSkillPointers(text: string): string {
@@ -93,8 +70,7 @@ export function withoutSkillPointers(text: string): string {
 /** The instructions with MEMORY_SLOT where the memory block goes (src/memory/service.ts withMemory fills it). */
 export function studioInstructions(parts: InstructionParts): string {
   const needsYou = parts.needsYou ?? !!parts.conversation;
-  const reactions = parts.reactions ?? needsYou;
-  const text = [parts.bot, parts.conversation, parts.runner, MEMORY_SLOT, parts.pages ? PAGE_POINTER : "", parts.minis ? (parts.appCards ? APP_POINTER : MINI_POINTER) : "", needsYou ? NEEDS_YOU_POINTER : "", needsYou ? WORKBENCH_STAGE_POINTER : "", reactions ? REACTION_POINTER : "", parts.conversation ? CONTINUE_POINTER : "", parts.workerSpawn ? WORKER_SPAWN_POINTER : "", parts.endOfReply ?? "", parts.routing]
+  const text = [parts.bot, parts.conversation, parts.runner, MEMORY_SLOT, parts.pages ? PAGE_POINTER : "", parts.minis ? (parts.appCards ? APP_POINTER : MINI_POINTER) : "", needsYou ? NEEDS_YOU_POINTER : "", needsYou ? WORKBENCH_STAGE_POINTER : "", parts.conversation ? CONTINUE_POINTER : "", parts.workerSpawn ? WORKER_SPAWN_POINTER : "", parts.routing]
     .filter(Boolean).join("\n\n");
   return parts.skills === false ? withoutSkillPointers(text) : text;
 }

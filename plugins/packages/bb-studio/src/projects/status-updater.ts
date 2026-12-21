@@ -1,5 +1,5 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
-import { askModel } from "../kit/decisions";
+import { askModel } from "../kit/model-ask";
 import type { StudioProjectStore } from "./store";
 
 const DEBOUNCE_MS = 15_000;

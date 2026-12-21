@@ -12,10 +12,8 @@ import { formatBackup, formatRestore, restoreFailed, type BackupService } from "
 import { parseCliArgs, type CliSpec } from "../cli-args";
 import { studioCliName, studioCliRegistration } from "../cli-name";
 import type { StarredItemView } from "../contract";
-import type { registerDecisions } from "../decisions/server";
 import type { registerDesign } from "../design/server";
 import type { registerDraw } from "../draw/server";
-import type { registerExploreBuiltin } from "../explore/server";
 import type { HealthMonitor } from "../health";
 import { errorText, type StudioHub } from "../hub";
 import { subcommand, usage } from "../kit/cli";
@@ -56,7 +54,6 @@ export interface StudioCliDeps {
   moveProvider: MoveProviderService;
   toolDelivery: ToolDeliveryStore;
   studioSettings: Parameters<typeof settingsCli>[1];
-  decisions: Awaited<ReturnType<typeof registerDecisions>>;
   auth: AuthService;
   accounts: ReturnType<typeof registerAccounts>;
   artifacts: ReturnType<typeof registerArtifacts>;
@@ -66,7 +63,6 @@ export interface StudioCliDeps {
   presenceService: PresenceService;
   themeService: ThemeService;
   forestWeather: ForestWeather;
-  explore: ReturnType<typeof registerExploreBuiltin>;
   pages: ReturnType<typeof registerPages>;
   health: HealthMonitor;
   setup: SetupService;
@@ -88,7 +84,6 @@ export function registerStudioCli({
   moveProvider,
   toolDelivery,
   studioSettings,
-  decisions,
   auth,
   accounts,
   artifacts,
@@ -98,7 +93,6 @@ export function registerStudioCli({
   presenceService,
   themeService,
   forestWeather,
-  explore,
   pages,
   health,
   setup,
@@ -118,7 +112,6 @@ export function registerStudioCli({
     summary: "BB Studio: pages, recordings, drawings, designs, artifacts and other add-ons' items",
     commands: [
       { name: "settings", summary: "List, read and change Studio's settings (API keys: bb plugin config studio)", usage: SETTINGS_USAGE },
-      { name: "decisions", summary: "Jev, fallback model and Smart Queue", usage: "bb studio decisions <status|recent|classify|check|fallback>" },
       { name: "list", summary: "List items in the current project and global ones", usage: "bb studio list [query…] [--all] [--json], e.g. bb studio list kind:page pricing, or family:app for every app" },
       { name: "starred", summary: "List starred items, newest-starred first", usage: "bb studio starred [--json]" },
       { name: "move", summary: "Move items to a project", usage: "bb studio move <item-link|plugin:id>… --project <name|id|global>" },
@@ -134,7 +127,7 @@ export function registerStudioCli({
       { name: "whiteboards", summary: "Create, read and edit whiteboards (old name: drawings)", usage: "bb studio whiteboards <list|create|show|rename|delete|merge|remove-elements> …" },
       { name: "designs", summary: "List and read designs: list, show, html, rename, delete", usage: "bb studio designs <list|show|html|rename|delete> …" },
       { name: "recordings", summary: "Read Talk recordings and their transcripts: list, show, transcript, notes", usage: "bb studio recordings <list|show|transcript|notes> …" },
-      { name: "pages", summary: "Read and write pages: list, show, create, append; explore stats for the Next row", usage: "bb studio pages <list|show|create|append|explore> …" },
+      { name: "pages", summary: "Read and write pages: list, show, create, append", usage: "bb studio pages <list|show|create|append> …" },
       { name: "theme", summary: "List, show, check, create, update, apply and delete Bot themes", usage: "bb studio theme <list|show|create|update|apply|check|delete|template> …" },
       { name: "presence", summary: "List, show, check, create, update, apply and delete Bot presences", usage: "bb studio presence <list|show|create|update|apply|check|delete|template> …" },
       { name: "move-provider", summary: "Move threads to another provider with their history; status and verify", usage: MOVE_USAGE },
@@ -145,7 +138,6 @@ export function registerStudioCli({
     async run(argv, ctx) {
       // Built-in kinds' commands (`bb artifacts …` before the merge).
       if (argv[0] === "settings") return settingsCli(argv.slice(1), studioSettings);
-      if (argv[0] === "decisions") return decisions.cli(argv.slice(1));
       if (argv[0] === "auth") return authCli(argv.slice(1), auth, { signal: ctx.signal });
       if (argv[0] === "accounts") return accountsCli(argv.slice(1), { accounts: accounts.service, auth }, { signal: ctx.signal });
       if (argv[0] === "artifacts") return artifacts.cli(argv.slice(1), ctx);
@@ -162,7 +154,7 @@ export function registerStudioCli({
         if (argv[0] === "bot") return botCli(argv.slice(1), moveDeps);
         return toolDeliveryCli(argv.slice(1), moveDeps);
       }
-      if (argv[0] === "pages") return argv[1] === "explore" ? explore.cli(argv.slice(2), ctx) : pages.cli(argv.slice(1), ctx);
+      if (argv[0] === "pages") return pages.cli(argv.slice(1), ctx);
       const { command, rest: raw } = subcommand(argv);
       const USAGE: Record<string, string> = {
         list: "bb studio list [query…] [--all] [--json] [--kind <kind>] [--query <text>]",
@@ -254,7 +246,7 @@ export function registerStudioCli({
             return { exitCode: 0, stdout: `Indexed ${count} Studio items.\n` };
           }
           default:
-            return usage("bb studio <list|starred|move|providers|health|setup|reindex|backup|restore|pages|artifacts|whiteboards|designs|recordings|theme|presence|decisions> …");
+            return usage("bb studio <list|starred|move|providers|health|setup|reindex|backup|restore|pages|artifacts|whiteboards|designs|recordings|theme|presence> …");
         }
       } catch (error) {
         return { exitCode: 1, stderr: `${errorText(error)}\n` };

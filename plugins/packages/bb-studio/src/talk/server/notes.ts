@@ -4,10 +4,10 @@
 // in-process Pages service, so Talk never touches Pages' tables. Action items are a Pages
 // checklist, so each can be handed to an agent from the page.
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
-import { askModel } from "../../kit/decisions";
+import { askModel } from "../../kit/model-ask";
 import { stripCodeFence } from "../../kit/format";
 import { primaryHostId } from "../../kit/server/index";
-import type { ModelSelection } from "../../decisions/contract";
+import type { ModelSelection } from "../../kit/model-selection";
 import { z } from "zod";
 import type { Recording } from "../shared/contract";
 import type { TalkStore } from "./store";

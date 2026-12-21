@@ -147,9 +147,6 @@ public enum Studio {
     public static let threadWorkbenchShown = "threadWorkbenchShown"
     public static let needsYou_count = "needsYou.count"
     public static let needsYou_handled = "needsYou.handled"
-    public static let reactions_list = "reactions.list"
-    public static let reactions_toggle = "reactions.toggle"
-    public static let reaction_packs = "reaction_packs"
   }
 
   public enum Channel {

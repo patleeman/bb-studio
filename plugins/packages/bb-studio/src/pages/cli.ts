@@ -75,7 +75,7 @@ export function pagesCli(service: PagesService, created: (pageId: string, thread
             return { exitCode: 0, stdout: `Appended to ${meta.id}.\n`, ...(note ? { stderr: `${note}\n` } : {}) };
           }
           default:
-            return usage("bb studio pages <list|show|create|append|explore> …");
+            return usage("bb studio pages <list|show|create|append> …");
         }
       } catch (error) {
         return { exitCode: 1, stderr: `${errorText(error)}\n` };

@@ -28,7 +28,7 @@
 //   finished conversation's summary, and its last tool calls (read from BB's
 //   events, with a short timeout).
 import { relativeTime } from "./kit/format";
-import { sessionTitlePrefix } from "./decisions/server/classifier";
+import { sessionTitlePrefix } from "./kit/model-selection";
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
 import type Database from "better-sqlite3";
 import { z } from "zod";

@@ -10,11 +10,9 @@
 import type { PluginAppBuilder } from "@get-bb/plugin-sdk/app";
 import { useEffect, useRef } from "react";
 import { Button } from "../../kit/ui/index";
-import { FallbackModel, JevConnection } from "../../decisions/ui/register";
 import { ModelSettings } from "../../talk/ui/model-settings";
-import { appliedMenuSettings, menuSettings, needsMenuReload } from "../../reactions/settings";
 import { SETTINGS_GROUPS, STUDIO_SETTINGS } from "../schema";
-import { Card, Disclosure, Row, SectionState, Segmented, SettingControl, SettingRow, SubHeading } from "./controls";
+import { Card, Disclosure, Row, SectionState, SettingRow, SubHeading } from "./controls";
 import { ApiKeysSection } from "./ApiKeysSection";
 import { AgentContextSection } from "./AgentContextSection";
 import { DeskPresenceOverlay } from "./DeskPresenceOverlay";
@@ -62,39 +60,6 @@ function RecordingsSection() {
   );
 }
 
-function RepliesSection() {
-  const { values, set } = useStudioSettings();
-  const applied = appliedMenuSettings();
-  const reload = !!values && !!applied && needsMenuReload(applied, menuSettings(values));
-  const quote = !values?.quoteSelection ? "off" : values.quotePosition === "after" ? "after" : "before";
-  return (
-    <SectionState>
-      <Card>
-        <SettingRow k="explore_next" />
-        <SettingRow k="explore_explore" indent />
-        <SettingRow k="explore_quickReplies" indent />
-        <SettingRow k="explore_replyItems" indent />
-        <SubHeading>Reactions</SubHeading>
-        <SettingRow k="reactionDefaultPack" />
-        <SettingRow k="emojiItems" />
-        <SettingRow k="showInSelectionMenu" />
-        <SettingRow k="showInAssistantBar" />
-        <SettingRow k="showInUserBar" />
-        <Row label={STUDIO_SETTINGS.quoteSelection.label} testId="setting-quoteSelection">
-          <Segmented label="Quote the selected text" value={quote}
-            options={[{ value: "before", label: "Before" }, { value: "after", label: "After" }, { value: "off", label: "Off" }]}
-            onChange={(next) => void set(next === "off" ? { quoteSelection: false } : { quoteSelection: true, quotePosition: next })} />
-        </Row>
-        {reload ? (
-          <Row label="Reload to apply">
-            <Button type="button" size="sm" variant="outline" onClick={() => window.location.reload()}>Reload window</Button>
-          </Row>
-        ) : null}
-      </Card>
-    </SectionState>
-  );
-}
-
 function ThreadsSection() {
   const { values, set } = useStudioSettings();
   const hasWorker = !!(values?.workerProviderId && values?.workerModel);
@@ -105,7 +70,6 @@ function ThreadsSection() {
   return (
     <SectionState>
       <Card>
-        <SettingRow k="decisions_enabled" />
         <SettingRow k="autoResumeThreads" />
         <SettingRow k="snapshotsPerPage" />
         <SubHeading>Worker model</SubHeading>
@@ -195,24 +159,6 @@ function WindowsSection() {
   );
 }
 
-function JevSection() {
-  return (
-    <SectionState>
-      <Card>
-        <SettingRow k="decisions_jevProvider" />
-        <JevConnection bare />
-        <FallbackModel bare />
-        <Disclosure label="Your own endpoint" testId="settings-jev-endpoint">
-          <SettingRow k="decisions_customJevEndpoint" />
-          <SettingRow k="decisions_customJevModel" />
-          <SettingRow k="decisions_customJevHeaders" />
-          <SettingRow k="decisions_customJevApiKeyCommand" description={<>{STUDIO_SETTINGS.decisions_customJevApiKeyCommand.description} Or set Your own endpoint's API key under API keys.</>} />
-        </Disclosure>
-      </Card>
-    </SectionState>
-  );
-}
-
 function ImagesSection() {
   return (
     <SectionState>
@@ -229,9 +175,6 @@ function AdvancedSection() {
   return (
     <SectionState>
       <Card>
-        <Row label={STUDIO_SETTINGS.decisions_batchConfidence.label} description={STUDIO_SETTINGS.decisions_batchConfidence.description} testId="setting-decisions_batchConfidence">
-          <SettingControl k="decisions_batchConfidence" />
-        </Row>
         <SubHeading>Local AI gateway</SubHeading>
         <SettingRow k="localAiEndpoint" />
         <SettingRow k="localAiTextModel" />
@@ -241,7 +184,7 @@ function AdvancedSection() {
   );
 }
 
-const SECTIONS = { voice: VoiceSection, recordings: RecordingsSection, replies: RepliesSection, threads: ThreadsSection, windows: WindowsSection, jev: JevSection, images: ImagesSection, advanced: AdvancedSection };
+const SECTIONS = { voice: VoiceSection, recordings: RecordingsSection, threads: ThreadsSection, windows: WindowsSection, images: ImagesSection, advanced: AdvancedSection };
 
 /**
  * Studio's settings sections, in order (Profiles after Threads); then Skill registry, Phone notifications, API keys, Agent context and Bring things over from bb.

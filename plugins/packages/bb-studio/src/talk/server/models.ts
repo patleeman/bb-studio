@@ -1,5 +1,5 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
-import { modelSelectionSchema, type ModelSelection } from "../../decisions/contract";
+import { modelSelectionSchema, type ModelSelection } from "../../kit/model-selection";
 import type { ModelPreferences, ModelPurpose } from "../shared/contract";
 import { toReasoningLevel } from "../../kit/reasoning";
 

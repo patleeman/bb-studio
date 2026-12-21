@@ -55,8 +55,6 @@ beforeEach(() => {
   state.set.mockReset().mockResolvedValue(undefined);
   state.rpc.mockReset().mockImplementation(async (method: string) => {
     if (method === "voiceLive.state") return { ready: true, problem: null, cosName: "Dot", monthUsd: 4.1, capUsd: 20, model: "gpt-live-1", voice: "marin", backendModel: "gpt-5.6-luna" };
-    if (method === "decisions.jev.status") return { provider: "auto", routes: [{ name: "TypeSafe", model: "jev-latest" }], problems: [] };
-    if (method === "decisions.fallback.get") return { mode: "thread" };
     if (method === "mobile.push.status") return { installed: true, ready: true, problem: null, devices: 2, lastDelivery: { at: Date.now() - 4 * 60_000, sent: 2 } };
     if (method === "mobile.push.test") return { ok: true, sent: 2, message: "Sent to 2 phones." };
     return null;
@@ -68,11 +66,11 @@ beforeEach(() => {
 afterEach(() => { act(() => root.unmount()); host.remove(); vi.unstubAllGlobals(); vi.useRealTimers(); });
 
 describe("Studio's settings sections", () => {
-  it("registers Voice, Recordings, Agent replies, Threads, Smart Queue model, Images and Advanced in order, then Skill registry, Phone notifications, API keys and Agent context last", () => {
-    expect(order).toEqual(["settings-voice", "settings-recordings", "settings-replies", "settings-threads", "settings-jev", "settings-images", "settings-advanced", "skills-registry", "mobile-push", "api-keys", "agent-context"]);
+  it("registers Voice, Recordings, Threads, Images and Advanced in order, then Skill registry, Phone notifications, API keys and Agent context last", () => {
+    expect(order).toEqual(["settings-voice", "settings-recordings", "settings-threads", "settings-images", "settings-advanced", "skills-registry", "mobile-push", "api-keys", "agent-context"]);
     expect(sections.get("api-keys")).toMatchObject({ title: "API keys" });
     expect(sections.get("agent-context")).toMatchObject({ title: "Agent context" });
-    expect([...sections.values()].slice(0, 7).map((section) => section.title)).toEqual(["Voice", "Recordings", "Agent replies", "Threads", "Smart Queue model", "Images", "Advanced"]);
+    expect([...sections.values()].slice(0, 5).map((section) => section.title)).toEqual(["Voice", "Recordings", "Threads", "Images", "Advanced"]);
     // Stable BB draws experimental_page "mobile" sections only for the machine-access plugin, so it's on Studio's page.
     expect(sections.get("mobile-push")).toMatchObject({ title: "Phone notifications" });
     expect(sections.get("mobile-push")!.experimental_page).toBeUndefined();
@@ -82,7 +80,7 @@ describe("Studio's settings sections", () => {
     expect(order).not.toContain("settings-windows");
     const withWindows: string[] = [];
     registerSettingsApp({ slots: { settingsSection: (section: { id: string; component: ComponentType }) => { withWindows.push(section.id); sections.set(section.id, section); } } } as unknown as PluginAppBuilder, true);
-    expect(withWindows.slice(3, 5)).toEqual(["settings-threads", "settings-windows"]);
+    expect(withWindows.slice(2, 4)).toEqual(["settings-threads", "settings-windows"]);
     expect(values().launcherHotkey).toBe("Alt+Space");
     expect(values()).not.toHaveProperty("hudHotkey");
     expect(values()).not.toHaveProperty("hudEnabled");
@@ -150,38 +148,16 @@ describe("Studio's settings sections", () => {
     expect(host.textContent).not.toMatch(/call|WhisperKit|Home server/i);
   });
 
-  it("Agent replies: one quote control sets both quote settings", async () => {
-    await render("settings-replies");
-    const radio = (label: string) => [...$("setting-quoteSelection")!.querySelectorAll('[role="radio"]')].find((button) => button.textContent === label);
-    expect(radio("Before")!.getAttribute("aria-checked")).toBe("true");
-    await click(radio("Off"));
-    expect(state.set).toHaveBeenLastCalledWith({ quoteSelection: false });
-    await click(radio("After"));
-    expect(state.set).toHaveBeenLastCalledWith({ quoteSelection: true, quotePosition: "after" });
-    for (const key of ["explore_next", "explore_explore", "explore_quickReplies", "explore_replyItems", "reactionDefaultPack", "emojiItems", "showInSelectionMenu", "showInAssistantBar", "showInUserBar"]) expect($(`setting-${key}`)).not.toBeNull();
-  });
-
   it("Threads: no to-do reminders switch", async () => {
     await render("settings-threads");
-    for (const key of ["decisions_enabled", "autoResumeThreads", "snapshotsPerPage"]) expect($(`setting-${key}`)).not.toBeNull();
+    for (const key of ["autoResumeThreads", "snapshotsPerPage"]) expect($(`setting-${key}`)).not.toBeNull();
     expect($("setting-loopsEnabled")).toBeNull();
-  });
-
-  it("Smart Queue model: the provider, its order and check, the fallback model, and your own endpoint behind a disclosure, with no Jev in the text", async () => {
-    await render("settings-jev");
-    expect($("setting-decisions_jevProvider")).not.toBeNull();
-    expect(text()).toContain("TypeSafe");
-    expect(text()).toContain("If the decision model doesn’t answer, use");
-    expect(text()).not.toMatch(/\bJev\b/);
-    expect($("setting-decisions_customJevEndpoint")).toBeNull();
-    await click($("settings-jev-endpoint")!.querySelector("button"));
-    for (const key of ["decisions_customJevEndpoint", "decisions_customJevModel", "decisions_customJevHeaders", "decisions_customJevApiKeyCommand"]) expect($(`setting-${key}`)).not.toBeNull();
   });
 
   it("API keys: says which are set, saves a typed key, removes one, and never shows a key", async () => {
     let keys = [
       { key: "openaiApiKey", label: "OpenAI API key", description: "Hands-free voice.", set: true },
-      { key: "decisions_typesafeApiKey", label: "TypeSafe API key", description: "Smart Queue’s decision model.", set: false },
+      { key: "geminiApiKey", label: "Gemini API key", description: "Google image generation.", set: false },
     ];
     state.rpc.mockImplementation(async (method: string, input: unknown) => {
       if (method === "settings.keys.set") {
@@ -192,35 +168,27 @@ describe("Studio's settings sections", () => {
     });
     await render("api-keys");
     const openai = $("api-key-openaiApiKey")!.querySelector("input")!;
-    const typesafe = $("api-key-decisions_typesafeApiKey")!.querySelector("input")!;
+    const gemini = $("api-key-geminiApiKey")!.querySelector("input")!;
     expect(openai.type).toBe("password");
     expect(openai.placeholder).toBe("Set");
-    expect(typesafe.placeholder).toBe("Not set");
+    expect(gemini.placeholder).toBe("Not set");
     await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(typesafe, " ts-key ");
-      typesafe.dispatchEvent(new Event("input", { bubbles: true }));
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!.call(gemini, " gm-key ");
+      gemini.dispatchEvent(new Event("input", { bubbles: true }));
     });
-    await act(async () => { typesafe.dispatchEvent(new FocusEvent("focusout", { bubbles: true })); });
-    expect(state.rpc).toHaveBeenCalledWith("settings.keys.set", { values: { decisions_typesafeApiKey: " ts-key " } });
-    expect(typesafe.value).toBe("");
-    expect(typesafe.placeholder).toBe("Set");
+    await act(async () => { gemini.dispatchEvent(new FocusEvent("focusout", { bubbles: true })); });
+    expect(state.rpc).toHaveBeenCalledWith("settings.keys.set", { values: { geminiApiKey: " gm-key " } });
+    expect(gemini.value).toBe("");
+    expect(gemini.placeholder).toBe("Set");
     await click($("api-key-openaiApiKey")!.querySelector("button"));
     expect(state.rpc).toHaveBeenCalledWith("settings.keys.set", { values: { openaiApiKey: null } });
     expect(openai.placeholder).toBe("Not set");
-    expect(text()).not.toContain("ts-key");
+    expect(text()).not.toContain("gm-key");
   });
 
-  it("Advanced: Smart Queue batch confidence is a number field", async () => {
+  it("Advanced: Local AI gateway fields are shown", async () => {
     await render("settings-advanced");
-    const input = $("setting-decisions_batchConfidence")!.querySelector("input")!;
-    expect(input.value).toBe("0.5");
-    await act(async () => {
-      const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")!.set!;
-      setter.call(input, "1");
-      input.dispatchEvent(new Event("input", { bubbles: true }));
-    });
-    await act(async () => { input.dispatchEvent(new FocusEvent("focusout", { bubbles: true })); });
-    expect(state.set).toHaveBeenCalledWith({ decisions_batchConfidence: 1 });
+    for (const key of ["localAiEndpoint", "localAiTextModel", "localAiTranscribeModel"]) expect($(`setting-${key}`)).not.toBeNull();
   });
 
   it("Phone notifications: push status and a test push", async () => {

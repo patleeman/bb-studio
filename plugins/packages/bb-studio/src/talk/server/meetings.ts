@@ -1,8 +1,8 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
-import { askModel } from "../../kit/decisions";
+import { askModel } from "../../kit/model-ask";
 import { stripCodeFence } from "../../kit/format";
 import { primaryHostId } from "../../kit/server/index";
-import type { ModelSelection } from "../../decisions/contract";
+import type { ModelSelection } from "../../kit/model-selection";
 import { meetingNotesSchema, type MeetingNotes } from "../shared/contract";
 import type { TalkStore } from "./store";
 

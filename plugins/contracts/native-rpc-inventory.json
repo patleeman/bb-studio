@@ -428,24 +428,6 @@
       "coverage": "generated method"
     },
     {
-      "file": "ios/Shared/MessageReactions.swift",
-      "plugin": "studio",
-      "method": "reactions.list",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/MessageReactions.swift",
-      "plugin": "studio",
-      "method": "reactions.toggle",
-      "coverage": "generated method"
-    },
-    {
-      "file": "ios/Shared/MessageReactions.swift",
-      "plugin": "studio",
-      "method": "reaction_packs",
-      "coverage": "generated method"
-    },
-    {
       "file": "ios/Shared/ModelHandoff.swift",
       "plugin": "studio",
       "method": "thread_handoff_to_model",

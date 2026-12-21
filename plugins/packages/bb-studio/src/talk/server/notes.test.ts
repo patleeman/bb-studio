@@ -257,24 +257,44 @@ describe("NotesMaker", () => {
 
 describe("generateNotes", () => {
   const bbWith = (answer: (prompt: string) => string) => {
-    const callRpc = vi.fn(async ({ input }: { input: { prompt: string } }) => ({ ok: true, text: answer(input.prompt), via: "test", ms: 1 }));
-    return { callRpc, bb: { sdk: { system: { config: async () => ({ primaryHostId: "host" }) }, plugins: { callRpc } } } as never };
+    const prompts: string[] = [];
+    let lastPrompt = "";
+    const spawn = vi.fn(async ({ input }: { input: { text: string }[] }) => {
+      lastPrompt = input[0]?.text ?? "";
+      prompts.push(lastPrompt);
+      return { id: `thr_${prompts.length}` };
+    });
+    const bb = {
+      log: { warn: vi.fn() },
+      sdk: {
+        system: { config: async () => ({ primaryHostId: "host" }) },
+        projects: { list: async () => [{ id: "proj_personal", kind: "personal" }] },
+        providers: { list: async () => [{ id: "codex", available: true, reasoningLevels: [{ id: "low" }], capabilities: { permissionModes: ["auto"] } }] },
+        threads: {
+          spawn,
+          wait: async () => ({}),
+          output: async () => ({ output: answer(lastPrompt) }),
+          stop: async () => ({}),
+          delete: async () => ({}),
+        },
+      },
+    } as never;
+    return { prompts, spawn, bb };
   };
 
   it("asks once for a short transcript", async () => {
-    const { bb, callRpc } = bbWith(() => JSON.stringify(NOTES));
+    const { bb, spawn } = bbWith(() => JSON.stringify(NOTES));
     expect(await generateNotes(bb, "rec_aaaaaaaa", "short talk", AbortSignal.timeout(1000))).toEqual({ notes: NOTES, truncated: false });
-    expect(callRpc).toHaveBeenCalledTimes(1);
+    expect(spawn).toHaveBeenCalledTimes(1);
   });
 
   it("takes notes per part and merges them for a long transcript", async () => {
-    const { bb, callRpc } = bbWith((prompt) => prompt.startsWith("These are notes")
+    const { bb, prompts } = bbWith((prompt) => prompt.startsWith("These are notes")
       ? JSON.stringify(NOTES)
       : JSON.stringify({ summary: "Part.", decisions: [], actionItems: ["Part task"] }));
     const transcript = Array.from({ length: 9000 }, () => "talking").join(" ");
     const result = await generateNotes(bb, "rec_aaaaaaaa", transcript, AbortSignal.timeout(1000));
     expect(result.notes).toEqual(NOTES);
-    const prompts = callRpc.mock.calls.map(([call]) => call.input.prompt);
     expect(prompts.length).toBeGreaterThan(2);
     expect(prompts.at(-1)).toContain("Part task");
   });

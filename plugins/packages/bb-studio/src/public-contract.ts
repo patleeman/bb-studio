@@ -1,6 +1,5 @@
 import { scheduledContract as scheduled } from "./tasks/scheduled";
 import { rpcContract as code } from "./code/contract";
-import { rpcContract as decisions } from "./decisions/contract";
 import { defineRpcContract } from "@get-bb/plugin-sdk";
 import { rpcContract as studio } from "./contract";
 import { rpcContract as artifacts } from "./artifacts/contract";
@@ -18,11 +17,10 @@ import { workspaceEvents } from "./workbench-agent/workspace-contract";
 import { workspaceRpcContract as workspace } from "./workbench-agent/contract";
 import { botThreadsEvents } from "./bot/threads-contract";
 import { needsYouClientContract as needsYou } from "./needs-you/contract";
-import { messageReactionsEvents, reactionsRpcContract as reactions } from "./reactions/contract";
 import { councilsContract as councils } from "./councils/contract";
-export const contractParts = { scheduled, code, decisions, studio, artifacts, drawings, designs, recordings, pages, notes, settings, memory, links, tasks, work, workspace, needsYou, reactions, councils };
-export const rpcContract = defineRpcContract({ ...scheduled, ...code, ...decisions, ...studio, ...artifacts, ...drawings, ...designs, ...recordings, ...pages, ...notes, ...settings, ...memory, ...links, ...tasks, ...work, ...workspace, ...needsYou, ...reactions, ...councils });
-export const realtimeEvents = { ...botThreadsEvents, ...workspaceEvents, ...messageReactionsEvents };
+export const contractParts = { scheduled, code, studio, artifacts, drawings, designs, recordings, pages, notes, settings, memory, links, tasks, work, workspace, needsYou, councils };
+export const rpcContract = defineRpcContract({ ...scheduled, ...code, ...studio, ...artifacts, ...drawings, ...designs, ...recordings, ...pages, ...notes, ...settings, ...memory, ...links, ...tasks, ...work, ...workspace, ...needsYou, ...councils });
+export const realtimeEvents = { ...botThreadsEvents, ...workspaceEvents };
 
 export const swiftPinned = {
   methods: [] as string[],

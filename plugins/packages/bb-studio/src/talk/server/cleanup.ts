@@ -1,9 +1,9 @@
 // Tidies dictated text or a recording segment. Callers retain the raw transcript.
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
-import { askModel } from "../../kit/decisions";
+import { askModel } from "../../kit/model-ask";
 import { stripCodeFence } from "../../kit/format";
 import { primaryHostId } from "../../kit/server/index";
-import type { ModelSelection } from "../../decisions/contract";
+import type { ModelSelection } from "../../kit/model-selection";
 
 /** Longer dictations go in as spoken; a model rewrite of that much is slow and hard to check. */
 export const CLEANUP_MAX_CHARS = 12_000;

@@ -1,6 +1,6 @@
 ---
 name: studio
-description: Use when the user refers to BB Studio or "my stuff" across pages, Talk recordings, drawings and artifacts — finding an item they made, "the doc about X", "that recording from Tuesday", "what's in Studio" — or asks how Studio and its add-ons (pages, recordings, drawings, designs and artifacts are built into Studio) fit together. Also load it when your instructions point here, before you write a page format (chart, embed, html block), a mini app, a ::next or ::explore line, and for your conversations, workers, the "Elsewhere" digest, and archiving a conversation.
+description: Use when the user refers to BB Studio or "my stuff" across pages, Talk recordings, drawings and artifacts — finding an item they made, "the doc about X", "that recording from Tuesday", "what's in Studio" — or asks how Studio and its add-ons (pages, recordings, drawings, designs and artifacts are built into Studio) fit together. Also load it when your instructions point here, before you write a page format (chart, embed, html block) or a mini app, and for your conversations, workers, the "Elsewhere" digest, and archiving a conversation.
 ---
 
 # Studio
@@ -542,73 +542,6 @@ Show an app with the card line the tool's result gives, on its own line in
 your reply: `::artifact{id="art_…"}` (or `::app{id="art_…"}` when Studio's App
 cards setting is on). Embed one in a page with an embed block
 `{"kind":"artifact","target":"art_…"}`.
-
-### The Next row
-
-When the Next row is on (your instructions say so, and which attributes),
-end a reply with one line that offers the user's likely next steps, when
-there are any:
-
-```
-::next{summary="You asked to add retry backoff to the billing endpoint" tldr="Added exponential backoff (200ms–5s) to billing retries|Added 14 unit tests — all passing" reply="👍 Ship it|🚀 Deploy to staging" do="🧪 Add integration test for 429s|✂️ Skip metrics and keep the diff small" btw="🐛 The webhook worker also retries without a delay -> Fix webhook retries ; Spin off thread"}
-```
-
-Every attribute is optional; leave out the ones with nothing worth offering,
-and leave out the whole line when nothing is. Items are separated by |. Each
-is one emoji, a space, and its text (except `summary` and `tldr`, which are
-plain text). Never put a straight double quote (") or | inside an item, not
-even to quote a word: one stray " breaks the whole line and the user sees raw
-text instead of buttons. Quote with ‘single’ or “curly” quotes instead.
-
-- `summary`: one short plain-English line reminding the user of their last
-  message to jog their memory, written naturally starting with "You asked to …".
-  Under 160 characters.
-- `tldr`: 2 to 4 short bullet points separated by `|` giving a concrete tl;dr
-  of the assistant's reply (outcomes, key findings, or decisions — no filler).
-- `reply` (**Continue**): 2 to 5 quick answers or obvious next steps that
-  continue the existing flow. Each is an emoji, a space, and a concise label
-  (at most 6 words) that makes sense as the user's whole reply. Prefer the
-  quick replies your instructions list when they fit; write specific ones when
-  your reply offers distinct options. Leave it out when quick replies are off.
-- `do` (**Expand / Cut**): 1 to 3 concrete ways to expand scope (add tests,
-  write up a page, spin off a follow-up) or cut/narrow scope (skip optional
-  parts, ship just the core fix). Never repeat what is already in `reply`.
-- `btw` (**By the way**): 1 to 3 side-channel items, bugs noticed along the
-  way, or things the user should be aware of. Write each in plain English as
-  one or two short sentences (under 40 words). You can
-  append `-> Action 1 ; Action 2` at the end of a note to give it 1–2
-  custom quick-select buttons (otherwise bugs get `Fix it` / `Spin off thread`
-  and other notes get `Follow up` / `Spin off thread`). Emoji: 🐛 looks broken
-  or risky, 🏗️ something the work rests on, 🔗 connected code that matters
-  here, 🕐 changed recently.
-- `do`: 1 to 3 concrete actions you could take next for the user, phrased
-  as the instruction they'd give you, such as "📄 Write this up as a page",
-  "🧵 Start a thread to fix the retry bug" or "📌 Add the decision to the
-  Space brief". Clicking one drafts it for the user to send. Offer only what
-  you can actually do, and never the step you just asked about in reply.
-
-Put the line last, on its own line, never inside a code block. Don't also write ::reactions or ::explore lines.
-
-### Explore
-
-When Explore is on and the Next row is off: when your answer involved
-reading code and you noticed things along the way that are genuinely worth a
-closer look, end your message with one line listing them:
-
-```
-::explore{items="🐛 Retry backoff disagrees in billing|🏗️ How the job queue works"}
-```
-
-Rules: 1 to 4 items separated by |. Each item is one emoji, a space, and a
-specific label of at most 8 words that says what the user would find, such
-as "Cache keys ignore the tenant id", never "Learn more about caching". Pick
-things you saw but didn't cover in your answer: files you read but didn't
-cite, suspicious code, the subsystem everything here rests on, or recent
-changes. Emoji: 🐛 suspicious or likely buggy, 🏗️ foundational subsystem, 🔗
-connected code the answer depends on, 🕐 recently changed. Leave the line out
-when nothing is worth it; never pad it. Don't use double quotes or | inside
-a label. Put it on its own line, never inside a code block. Make it the last
-line. Clicking an item asks you about it in the thread.
 
 ### Kinds
 

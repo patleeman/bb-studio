@@ -3,10 +3,8 @@ import { registerArtifacts } from "../artifacts/server";
 import type { Bots } from "../bot/bot";
 import type { ChangeLog } from "../changes";
 import { registerCode } from "../code/server";
-import { registerDecisions } from "../decisions/server";
 import { registerDesign } from "../design/server";
 import { moveOrphanDrawings, registerDraw } from "../draw/server";
-import { registerExploreBuiltin } from "../explore/server";
 import { errorText, StudioHub } from "../hub";
 import type { ItemIndex } from "../item-index";
 import { itemType, type ItemType } from "../item-model";
@@ -17,7 +15,7 @@ import { indexItem } from "../kit/server/studio-index";
 import { MIGRATIONS } from "../migrations";
 import { registerPages } from "../pages/server";
 import { refreshProviderFamilies } from "../provider-family";
-import { importReactionsSettings } from "../reactions/server";
+import { discardAllModelSessions, setLocalAiSettingsGetter } from "../kit/model-ask";
 import type { SearchIndex } from "../search-index";
 import type { StudioServices } from "../services";
 import { registerSettings } from "../settings/register";
@@ -93,19 +91,21 @@ export async function setupBuiltins({
     botName: (id) => getBots().stored(id)?.name ?? null,
     entryTitle: (kind, id) => getEntryTitle(kind, id),
   });
-  // BB allows one message.dispatch hook per plugin; Decisions owns it and asks
-  // the runner guard (assigned below, once runners exist) first.
-  const decisions = await registerDecisions(bb, settings, (context) => getRunnerDispatch(context));
+  // Runner dispatch guard (BB allows one message.dispatch hook per plugin).
+  bb.experimental_hooks.on("message.dispatch", async (context) => (await getRunnerDispatch(context)) ?? { action: "proceed" });
   // Which providers are ACP agents (src/provider-family.ts): Lean and moves ask synchronously.
   // Not awaited: BB answers `providers.list` only once every plugin has loaded, this one included.
   void refreshProviderFamilies(bb.sdk.providers, true);
   let settingValues: Record<string, unknown> = await settings.get();
   appCards = settingValues.appCards === true;
-  const explore = registerExploreBuiltin(bb, db, settingValues);
+  setLocalAiSettingsGetter(() => settingValues);
+  bb.onDispose(async () => {
+    setLocalAiSettingsGetter(null);
+    await discardAllModelSessions(bb);
+  });
   settings.onChange((next) => {
     settingValues = next;
     appCards = next.appCards === true;
-    explore.update(next);
   });
   registerLocalAiService(bb, () => settingValues);
   registerThreadExportHook(bb, () => ({ enabled: settingValues.exportDeletedThreads === true, folder: typeof settingValues.exportDeletedThreadsFolder === "string" ? settingValues.exportDeletedThreadsFolder : "" }));
@@ -117,14 +117,6 @@ export async function setupBuiltins({
     "skillsRegistry.state": () => skillsRegistry.state(),
     "skillsRegistry.set": ({ enabled }) => skillsRegistry.set(enabled),
   });
-  // Reactions keep only settings: copy the old plugin's once, in the background.
-  const reactionsImport = {
-    plugins: bb.sdk.plugins,
-    kv: bb.storage.kv,
-    settings: { get: () => settings.get(), set: (values: Record<string, unknown>) => settings.experimental_set(values) },
-  };
-  void importReactionsSettings(reactionsImport).then((applied) => { if (applied) bb.log.info(`Copied Studio Reactions settings (${applied.join(", ") || "none changed"}).`); })
-    .catch((error) => bb.log.warn(`Couldn't copy Studio Reactions settings: ${errorText(error)}`));
   const pages = registerPages(bb, db, {
     snapshotsPerPage: () => Number(settingValues.snapshotsPerPage ?? STUDIO_SETTINGS.snapshotsPerPage.default),
   }, {
@@ -205,9 +197,6 @@ export async function setupBuiltins({
     getAppCards: () => appCards,
     code,
     threadWorkspace,
-    decisions,
-    explore,
-    reactionsImport,
     pages,
     recordings,
     kindSettings,

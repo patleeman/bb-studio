@@ -89,8 +89,7 @@ import { registerTalkApp } from "./src/talk/ui/register";
 import { isPageId, PageCard } from "./src/pages/ui/PageCard";
 import { enabledKinds, STUDIO_TAB, STUDIO_TAB_ICON } from "./src/ui/studio-tab/model";
 import { TalkBridge } from "./src/pages/ui/talk-bridge";
-import { registerExploreApp } from "./src/explore/app";
-import { registerReactionsApp } from "./src/reactions/app";
+import { ComposerBridge } from "./src/kit/composer";
 import { registerDatasetReviewApp } from "./src/dataset-review/app";
 import { REVIEWS_SUBPATH } from "./src/dataset-review/shared";
 import "./src/pages/ui/styles.css";
@@ -438,8 +437,12 @@ export default definePluginApp((app) => {
     app.slots.experimental_appOverlay({ id: "talk-bridge", component: TalkBridge });
   }
   app.slots.messageDirective({ id: "page", component: whenOn(kinds, "page", PageCard) });
-  // Explore (built in, as it was in Pages): the Next row and "along the way" findings.
-  registerExploreApp(app);
+  // Retired directives from Explore, Next row, and legacy smart reactions render nothing so older chats stay clean.
+  app.slots.messageDirective({ id: "explore", component: NoDirective });
+  app.slots.messageDirective({ id: "next", component: NoDirective });
+  app.slots.messageDirective({ id: "reactions", component: NoDirective });
+  // Keeps the composer bridge mounted for artifacts/live-frame drafting.
+  app.composer.customize({ id: "studio-composer-bridge", banners: [{ id: "composer-bridge", chrome: "bare", component: ComposerBridge }] });
   // Apps (built in): `::app{id="…"}` and `::artifact{…}` cards in replies (src/ui/app-card.tsx).
   registerAppCards(app, { saved: whenOn(kinds, "artifact", ArtifactCard) });
   // Whiteboards (drawings, built in): the read-only `::drawing{id="…"}` card
@@ -457,9 +460,6 @@ export default definePluginApp((app) => {
   if (on("recording")) registerTalkApp(app);
   // Off: the `::recording` line still renders, as nothing.
   else app.slots.messageDirective({ id: "recording", component: () => null });
-  // Reactions (built in; was Studio Reactions): emoji message actions that
-  // draft a reply, the old `::reactions` line, and their settings preview.
-  registerReactionsApp(app);
   // Dataset review workbench (`::review{id="rev_…"}` directive card).
   registerDatasetReviewApp(app);
   if (!omnibar) app.slots.experimental_appOverlay({ id: "quick-open", component: QuickOpen });

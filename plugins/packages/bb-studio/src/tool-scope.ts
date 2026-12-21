@@ -64,8 +64,8 @@ const ONLY: Partial<Record<ScopeKind, readonly string[]>> = { ask: ASK_READS };
 /** Tools each kind loads up front (those the kind has; a kind turned off in Setup stays off). */
 export const LOADED: Record<ScopeKind, readonly string[]> = {
   // Main: design 114 calls and code_show 34 in a week, so they load here.
-  main: [...PAGES, ...CONVERSATION, "conversation_adopt", ...BOT, ...BOT_OWN, ...AREA, ...DESIGN, "code_show", "message_react"],
-  conversation: [...PAGES, ...CONVERSATION, "message_react"],
+  main: [...PAGES, ...CONVERSATION, "conversation_adopt", ...BOT, ...BOT_OWN, ...AREA, ...DESIGN, "code_show"],
+  conversation: [...PAGES, ...CONVERSATION],
   lead: [...PAGES],
   worker: ["pages_read", "pages_create", "pages_edit"],
   runner: ["pages_read", "pages_edit"],
@@ -165,7 +165,7 @@ export function scopeEntries(scope: Scope, shown: { slim(name: string): Record<s
 const GROUP_LABELS: [RegExp, string][] = [
   [/^design(_|$)/, "designs"], [/^(apps|minis)(_|$)/, "apps"], [/^talk(_|$)/, "recordings"], [/^whiteboard(_|$)/, "whiteboards"],
   [/^code(_|$)/, "VS Code"], [/^workbench(_|$)/, "the workbench"], [/^(schedule|automation_)/, "schedules"], [/^(bot_skill|bot_history)/, "skills and history"],
-  [/^area(_|$)/, "areas"], [/^(theme|presence)$/, "themes"], [/^(bots_list|bot_tell)$/, "other Bots"], [/^dataset_review$/, "dataset reviews"], [/^bot_/, "the Bot"], [/^pages_/, "pages"], [/^studio_tag/, "tags"], [/^router_/, "model routing"], [/^message_react$/, "reactions"], [/^make_image$/, "images"],
+  [/^area(_|$)/, "areas"], [/^(theme|presence)$/, "themes"], [/^(bots_list|bot_tell)$/, "other Bots"], [/^dataset_review$/, "dataset reviews"], [/^bot_/, "the Bot"], [/^pages_/, "pages"], [/^studio_tag/, "tags"], [/^router_/, "model routing"], [/^make_image$/, "images"],
 ];
 
 /** One line telling the agent what it can reach through the trio. */

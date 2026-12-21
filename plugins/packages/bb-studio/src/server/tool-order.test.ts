@@ -76,7 +76,6 @@ const EXPECTED_TOOL_ORDER = [
   "studio_open_items",
   "studio_close_tabs",
   "studio_move_items",
-  "message_react",
   "make_image",
   "bots_list",
   "bot_tell",

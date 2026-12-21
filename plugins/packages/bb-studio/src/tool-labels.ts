@@ -77,7 +77,7 @@ export const TOOL_LABELS: Readonly<Record<string, Labels>> = {
   studio_open_items: ["Opening files", "Opened files"],
   studio_close_tabs: ["Closing tabs", "Closed tabs"],
   studio_move_items: ["Moving files", "Moved files"],
-  message_react: ["Reacting to a message", "Reacted to a message"],
+  // Bot & image tools
   make_image: ["Generating an image", "Generated an image"],
   bots_list: ["Listing Bots", "Listed Bots"],
   bot_tell: ["Messaging a Bot", "Messaged a Bot"],

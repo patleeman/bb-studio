@@ -33,7 +33,6 @@ import { bootstrapStorage } from "./src/server/storage-bootstrap";
 import { setupMainPush } from "./src/server/main-push-wiring";
 import { setupAreas, setupTasks } from "./src/server/tasks-areas";
 import { createViewHelpers } from "./src/server/view-helpers";
-import { setupMessageReactions } from "./src/reactions/badges-server";
 import { registerImageGenTool } from "./src/image-gen";
 import { registerBotTellTools } from "./src/bot/tell-tools";
 import { registerWorkerSpawnTool } from "./src/bot/worker-spawn";
@@ -52,15 +51,12 @@ export default async function plugin(bb: BbPluginApi) {
   // 2. ToolBook wrapper, built-in kinds, and agent configuration --------------
   const { toolBook, familyDeps, setTypeIsOn, setMergedRegistration } = installToolBook(bb, db);
 
-  let recentReactionsContext: ((threadId: string) => string | null) | null = null;
-
   const builtins = await setupBuiltins({
     bb, db, services, changes, itemIndex, notifyBuiltin, recordActivity, setTypeIsOn,
     getSearchIndex: () => hubWiring.searchIndex,
     getBots: () => botsCore.bots,
     getEntryTitle: (kind, id) => views.entryTitle(kind, id),
     getRunnerDispatch: async () => null,
-    getExtraInstructions: ({ threadId }) => recentReactionsContext?.(threadId) ?? null,
   });
 
   const agentConfig = await setupAgentConfig({
@@ -70,7 +66,6 @@ export default async function plugin(bb: BbPluginApi) {
     getRoutesCheckedAt: builtins.getRoutesCheckedAt,
     refreshRoutes: builtins.refreshRoutes,
     getAppCards: builtins.getAppCards,
-    explore: builtins.explore,
     getProjectLeads: () => botsCore.projectLeads,
     getLearning: () => botCare.learning,
     getSideThreads: () => botCare.sideThreads,
@@ -258,9 +253,9 @@ export default async function plugin(bb: BbPluginApi) {
   // 9. Health, auth, accounts, platform RPCs, scheduler startup, CLI & merge --
   const { health, auth, accounts, forestWeather, setup, backups, moveProvider } = setupPlatformLifecycle({
     bb, db, changes, itemIndex, searchIndex: hubWiring.searchIndex, kindSettings: builtins.kindSettings,
-    refreshRoutes: builtins.refreshRoutes, reactionsImport: builtins.reactionsImport,
+    refreshRoutes: builtins.refreshRoutes,
     pages: builtins.pages, artifacts: builtins.artifacts, drawings: builtins.drawings, designs: builtins.designs,
-    recordings: builtins.recordings, decisions: builtins.decisions,
+    recordings: builtins.recordings,
     triggers, scheduler, bots: botsCore.bots, projectLeads: botsCore.projectLeads,
     automations: runnersWiring.automations, learning: botCare.learning,
     moveHandoffs: botThreadsWiring.moveHandoffs, isClassifier: agentConfig.isClassifier,
@@ -269,11 +264,11 @@ export default async function plugin(bb: BbPluginApi) {
 
   registerStudioCli({
     bb, hub: builtins.hub, moveProvider, toolDelivery: agentConfig.toolDelivery,
-    studioSettings: builtins.studioSettings, decisions: builtins.decisions, auth, accounts,
+    studioSettings: builtins.studioSettings, auth, accounts,
     artifacts: builtins.artifacts, drawings: builtins.drawings, designs: builtins.designs,
     recordings: builtins.recordings, presenceService: botsCore.presenceService,
     themeService: botsCore.themeService, forestWeather,
-    explore: builtins.explore, pages: builtins.pages, health, setup, backups,
+    pages: builtins.pages, health, setup, backups,
     searchIndex: hubWiring.searchIndex, selfBot, themeBot: botsCore.themeBot,
     listItems, formatList: formatList as never,
     starredItems: views.starredItems, resolveProject, moveItemsReport, mainMoves: botThreadsWiring.mainMoves,
@@ -289,12 +284,6 @@ export default async function plugin(bb: BbPluginApi) {
     onAreasRead: areasWiring.onAreasRead,
   });
 
-  ({ recentReactionsContext } = setupMessageReactions({
-    bb,
-    db,
-    resolveActor: (threadId) => botsCore.bots.forThread(threadId)?.id ?? conversationBot(threadId) ?? "bot",
-    getDefaultPack: () => (builtins.getSettingValues().reactionDefaultPack === "emoji" ? "emoji" : "bufo"),
-  }));
   registerImageGenTool(bb, {
     artifacts: builtins.artifacts,
     getSettings: () => builtins.getSettingValues() as import("./src/bot/worker-spawn").WorkerSpawnSettings,

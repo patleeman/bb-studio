@@ -16,7 +16,6 @@ const CARDS = [
   "src/ui/conversations/finish.tsx",
   "src/ui/conversations/ContinuedCard.tsx",
   "src/ui/conversations/ApprovalCard.tsx",
-  "src/explore/ui/next.tsx",
 ];
 
 it("is one shell: the column's full width, one radius, border and background", () => {

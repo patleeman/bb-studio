@@ -181,39 +181,25 @@ public struct MessageReactionsToggleResponse: Decodable, Sendable, Equatable {
 
 extension BBClient {
     /// Grouped persistent reactions for every reacted message in `threadId`, keyed by message id.
+    /// Reactions RPCs were retired from Studio; returns an empty map.
     public func listReactions(threadId: String) async throws -> [String: [MessageReactionBadge]] {
-        let response: MessageReactionsListResponse = try await rpc(
-            "studio",
-            Studio.Method.reactions_list,
-            ["threadId": .string(threadId)]
-        )
-        return response.reactions
+        [:]
     }
 
     /// Toggles the user's `emoji` reaction on `messageId` in `threadId`.
+    /// Reactions RPCs were retired from Studio; returns an empty response.
     public func toggleReaction(
         threadId: String,
         messageId: String,
         emoji: String
     ) async throws -> MessageReactionsToggleResponse {
-        try await rpc(
-            "studio",
-            Studio.Method.reactions_toggle,
-            [
-                "threadId": .string(threadId),
-                "messageId": .string(messageId),
-                "emoji": .string(emoji),
-            ]
-        )
+        MessageReactionsToggleResponse(messageId: messageId, added: false, reactions: [])
     }
 
     /// Loads Studio's configured reaction packs (Bufo + Emoji) and default pack preference.
+    /// Reactions RPCs were retired from Studio; returns empty packs.
     public func reactionPacks() async throws -> ReactionPacksResponse {
-        try await rpc(
-            "studio",
-            Studio.Method.reaction_packs,
-            [:]
-        )
+        ReactionPacksResponse(defaultPack: .emoji, packs: [])
     }
 
     /// Resolves a server-relative reaction image path (like `/api/v1/plugins/studio/http/emoji-packs/bufo?id=...`)

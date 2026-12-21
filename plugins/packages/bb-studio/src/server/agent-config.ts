@@ -16,10 +16,9 @@ import { CODE_TOOLS } from "../code/server";
 import { leanFor, LeanStore } from "../context-lean";
 import { contextLeanContract } from "../context-lean-contract";
 import { CONTINUE_TOOL } from "../continue-new";
-import { sessionTitlePrefix } from "../decisions/server/classifier";
+import { sessionTitlePrefix } from "../kit/model-selection";
 import { DESIGN_TOOLS } from "../design/server";
 import { DRAW_TOOLS } from "../draw/server";
-import type { registerExploreBuiltin } from "../explore/server";
 import { APP_TOOLS, appTools, familyTool, ToolBook, type AgentTool } from "../family-tools";
 import { errorText } from "../hub";
 import { IMAGE_GEN_TOOLS } from "../image-gen";
@@ -30,7 +29,6 @@ import { withMemory, type MemoryService } from "../memory/service";
 import { createMergedShownCache, INTERNAL_RENAMES, mergedTools, presentScope } from "../merged-tools";
 import { PAGE_TOOLS } from "../pages/server";
 import { PRESENCE_TOOLS } from "../presence/agent-tools";
-import { MESSAGE_REACTION_TOOLS } from "../reactions/badges-server";
 import type { ProjectLeads } from "../project-lead";
 import { isAcpAgent, noteCatalog } from "../provider-family";
 import { REVIEW_TOOLS, type SkillLearning } from "../skill-learning";
@@ -84,7 +82,7 @@ export function chatgptDotInstructions(botName?: string | null): string {
     : "You are replying inside BB Studio.";
   return [
     who,
-    "For any BB Studio action (presence, bot_profile_update, bots_list, bot_tell, pages_*, message_react, bot_skill, bot_needs_you, schedule, theme, etc.), call studio_tool_search -> studio_tool_describe -> studio_tool_call.",
+    "For any BB Studio action (presence, bot_profile_update, bots_list, bot_tell, pages_*, bot_skill, bot_needs_you, schedule, theme, etc.), call studio_tool_search -> studio_tool_describe -> studio_tool_call.",
     "Use bots_list and bot_tell (via studio_tool_*) to reach other Bots, and use memex_* tools to search or update the user's personal archive.",
     'After creating or editing a page, put ::page{id="pg_…"} on its own line.',
   ].join(" ");
@@ -142,7 +140,6 @@ export interface AgentConfigDeps {
   getRoutesCheckedAt: () => number;
   refreshRoutes: () => Promise<KindRoute[]>;
   getAppCards: () => boolean;
-  explore: ReturnType<typeof registerExploreBuiltin>;
   getProjectLeads: () => ProjectLeads;
   getLearning: () => SkillLearning;
   getSideThreads: () => SideThreads;
@@ -168,7 +165,6 @@ export async function setupAgentConfig({
   getRoutesCheckedAt,
   refreshRoutes,
   getAppCards,
-  explore,
   getProjectLeads,
   getLearning,
   getSideThreads,
@@ -249,7 +245,7 @@ export async function setupAgentConfig({
   const conversationTools = (off: ReadonlySet<string>): string[] => {
     const kindTools = BUILTIN_KINDS.filter((each) => !off.has(each.kind)).flatMap((each) => [...(KIND_TOOLS[each.kind] ?? [])]);
     const apps = ITEM_TYPES.some((each) => each.family === "app" && !off.has(each.kind)) ? APP_TOOLS : [];
-    return [...kindTools, ...apps, ...CODE_TOOLS, ...WORKBENCH_TOOLS, ...BOT_TOOLS, ...BOT_TELL_TOOLS, ...WORKER_SPAWN_TOOLS, ...COUNCIL_TOOLS, ...DATASET_REVIEW_TOOLS, ...AREA_TOOLS, ...FLUID_THREAD_TOOLS, ...MESSAGE_REACTION_TOOLS, ...IMAGE_GEN_TOOLS, ...BOT_OWN_TOOLS, ...CONVERSATION_TOOLS, ...THEME_TOOLS, ...PRESENCE_TOOLS];
+    return [...kindTools, ...apps, ...CODE_TOOLS, ...WORKBENCH_TOOLS, ...BOT_TOOLS, ...BOT_TELL_TOOLS, ...WORKER_SPAWN_TOOLS, ...COUNCIL_TOOLS, ...DATASET_REVIEW_TOOLS, ...AREA_TOOLS, ...FLUID_THREAD_TOOLS, ...IMAGE_GEN_TOOLS, ...BOT_OWN_TOOLS, ...CONVERSATION_TOOLS, ...THEME_TOOLS, ...PRESENCE_TOOLS];
   };
   const configureStudio = (context: Parameters<Parameters<typeof bb.agents.configure>[0]>[0]) => {
     if (Date.now() - getRoutesCheckedAt() > 30_000) void refreshRoutes();
@@ -288,7 +284,7 @@ export async function setupAgentConfig({
       return { tools: fixedTools(context, names), skills: ["studio-code"], instructions: text, rescope: (extra: readonly string[]) => ({ tools: fixedTools(context, [...names, ...extra]), instructions: text }) };
     }
     const which = bot ? conversationNote(context.thread.id, context.pluginMetadata, !!own) : "";
-    const full = [...tools, ...BOT_TOOLS, ...BOT_TELL_TOOLS, ...WORKER_SPAWN_TOOLS, ...COUNCIL_TOOLS, ...DATASET_REVIEW_TOOLS, ...AREA_TOOLS, ...FLUID_THREAD_TOOLS, ...MESSAGE_REACTION_TOOLS, ...IMAGE_GEN_TOOLS, ...(bot ? [...BOT_OWN_TOOLS, ...CONVERSATION_TOOLS, ...THEME_TOOLS, ...PRESENCE_TOOLS] : []), ...(own ? MAIN_TOOLS : [])];
+    const full = [...tools, ...BOT_TOOLS, ...BOT_TELL_TOOLS, ...WORKER_SPAWN_TOOLS, ...COUNCIL_TOOLS, ...DATASET_REVIEW_TOOLS, ...AREA_TOOLS, ...FLUID_THREAD_TOOLS, ...IMAGE_GEN_TOOLS, ...(bot ? [...BOT_OWN_TOOLS, ...CONVERSATION_TOOLS, ...THEME_TOOLS, ...PRESENCE_TOOLS] : []), ...(own ? MAIN_TOOLS : [])];
     const kind: ScopeKind = own ? "main" : bot ? "conversation" : isLead(context.thread.id) ? "lead" : conversation?.kind === "worker" ? "worker" : "conversation";
     const lean = leanFor(leanModes.current, context.provider.id, context.provider.model);
     if (context.provider.id === CHATGPT_DOT_PROVIDER_ID) {
@@ -306,8 +302,8 @@ export async function setupAgentConfig({
     const workerSpawn = kind !== "worker" && !!getSettingValues && !!bots.resolveWorkerModel(bot?.id, getSettingValues());
     const instructions = studioInstructions({
       bot: bot ? bots.instructions(bot, { skillsSlot: true }) : "", conversation: which, runner: "",
-      pages: !off.has("page"), minis: false, appCards: getAppCards(), endOfReply: explore.endOfReply(), routing: routingInstructions(getKindRoutes(), kindSettings.current),
-      needsYou: kind === "main" || kind === "conversation", reactions: kind === "main" || kind === "conversation", skills: !lean, workerSpawn,
+      pages: !off.has("page"), minis: false, appCards: getAppCards(), routing: routingInstructions(getKindRoutes(), kindSettings.current),
+      needsYou: kind === "main" || kind === "conversation", skills: !lean, workerSpawn,
     });
     // `extra`: tools a wrapper adds to this session's scope (none today; src/memory/service.ts adds instructions only).
     const build = (extra: readonly string[]) => {

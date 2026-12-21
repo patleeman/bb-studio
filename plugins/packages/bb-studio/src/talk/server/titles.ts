@@ -1,7 +1,7 @@
 import type { BbPluginApi } from "@get-bb/plugin-sdk";
-import { askTitle, DecisionsUnavailableError } from "../../kit/decisions";
+import { askTitle, ModelUnavailableError } from "../../kit/model-ask";
 import { primaryHostId } from "../../kit/server/index";
-import type { ModelSelection } from "../../decisions/contract";
+import type { ModelSelection } from "../../kit/model-selection";
 import { cleanTitle, titleExcerpt } from "../shared/format";
 
 /** A stable label when Studio Decisions is missing or has no fallback model. */
@@ -40,7 +40,7 @@ export async function generateTitle(
     return cleanTitle(result) ?? fallbackTitle(options.transcript, options.createdAt);
   } catch (error) {
     signal.throwIfAborted();
-    if (!(error instanceof DecisionsUnavailableError)) throw error;
+    if (!(error instanceof ModelUnavailableError)) throw error;
     return fallbackTitle(options.transcript, options.createdAt);
   }
 }
